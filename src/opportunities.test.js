@@ -91,7 +91,7 @@ describe('opportunity type', () => {
   test('known ids resolve to their Spanish label and tone', () => {
     assert.deepEqual(describeOpportunityType('tender'), { id: 'tender', label: 'Pliego', tone: 'amber', missing: false });
     assert.equal(describeOpportunityType('offer').label, 'Oferta');
-    assert.equal(describeOpportunityType('staffing').label, 'Staffing');
+    assert.equal(describeOpportunityType('staffing').label, 'Dotación de personal');
   });
 
   test('legacy records without a type, or with an unknown value, show a muted "Sin tipo"', () => {
@@ -102,7 +102,8 @@ describe('opportunity type', () => {
 
   test('validation requires one of the three ids', () => {
     for (const value of ['tender', 'offer', 'staffing']) assert.equal(validateOpportunityType(value), '');
-    for (const value of ['', undefined, null, 'Oferta']) assert.match(validateOpportunityType(value), /tipo de oportunidad/);
+    for (const value of ['', undefined, null]) assert.equal(validateOpportunityType(value), 'Este campo es obligatorio');
+    assert.match(validateOpportunityType('Oferta'), /tipo de oportunidad/);
   });
 });
 

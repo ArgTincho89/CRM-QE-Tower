@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildCalendarEvents, CALENDAR_EVENT_TYPES } from './calendar.js';
 import { DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, PROJECT_TABS, REPORT_TABS, isProjectTab, isReportTab } from './navigation.js';
 import {
-  DELIVERY_TARGETS, NAQ_LEVELS, PROJECT_TYPES, normalizeDeliveryTarget, normalizeNaq, validateDeliveryProjectForm,
+  DELIVERY_TARGETS, NAQ_LEVELS, PROJECT_TYPES, normalizeDeliveryTarget, normalizeNaq, projectOptionLabel, validateDeliveryProjectForm,
 } from './people.js';
 import { loadProjectTab, loadReportTab, saveProjectTab, saveReportTab } from './preferences.js';
 
@@ -24,6 +24,13 @@ test('NAQ and delivery target accept legacy English values and keep unknown ones
   assert.equal(normalizeDeliveryTarget('Traditional'), 'Tradicional');
   assert.equal(normalizeDeliveryTarget('integrado'), 'Integrado');
   assert.equal(normalizeDeliveryTarget(null), '');
+});
+
+test('legacy NAQ option values display in Spanish without changing their stored codes', () => {
+  assert.equal(projectOptionLabel('Performance'), 'Rendimiento');
+  assert.equal(projectOptionLabel('QA Support'), 'Soporte QA');
+  assert.equal(projectOptionLabel('In Progress'), 'En curso');
+  assert.equal(projectOptionLabel('New custom value'), 'New custom value');
 });
 
 test('delivery project form needs a name and a client and dates in order', () => {
@@ -54,7 +61,7 @@ function memoryStorage() {
 }
 
 test('Proyectos and Informes remember their last tab and ignore unknown ones', () => {
-  assert.deepEqual(PROJECT_TABS.map((tab) => tab.label), ['QE - NAQ Application Portfolio', 'Proyectos']);
+  assert.deepEqual(PROJECT_TABS.map((tab) => tab.label), ['Cartera de aplicaciones QE - NAQ', 'Proyectos']);
   assert.deepEqual(REPORT_TABS.slice(0, 3).map((tab) => tab.label), ['Resumen actual', 'Evolución mensual', 'Informe mensual']);
   assert.ok(isProjectTab('deliveryProjects'));
   assert.ok(!isReportTab('nope'));

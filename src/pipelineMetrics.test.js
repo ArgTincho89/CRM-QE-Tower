@@ -86,14 +86,14 @@ describe('CRM QE KPIs per year', () => {
 
   test('the opportunity type breakdown follows the year filter', () => {
     const kpis = computePipelineKpis({ opportunities }, 2026);
-    assert.deepEqual(kpis.opportunityTypes.map(({ label, count }) => [label, count]), [['Pliego', 0], ['Oferta', 1], ['Staffing', 0], ['Sin tipo', 1]]);
+    assert.deepEqual(kpis.opportunityTypes.map(({ label, count }) => [label, count]), [['Pliego', 0], ['Oferta', 1], ['Dotación de personal', 0], ['Sin tipo', 1]]);
   });
 
   test('opportunities in Resultado are not active and stay out of the card and its breakdown', () => {
     const closed = { id: 'OP-5', createdAt: '2026-09-01T10:00:00.000Z', amount: '8.000 €', qaPercent: 100, probability: 100, opportunityType: 'tender', stage: 'result' };
     const kpis = computePipelineKpis({ opportunities: [...opportunities, closed] }, 2026);
     assert.equal(kpis.activeOpportunities, 2);
-    assert.deepEqual(kpis.opportunityTypes.map(({ label, count }) => [label, count]), [['Pliego', 0], ['Oferta', 1], ['Staffing', 0], ['Sin tipo', 1]]);
+    assert.deepEqual(kpis.opportunityTypes.map(({ label, count }) => [label, count]), [['Pliego', 0], ['Oferta', 1], ['Dotación de personal', 0], ['Sin tipo', 1]]);
   });
 
   test('opportunityTypeBreakdown counts unknown and missing types as "Sin tipo"', () => {

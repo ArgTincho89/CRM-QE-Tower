@@ -5,6 +5,7 @@ export function createDefaultAdvancedFilters() {
   return {
     account: '',
     opportunityType: 'all',
+    deliveryType: 'all',
     serviceId: 'all',
     lobId: 'all',
     towerId: 'all',
@@ -134,6 +135,7 @@ export function filterPipelineToolbar(records, { query = '', stage = 'all', towe
 export function filterPipelineCards(cards, filters, { currentUserId = '' } = {}) {
   return cards.filter((record) => {
     if (!matchesOpportunityType(record.opportunityType, filters.opportunityType)) return false;
+    if (!matchesOptionFilter(record.deliveryType, filters.deliveryType)) return false;
     if (!hasRelation(record.services, filters.serviceId)) return false;
     if (!hasRelation(record.lobs, filters.lobId)) return false;
     if (!hasRelation(record.towers, filters.towerId)) return false;

@@ -18,13 +18,13 @@ export const opportunityOutcomes = [
 export const opportunityTypes = [
   { id: 'tender', label: 'Pliego', tone: 'amber' },
   { id: 'offer', label: 'Oferta', tone: 'blue' },
-  { id: 'staffing', label: 'Staffing', tone: 'violet' },
+  { id: 'staffing', label: 'Dotación de personal', tone: 'violet' },
 ];
 
 /** "Ámbito" of an opportunity (optional). */
 export const opportunityMarketScopes = [
-  { id: 'large', label: 'Large' },
-  { id: 'midmarket', label: 'MidMarket' },
+  { id: 'large', label: 'Gran empresa' },
+  { id: 'midmarket', label: 'Mediana empresa' },
 ];
 
 /** "Tipo de contrato" of an opportunity (optional). */
@@ -38,13 +38,13 @@ export const opportunityContractTypes = [
 
 /** "Tipo de servicio" of an opportunity (optional). */
 export const opportunityServiceTypes = [
-  { id: 'closed_project', label: 'Closed project' },
-  { id: 'am_service', label: 'AM Service' },
-  { id: 'licenses', label: 'Licenses' },
-  { id: 'infrastructure', label: 'Infrastructure' },
-  { id: 'guards', label: 'Guards' },
-  { id: 'subco', label: 'Subco' },
-  { id: 'hardware_reselling', label: 'Hardware reselling' },
+  { id: 'closed_project', label: 'Proyecto cerrado' },
+  { id: 'am_service', label: 'Servicio de acuerdo marco' },
+  { id: 'licenses', label: 'Licencias' },
+  { id: 'infrastructure', label: 'Infraestructura' },
+  { id: 'guards', label: 'Guardias' },
+  { id: 'subco', label: 'Subcontratación' },
+  { id: 'hardware_reselling', label: 'Reventa de hardware' },
 ];
 
 export const opportunityOrigins = [

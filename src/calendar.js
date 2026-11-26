@@ -16,7 +16,7 @@ export const CALENDAR_EVENT_TYPES = [
   { id: 'opportunity', label: 'Oportunidad', tone: 'violet' },
   { id: 'agreement', label: 'Acuerdo Marco', tone: 'amber' },
   { id: 'action', label: 'Acción', tone: 'blue' },
-  { id: 'agreementEnd', label: 'Fin de acuerdo', tone: 'brown' },
+  { id: 'agreementEnd', label: 'Fin de acuerdo', tone: 'amber' },
   { id: 'assignment', label: 'Fin de asignación', tone: 'rose' },
   { id: 'project', label: 'Proyecto', tone: 'green' },
 ];
@@ -191,8 +191,9 @@ function isClosedOpportunity(item) {
  *   (Resultado with an outcome) and inactive agreements never show, nor do invalid dates.
  *   Initiative events carry their urgency ('due' / 'soon' / 'none').
  * - Active agreements also show their end date ("Fin de vigencia") as a separate "Fin de acuerdo".
- * - Pending actions with a due date (`actions`: `{ id, text, dueDate, entityType, entityId }`) as
+ * - Dated actions (`actions`: `{ id, text, dueDate, status, entityType, entityId }`) as
  *   "Acción: <texto truncado> — <título del registro>", only when their record shows (see above).
+ *   Completed actions appear only when `showCompleted` is enabled.
  *   When an action lands on the same day as its record's next action event, the record event is
  *   dropped: the action event says the same thing and more.
  * - People assignments with an end date ("Fecha fin") as "Fin de asignación: <talento> en
@@ -200,7 +201,7 @@ function isClosedOpportunity(item) {
  * - Delivery projects that are not closed (`deliveryProjects`), as "Proyecto" events: one on their
  *   "Fecha próxima acción" and one on their "Fecha próximo hito" with the milestone text.
  */
-export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], deliveryProjects = [] } = {}, today = new Date()) {
+export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], milestones = [], deliveryProjects = [] } = {}, today = new Date(), showCompleted = false) {
   const events = [];
   const push = (type, record, date, extra = {}) => {
     if (!parseIsoDate(date)) return;
@@ -217,6 +218,16 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     if (!item || item.archivedAt || item.archived || isClosedOpportunity(item)) continue;
     visibleRecords.set(`opportunity:${item.id}`, item);
     push('opportunity', item, item.nextActionDate);
+    const milestone = String(item.nextMilestone ?? '').trim();
+    const milestoneIsListed = (milestones || []).some((entry) => entry.opportunityId === item.id
+      && String(entry.dueDate ?? '').trim() === String(item.nextMilestoneDate ?? '').trim()
+      && String(entry.title ?? '').trim() === milestone);
+    if ((milestone || item.nextMilestoneDate) && !milestoneIsListed) {
+      push('opportunity', item, item.nextMilestoneDate, {
+        key: `opportunity:milestone:${item.id}`, label: `Hito: ${milestone || 'Sin descripción'} — ${item.title || item.id}`,
+        description: `Oportunidad ${item.id} · ${item.title || ''}: hito ${milestone || 'sin descripción'}`, isMilestone: true,
+      });
+    }
   }
   for (const item of agreements || []) {
     if (!item || item.archivedAt || (item.status && item.status !== 'active')) continue;
@@ -227,14 +238,22 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
   }
   const actionDays = new Set();
   for (const action of actions || []) {
-    if (!action || (action.status && action.status !== 'pending') || (action.kind && action.kind !== 'action')) continue;
+    if (!action || (!showCompleted && action.status && action.status !== 'pending') || (action.kind && action.kind !== 'action')) continue;
     const record = visibleRecords.get(`${action.entityType}:${action.entityId}`);
     if (!record || !parseIsoDate(action.dueDate)) continue;
     const date = String(action.dueDate).trim();
     const label = `Acción: ${truncateActionText(action.text)} — ${record.title || record.id}`;
-    const description = `Acción: ${String(action.text ?? '').trim()} — ${RECORD_TYPE_LABELS[action.entityType]} ${record.id} · ${record.title || ''}`;
-    events.push({ key: `action:${action.id}`, type: 'action', entityType: action.entityType, recordId: record.id, title: String(action.text ?? ''), label, description, date, urgency: 'none' });
-    actionDays.add(`${action.entityType}:${record.id}:${date}`);
+    const milestone = action.milestoneTitle ? ` · Hito: ${action.milestoneTitle}` : '';
+    const description = `Acción: ${String(action.text ?? '').trim()} — ${RECORD_TYPE_LABELS[action.entityType]} ${record.id} · ${record.title || ''}${milestone}`;
+    events.push({ key: `action:${action.id}`, type: 'action', entityType: action.entityType, recordId: record.id, title: String(action.text ?? ''), label, description, date, urgency: 'none', completed: action.status === 'completed', milestoneId: action.milestoneId || '' });
+    if (!action.status || action.status === 'pending') actionDays.add(`${action.entityType}:${record.id}:${date}`);
+  }
+  for (const milestone of milestones || []) {
+    const record = visibleRecords.get(`opportunity:${milestone.opportunityId}`);
+    if (!record || !parseIsoDate(milestone.dueDate)) continue;
+    const title = String(milestone.title ?? '').trim();
+    const label = `Hito: ${title || 'Sin descripción'} — ${record.title || record.id}`;
+    events.push({ key: `milestone:${milestone.id}`, type: 'opportunity', entityType: 'opportunity', recordId: record.id, title, label, description: `Oportunidad ${record.id} · ${record.title || ''}: hito ${title || 'sin descripción'}`, date: String(milestone.dueDate ?? '').trim(), urgency: 'none', isMilestone: true });
   }
   for (const item of assignments || []) {
     if (!item) continue;
@@ -252,7 +271,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
   }
   const typeOrder = CALENDAR_EVENT_TYPES.map((type) => type.id);
   return events
-    .filter((event) => !(NEXT_ACTION_TYPES.includes(event.type) && actionDays.has(`${event.type}:${event.recordId}:${event.date}`)))
+     .filter((event) => !(NEXT_ACTION_TYPES.includes(event.type) && !event.isMilestone && actionDays.has(`${event.type}:${event.recordId}:${event.date}`)))
     .sort((a, b) => a.date.localeCompare(b.date)
       || typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type)
       || a.recordId.localeCompare(b.recordId)

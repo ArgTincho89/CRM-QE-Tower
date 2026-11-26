@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses, opportunityContractTypes, opportunityMarketScopes, opportunityOrigins, opportunityOutcomes, opportunityServiceTypes, opportunityTypes, proposals, stages } from './data.js';
 import { REUSABLE_REASON_LIMIT, contractTypeLabel, formatAiScore, marketScopeLabel, parseAiScore, serviceTypeLabel } from './opportunityFields.js';
-import { NO_CLIENT_LABEL, applyOriginChange, describeOpportunityOutcome, describeOpportunityType, isActiveOpportunity, isClientRequired, opportunityClientLabel, opportunityNumberLabel, originInitiativeOptions, requiresOriginInitiative } from './opportunities.js';
+import { NO_CLIENT_LABEL, applyOriginChange, describeOpportunityOutcome, describeOpportunityType, isActiveOpportunity, opportunityClientLabel, opportunityNumberLabel, originInitiativeOptions, requiresOriginInitiative } from './opportunities.js';
 import { MASTER_DATA_TABS, NAV_GROUPS, RESOURCE_LINKS, RESOURCE_PAGES, resolveNavigationTarget } from './navigation.js';
 import { canNavigateBack, createNavigationEntry, navigationHash, navigationState, parseNavigationHash, parseNavigationState, readNavigationEntry } from './navigationHistory.js';
 import { COLLAPSED_CARD_LIMIT, getColumnVisibility, moveOpportunityToStage, toggleColumnExpanded } from './kanban.js';
 import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, parseAmount } from './money.js';
-import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, describeInitiativeUrgency, filterInitiativeRecords, initiativeCountLabel, isActiveInitiative, mapInitiativeStage, removeInitiative, toInitiativeRecord } from './initiatives.js';
+import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, describeInitiativeUrgency, filterInitiativeRecords, initiativeCategoryLabel, initiativeCountLabel, isActiveInitiative, mapInitiativeStage, removeInitiative, toInitiativeRecord } from './initiatives.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import { filterAgreements } from './agreements.js';
@@ -16,39 +16,41 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listActions, createAction, updateAction, createActionComment, listInitiativeEvents, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
+import { watchSessionActivity } from './sessionTimeout.js';
 import { isScheduledPendingAction } from './recordActions.js';
 import CardHistory from './CardHistory.jsx';
 import ReportsPage from './Reports.jsx';
 import PeoplePage from './PeoplePage.jsx';
 import ProjectsPage from './ProjectsPage.jsx';
 import RecordComments from './RecordComments.jsx';
+import RecordActions from './RecordActions.jsx';
 import { fieldLabel } from './history.js';
 import DataTable from './DataTable.jsx';
 import MultiSelect from './MultiSelect.jsx';
-import { FormField, useFieldErrors } from './FormField.jsx';
+import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import { DetailsDialog, formatDateTime } from './OperationsUi.jsx';
 import { AGREEMENT_FORM_FIELDS, INITIATIVE_FORM_FIELDS, MASTER_FORM_FIELDS, OPPORTUNITY_FORM_FIELDS, SERVICE_YEAR_FORM_FIELDS, mapServerFieldError, validateAgreementForm, validateInitiativeForm, validateMasterForm, validateOpportunityForm, validateServiceYearForm } from './formValidation.js';
 
 
 const pageTitles = {
   home: ['Inicio', 'Resumen de actividad comercial y señales de tus cuentas.'],
-  pipeline: ['Oportunidades', 'Gestiona el pipeline de oportunidades de calidad e ingeniería.'],
+  pipeline: ['Oportunidades', 'Gestiona la cartera de oportunidades de calidad e ingeniería.'],
   initiatives: ['Iniciativas', 'Desarrollo de negocio previo o independiente de una oportunidad formal.'],
   clients: ['Clientes', 'Cuentas activas, responsables y oportunidades de desarrollo.'],
   proposals: ['Propuestas / Estimaciones', 'Preventa interna y propuestas externas vinculadas a oportunidades.'],
   agreements: ['Acuerdos Marco', 'Vigencia, responsables y renovaciones de acuerdos comerciales.'],
-  crossSelling: ['Cross-Selling', 'Las iniciativas de cross-selling se mantienen independientes de las oportunidades.'],
+  crossSelling: ['Venta cruzada', 'Las iniciativas de venta cruzada se mantienen independientes de las oportunidades.'],
   towers: ['Towers', 'Gestiona las towers y sus responsables.'],
   services: ['Servicios', 'Catálogo de servicios QE asignables a iniciativas y oportunidades.'],
   lobs: ['LoB', 'Líneas de negocio a las que se asocian las towers y las oportunidades.'],
   people: ['Responsables', 'Personas asignables a clientes, iniciativas y oportunidades.'],
   calendar: ['Calendario', 'Próximas acciones de iniciativas, oportunidades y proyectos, hitos de proyectos y fin de vigencia de los acuerdos marco.'],
-  talents: ['People', 'Talentos del equipo QE: skills, catálogo de actividades, asignaciones y formación.'],
-  projects: ['Proyectos', 'Portfolio de aplicaciones NAQ con servicio QA.'],
+  talents: ['Personas', 'Talentos del equipo QE: competencias, catálogo de actividades, asignaciones y formación.'],
+  projects: ['Proyectos', 'Cartera de aplicaciones NAQ con servicio QA.'],
   analytics: ['Informes', 'Indicadores de actividad comercial y evolución del pipeline.'],
   settings: ['Configuración', 'Preferencias de tu cuenta.'],
   masterData: ['Datos Maestros', 'Clientes, LoB, towers, responsables y servicios compartidos por todo el equipo.'],
@@ -59,6 +61,7 @@ const pageTitles = {
 };
 
 const APP_NAME = 'QE Operations Centre';
+const DELIVERY_TYPES = ['LOB', 'Otra LOB', 'Propio'];
 
 // Screen shown on this load: restored from history.state (a reload), the URL hash (a shared link)
 // or the pipeline, the first entry of a fresh session.
@@ -243,8 +246,8 @@ function App() {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       refreshNotifications();
-      Promise.all([listOpportunities(), listInitiatives(), listClients(), listTowers(), listServices(), listLobs(), listPeople(), listAgreements(), listServiceYears(), listUsers()])
-        .then(([{ opportunities: list }, { initiatives: initiativeList }, clientResult, towerResult, serviceResult, lobResult, peopleResult, agreementResult, yearResult, userResult]) => {
+      Promise.all([getMe(), listOpportunities(), listInitiatives(), listClients(), listTowers(), listServices(), listLobs(), listPeople(), listAgreements(), listServiceYears(), listUsers()])
+        .then(([_session, { opportunities: list }, { initiatives: initiativeList }, clientResult, towerResult, serviceResult, lobResult, peopleResult, agreementResult, yearResult, userResult]) => {
           setUsers(userResult.users || []);
           setServiceYears({ years: yearResult.years || [], currentYear: yearResult.currentYear ?? new Date().getFullYear() });
           setOpportunities(Array.isArray(list) ? list : []);
@@ -585,6 +588,7 @@ function App() {
         resolutionDate: record.resolutionDate || '',
         nextMilestone: record.nextMilestone || '',
         nextMilestoneDate: record.nextMilestoneDate || '',
+        deliveryType: record.deliveryType || '',
         nextActionDate: record.nextActionDate || '',
         deliveryDeadline: record.deliveryDeadline || '',
         startDate: record.startDate || '',
@@ -843,11 +847,6 @@ function App() {
   };
 
   const handleLogout = async () => {
-    try {
-      await logout();
-    } catch {
-      // Ignore network errors on logout; local state is cleared anyway.
-    }
     setSession({ status: 'anonymous', user: null });
     setOpportunities([]);
     setNotifications({ items: [], unreadCount: 0 });
@@ -858,7 +857,21 @@ function App() {
     setPage(resetEntry.page);
     setNavDepth(resetEntry.depth);
     window.history.replaceState(navigationState(resetEntry), '', navigationHash(resetEntry.page));
+    try {
+      await logout();
+    } catch {
+      // The local session has already ended, so a network error cannot keep the UI authenticated.
+    }
   };
+
+  useEffect(() => {
+    if (session.status !== 'authenticated') return undefined;
+    return watchSessionActivity({
+      target: window,
+      onExpire: () => { void handleLogout(); },
+      onActivity: () => { recordSessionActivity().catch((error) => { if (error?.status === 401) void handleLogout(); }); },
+    });
+  }, [session.status]);
 
   if (session.status === 'loading') {
     return (
@@ -916,7 +929,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <button className="mobile-menu icon-button" aria-label="Abrir navegación" onClick={() => setMobileNav(true)}><Icon name="list" /></button>
-          {canNavigateBack({ depth: navDepth }) && <button type="button" className="button button-secondary back-button" onClick={goBack} aria-label="Volver a la vista anterior"><Icon name="back" size={16} /> <span>Back</span></button>}
+          {canNavigateBack({ depth: navDepth }) && <button type="button" className="button button-secondary back-button" onClick={goBack} aria-label="Volver a la vista anterior"><Icon name="back" size={16} /> <span>Volver</span></button>}
           <div className="breadcrumbs"><span>SEIDOR</span><Icon name="chevron" size={14} /><strong>{title}</strong></div>
           <label className="global-search"><Icon name="search" size={17} /><span className="sr-only">Buscar en {APP_NAME}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar cliente, oportunidad, ICRM..." /><kbd>⌘ K</kbd></label>
           <NotificationBell notifications={notifications.items} unreadCount={notifications.unreadCount} onOpen={openNotification} onMarkAllRead={markAllRead} />
@@ -938,6 +951,7 @@ function App() {
           {page === 'pipeline' ? <>
             <div className="kpi-toolbar">
               <label className="filter-select kpi-year-select"><Icon name="calendar" size={15} /><span>Año</span><select value={String(kpiYear)} onChange={(event) => setKpiYear(event.target.value === ALL_YEARS ? ALL_YEARS : Number(event.target.value))} aria-label="Año de creación de los indicadores">{kpiYears.map((year) => <option key={year} value={String(year)}>{year}</option>)}<option value={ALL_YEARS}>Todos</option></select></label>
+              <label className="filter-select kpi-delivery-select"><span>Tipo de Delivery</span><select value={advancedFilters.deliveryType} onChange={(event) => setAdvancedFilters((current) => ({ ...current, deliveryType: event.target.value }))} aria-label="Filtrar por Tipo de Delivery"><option value="all">Todos</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
               <span className="kpi-toolbar-hint">{kpiYear === ALL_YEARS ? 'Todos los registros' : `Registros creados en ${kpiYear}`}</span>
             </div>
             <section className="kpi-grid" aria-label="Indicadores principales">
@@ -948,10 +962,10 @@ function App() {
               </Kpi>
               <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigate('agreements')} actionLabel="Ver acuerdos marco" />
               <Kpi icon="arrow" color="orange" label="Propuestas / estimaciones" value={String(proposals.filter((item) => item.type === 'Externa').length)} detail="Datos de referencia" onClick={() => navigate('proposals')} actionLabel="Ver propuestas" />
-              <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} />
+              <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} />
             </section>
             <div className="pipeline-toolbar">
-              <div className="toolbar-title"><h2>Pipeline comercial</h2><span className="live-pill"><span /> Actualizado ahora</span></div>
+              <div className="toolbar-title"><h2>Cartera comercial</h2><span className="live-pill"><span /> Actualizado ahora</span></div>
             <div className="toolbar-controls">
                 <label className="filter-select"><span className="sr-only">Filtrar por etapa</span><Icon name="filter" size={15} /><select value={stageFilter} onChange={(event) => setStageFilter(event.target.value)}><option value="all">Todas las etapas</option>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></label>
                 <label className="filter-select"><span className="sr-only">Filtrar por torre</span><select value={towerFilter} onChange={(event) => setTowerFilter(event.target.value)}><option value="all">Todas las Towers</option>{towers.map((tower) => <option key={tower.id} value={tower.name}>{tower.name}</option>)}</select></label>
@@ -989,9 +1003,9 @@ function App() {
           <footer className="main-footer"><span>{APP_NAME} <b>·</b> Herramienta complementaria al CRM corporativo</span><span>Los importes reflejan oportunidades estimadas, no ingresos contratados.</span></footer>
         </div>
       </main>
-      {editing !== null && <OpportunityDialog onNextActionDateSynced={syncNextActionDate(setOpportunities)} record={editing} users={users} clients={clients} towers={towers} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} people={people} initiatives={initiatives} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditing(null); setSaveError(''); setCommentsFocus(''); }} onSave={saveOpportunity} saving={saving} saveError={saveError} historyRefresh={historyRefresh} currentUserId={user.id} focusComments={Boolean(editing.id) && commentsFocus === `opportunity:${editing.id}`} />}
+      {editing !== null && <OpportunityDialog onNextActionDateSynced={syncNextActionDate(setOpportunities)} onHistoryChange={() => { setHistoryRefresh((value) => value + 1); setActionsVersion((value) => value + 1); }} record={editing} users={users} clients={clients} towers={towers} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} people={people} initiatives={initiatives} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditing(null); setSaveError(''); setCommentsFocus(''); }} onSave={saveOpportunity} saving={saving} saveError={saveError} historyRefresh={historyRefresh} currentUserId={user.id} focusComments={Boolean(editing.id) && commentsFocus === `opportunity:${editing.id}`} />}
       {editingInitiative !== null && <InitiativeDialog onNextActionDateSynced={syncNextActionDate(setInitiatives)} record={editingInitiative} users={users} clients={clients} services={services} lobs={lobs} towers={towers} currentServiceYear={serviceYears.currentYear} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingInitiative(null); setCommentsFocus(''); }} onSave={saveInitiative} onCreateOpportunity={startOpportunityFromInitiative} currentUserId={user.id} focusComments={Boolean(editingInitiative.id) && commentsFocus === `initiative:${editingInitiative.id}`} />}
-      {editingAgreement !== null && <AgreementDialog onNextActionDateSynced={syncNextActionDate(setAgreements)} agreement={editingAgreement} users={users} clients={clients} people={people} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingAgreement(null); setCommentsFocus(''); }} onSave={saveAgreement} currentUserId={user.id} focusComments={Boolean(editingAgreement.id) && commentsFocus === `agreement:${editingAgreement.id}`} />}
+      {editingAgreement !== null && <AgreementDialog onNextActionDateSynced={syncNextActionDate(setAgreements)} onHistoryChange={() => setHistoryRefresh((value) => value + 1)} historyRefresh={historyRefresh} agreement={editingAgreement} users={users} clients={clients} people={people} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingAgreement(null); setCommentsFocus(''); }} onSave={saveAgreement} currentUserId={user.id} focusComments={Boolean(editingAgreement.id) && commentsFocus === `agreement:${editingAgreement.id}`} />}
       {creatingServiceYear && <ServiceYearDialog years={serviceYears.years} currentYear={serviceYears.currentYear} onClose={() => setCreatingServiceYear(false)} onSave={saveServiceYear} />}
       {masterEditing !== null && <MasterDialog kind={masterEditing.kind} record={masterEditing} people={people} lobs={lobs} onClose={() => setMasterEditing(null)} onSave={saveMaster} onSaved={(record) => masterEditing.onCreated?.(record.id)} />}
       {notice && <div className={`toast${noticeTone === 'error' ? ' toast-error' : ''}`} role="status"><Icon name="check" size={16} />{notice}</div>}
@@ -1072,24 +1086,25 @@ function Kpi({ icon, color, label, value, detail, onClick, actionLabel, expanded
 }
 
 /** Pipeline QE and its probability-weighted value in one card split by a thin divider. */
-function PipelineQeKpi({ pipelineQe, weightedPipeline }) {
+function PipelineQeKpi({ pipelineQe, weightedPipeline, openCount }) {
   const pipelineValue = formatCurrency(pipelineQe);
   const hasWeighted = weightedPipeline !== null && weightedPipeline !== undefined;
   const weightedValue = hasWeighted ? formatCurrency(weightedPipeline) : '—';
   const weightedDetail = hasWeighted ? 'Importe QE × probabilidad' : 'Sin probabilidad registrada';
-  return <article className="kpi-card kpi-card-split" aria-label={`Pipeline QE: ${pipelineValue}. Ponderado por probabilidad: ${weightedValue}`}>
+  return <article className="kpi-card kpi-card-split" aria-label={`Cartera abierta: ${pipelineValue}. Cartera ponderada: ${weightedValue}`}>
     <div className="kpi-card-main">
       <span className="kpi-icon green"><Icon name="chart" size={18} /></span>
       <span className="kpi-content">
-        <span className="kpi-label" title="Pipeline QE">Pipeline QE</span>
+        <span className="kpi-label" title="Cartera abierta">Cartera abierta</span>
         <span className="kpi-value-row"><strong title={pipelineValue}>{pipelineValue}</strong></span>
+        <small>{openCount} Abiertas</small>
         <small title="Importe × participación QA">Importe × participación QA</small>
       </span>
     </div>
     <div className="kpi-split-divider" aria-hidden="true" />
     <div className="kpi-card-main kpi-split-bottom">
       <span className="kpi-content">
-        <span className="kpi-label" title="Ponderado por probabilidad">Ponderado por probabilidad</span>
+        <span className="kpi-label" title="Cartera ponderada">Cartera ponderada</span>
         <span className="kpi-value-row"><strong title={weightedValue}>{weightedValue}</strong></span>
         <small title={weightedDetail}>{weightedDetail}</small>
       </span>
@@ -1119,7 +1134,7 @@ function AdvancedFilters({ filters, people, users = [], services = [], currentSe
     {field('serviceId', 'Servicio', 'text', [['all', 'Todos'], ...services.map((item) => [item.id, `${serviceLabel(item, currentServiceYear)}${item.active === false ? ' (inactivo)' : ''}`])])}
     {field('lobId', 'LoB', 'text', [['all', 'Todas'], ...lobs.map((item) => [item.id, item.name])])}
     {field('towerId', 'Tower', 'text', [['all', 'Todas'], ...towers.map((item) => [item.id, item.name])])}
-    {field('bidManagerId', 'Bid Manager', 'text', [['all', 'Todos'], ...people.map((person) => [person.id, person.name])])}
+    {field('bidManagerId', 'Responsable de propuestas', 'text', [['all', 'Todos'], ...people.map((person) => [person.id, person.name])])}
     {field('assignedUserId', 'Asignado a', 'text', [['all', 'Todos'], [ASSIGNED_TO_ME_FILTER, 'Asignadas a mí'], [UNASSIGNED_FILTER, 'Sin asignar'], ...users.map((item) => [item.id, item.name])])}
     {field('minAmount', 'Importe mínimo', 'number')}
     {field('maxAmount', 'Importe máximo', 'number')}
@@ -1179,7 +1194,7 @@ function Kanban({ cards, allCards, stageList = stages, expandedColumns, onToggle
     const record = allCards.find((item) => (item.cardKey || item.id) === key);
     if (record) onMove(record, stageId);
   };
-  return <div className="kanban-board" aria-label="Pipeline comercial por etapa">
+  return <div className="kanban-board" aria-label="Cartera comercial por etapa">
     <p className="sr-only">Arrastra las tarjetas entre columnas o abre una tarjeta y cambia la etapa.</p>
     {stageList.map((stage) => {
       const stageCards = cards.filter((item) => item.stage === stage.id);
@@ -1344,7 +1359,7 @@ function ResourcePage({ title, src, onBack }) {
   const [loaded, setLoaded] = useState(false);
   return <>
     <div className="resource-page-bar">
-      <button type="button" className="button button-secondary back-button" onClick={onBack} aria-label="Volver al listado de Recursos"><Icon name="back" size={16} /> <span>Back</span></button>
+      <button type="button" className="button button-secondary back-button" onClick={onBack} aria-label="Volver al listado de Recursos"><Icon name="back" size={16} /> <span>Volver</span></button>
       <span className="resource-page-title">{title}</span>
     </div>
     <section className="resource-page" aria-busy={!loaded}>
@@ -1356,12 +1371,12 @@ function ResourcePage({ title, src, onBack }) {
 
 function SecondaryPage({ page, opportunities, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, lobs, people, initiatives, agreements, query = '', onNavigate, user, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
   if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><div className="eyebrow">ACTIVIDAD COMERCIAL</div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2><p>Resumen de los registros actuales de CRM QE.</p></div><button className="button button-primary" onClick={() => onNavigate('pipeline')}>Ir al pipeline <Icon name="arrow" size={16} /></button></div><div className="secondary-grid"><SummaryCard title="Oportunidades recientes" action="Ver pipeline" onAction={() => onNavigate('pipeline')}><div className="recent-list">{opportunities.slice(0, 4).map((item) => <div className="recent-item" key={item.id}><span className="recent-dot" /><span><strong>{item.title}</strong><small>{item.account || 'Sin cliente'} · {item.tower || 'Sin tower'}</small></span><b>{item.amount}</b></div>)}{opportunities.length === 0 && <p className="empty-state">Todavía no hay oportunidades.</p>}</div></SummaryCard><SummaryCard title="Siguientes pasos" action="Ver iniciativas" onAction={() => onNavigate('initiatives')}><div className="task-list"><p>Las notas y acciones pendientes se registran en cada iniciativa u oportunidad.</p></div></SummaryCard></div></section>;
-  if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Email</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
+  if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
   if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;
   if (page === 'services') return <ServicesPanel services={services} serviceYears={serviceYears} activeYear={activeServiceYear} onSelectYear={onSelectServiceYear} onNewYear={onNewServiceYear} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'lobs') return <MasterPanel title="LoB" records={lobs} kind="lobs" headers={['LoB', 'Descripción']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
-  if (page === 'people') return <MasterPanel title="Responsables" records={people} kind="people" headers={['Nombre', 'Email']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
+  if (page === 'people') return <MasterPanel title="Responsables" records={people} kind="people" headers={['Nombre', 'Correo electrónico']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'proposals') return <DataPanel tableId="proposals" types={['text', 'text', 'text', 'text', 'amount', 'text', 'text']} title="Preventa y estimaciones" description="Cada propuesta conserva su propio estado y queda vinculada a una oportunidad cuando existe." headers={['ID', 'Propuesta / estimación', 'Cliente', 'Tipo', 'Importe', 'Estado', 'Oportunidad vinculada']} rows={proposals.map((item) => [item.id, item.title, item.client, item.type, item.amount, item.status, item.opportunity])} />;
   if (page === 'agreements') return <AgreementPanel agreements={agreements} query={query} clients={clients} people={people} onEdit={onEditAgreement} onDelete={onDeleteAgreement} />;
   return null;
@@ -1401,7 +1416,7 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
       { id: 'tower', label: 'Tower', value: (item) => item.tower },
       { id: 'owner', label: 'Responsable', value: (item) => item.owner },
       { id: 'assignedUserName', label: 'Asignado a', value: (item) => item.assignedUserName },
-      { id: 'bidManager', label: 'Bid Manager', value: (item) => item.bidManager },
+      { id: 'bidManager', label: 'Responsable de propuestas', value: (item) => item.bidManager },
       { id: 'amount', label: 'Importe', type: 'amount', value: (item) => item.amount, render: (item) => item.amount, cellClassName: 'table-amount' },
       { id: 'qaPercent', label: 'QA %', type: 'percent', value: (item) => Number(item.qaPercent || 0), render: (item) => `${Number(item.qaPercent || 0)}%` },
       { id: 'due', label: 'Próximo hito', type: 'date', value: (item) => item.due },
@@ -1437,7 +1452,7 @@ function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView,
   const records = archivedView ? archivedInitiatives : initiatives;
   const rows = filterInitiativeRecords(records, { page, statusFilter, query }).map(toInitiativeRecord);
   const searching = Boolean(query.trim());
-  const heading = tableOnly ? 'Iniciativas de Cross-Selling' : 'Iniciativas de desarrollo';
+  const heading = tableOnly ? 'Iniciativas de venta cruzada' : 'Iniciativas de desarrollo';
   const title = archivedView ? `${heading} · archivadas` : heading;
   const description = archivedView
     ? 'Registros ocultos del tablero activo. Permanecen íntegros y se pueden restaurar.'
@@ -1523,7 +1538,7 @@ function MoneyInput({ value, onChange, placeholder, required = false, disabled, 
   return <span className="amount-field"><input ref={inputRef} value={value} onChange={handleChange} onBlur={handleBlur} inputMode="decimal" autoComplete="off" placeholder={placeholder} required={required} disabled={disabled} {...inputProps} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span>;
 }
 
-function OpportunityDialog({ record, users = [], clients, towers, services, currentServiceYear, lobs, people, initiatives, onQuickCreate, onClose, onSave, saving, saveError, historyRefresh, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
+function OpportunityDialog({ record, users = [], clients, towers, services, currentServiceYear, lobs, people, initiatives, onQuickCreate, onClose, onSave, saving, saveError, historyRefresh, onHistoryChange, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
   // True while a pending action has a due date: the server then derives "Fecha de próxima acción".
   const [nextActionDerived, setNextActionDerived] = useState(false);
   const dialogRef = useRef(null);
@@ -1539,6 +1554,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
     origin: record.origin || '', probability: record.probability === null || record.probability === undefined ? '' : String(record.probability),
     resolutionDate: record.resolutionDate || '', nextMilestone: record.nextMilestone || '', nextMilestoneDate: record.nextMilestoneDate || '',
     nextActionDate: record.nextActionDate || '',
+    deliveryType: record.deliveryType || '',
     deliveryDeadline: record.deliveryDeadline || '', startDate: record.startDate || '', endDate: record.endDate || '',
     aiScore: formatAiScore(record.aiScore), reusable: Boolean(record.reusable), reusableReason: record.reusableReason || '',
     marketScope: record.marketScope || '', contractType: record.contractType || '', serviceType: record.serviceType || '',
@@ -1564,13 +1580,17 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
   }, []);
 
   const update = (field, value) => {
-    fieldErrors.clear(field);
+    const required = new Set(['title', 'opportunityType', 'clientId', 'ownerId', 'towerIds']);
+    if (form.stage === 'result') ['outcome', 'resolutionDate', ...(form.outcome !== 'won' ? ['closureReason'] : [])].forEach((key) => required.add(key));
+    if (form.reusable) required.add('reusableReason');
+    const missing = Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '';
+    if (!required.has(field) || !missing) fieldErrors.clear(field);
     setForm((current) => ({ ...current, [field]: value }));
   };
   // Typing in a money input clears its error; the value-rule errors depend on all three.
   const moneyChange = (field, setText) => (text, typed) => {
     if (typed) {
-      fieldErrors.clear(field);
+      if (field !== 'amount' || /\d/.test(text)) fieldErrors.clear(field);
       if (field !== 'servicesAddedValue') fieldErrors.clear('addedValue');
       fieldErrors.clear('servicesAddedValue');
     }
@@ -1584,7 +1604,6 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
   const linkedInitiative = initiativeChoices.find((item) => item.id === form.initiativeId);
   const isResult = form.stage === 'result';
   // Staffing requests need no client and carry a ticket number instead of an opportunity number.
-  const clientRequired = isClientRequired(form.opportunityType);
   const probabilityValue = form.probability === '' ? null : Number(form.probability);
   const weightedPreview = probabilityValue === null || Number.isNaN(probabilityValue) ? null : computeWeightedAmount({ amount: amountText, qaPercent: form.qaPercent, probability: probabilityValue });
   const submit = async (event) => {
@@ -1616,6 +1635,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         nextMilestone: milestone,
         nextMilestoneDate: milestoneDate,
         nextActionDate: form.nextActionDate,
+        deliveryType: form.deliveryType,
         deliveryDeadline: form.deliveryDeadline,
         startDate: form.startDate,
         endDate: form.endDate,
@@ -1656,13 +1676,13 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <FormField form={fieldErrors} field="opportunityType" label="Tipo de oportunidad" required><select value={form.opportunityType} onChange={(event) => update('opportunityType', event.target.value)} aria-required="true" disabled={saving} {...fieldErrors.fieldProps('opportunityType')}><option value="">Selecciona un tipo</option>{opportunityTypes.map((type) => <option key={type.id} value={type.id}>{type.label}</option>)}</select>{isEditing && !record.opportunityType && <span className="field-hint">Registro sin tipo: elige uno para guardar los cambios.</span>}</FormField>
         <label className="form-field">{opportunityNumberLabel(form.opportunityType)}<input value={form.number} onChange={(event) => update('number', event.target.value)} placeholder={form.opportunityType === 'staffing' ? 'Identificador del ticket' : 'Identificador externo'} disabled={saving} /></label>
         <FormField form={fieldErrors} field="registryId" label="ICRM"><input value={form.registryId} onChange={(event) => update('registryId', event.target.value)} placeholder="Referencia ICRM" maxLength="120" disabled={saving} {...fieldErrors.fieldProps('registryId')} /><span className="field-hint">Opcional. Referencia del registro en ICRM.</span></FormField>
-        <FormField form={fieldErrors} field="clientId" label="Cliente / cuenta" required={clientRequired}><select value={form.clientId} onChange={(event) => update('clientId', event.target.value)} aria-required={clientRequired ? 'true' : undefined} disabled={saving} {...fieldErrors.fieldProps('clientId')}><option value="">Sin cliente asociado</option>{clients.filter((item) => item.active || item.id === form.clientId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{form.opportunityType === 'staffing' && <span className="field-hint">Opcional en oportunidades de Staffing.</span>}<button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => { update('clientId', id); setForm((current) => ({ ...current, clientId: id, account: clients.find((item) => item.id === id)?.name || current.account })); })}>+ Crear cliente</button></FormField>
+         <FormField form={fieldErrors} field="clientId" label="Cuenta" required><select value={form.clientId} onChange={(event) => { update('clientId', event.target.value); if (event.target.value) setForm((current) => ({ ...current, account: clients.find((item) => item.id === event.target.value)?.name || current.account })); }} aria-required="true" disabled={saving} {...fieldErrors.fieldProps('clientId')}><option value="">{form.account || 'Selecciona una cuenta'}</option>{clients.filter((item) => item.active || item.id === form.clientId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => { update('clientId', id); setForm((current) => ({ ...current, clientId: id, account: clients.find((item) => item.id === id)?.name || current.account })); })}>+ Crear cuenta</button></FormField>
         <label className="form-field">Etapa<select value={form.stage} onChange={(event) => { ['resolutionDate', 'outcome', 'closureReason'].forEach(fieldErrors.clear); update('stage', event.target.value); }} disabled={saving}>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></label>
-        <label className="form-field">Origen<select value={form.origin} onChange={(event) => { fieldErrors.clear('initiativeId'); setForm((current) => applyOriginChange(current, event.target.value)); }} disabled={saving || isConversion}><option value="">Sin definir</option>{opportunityOrigins.map((origin) => <option key={origin} value={origin}>{origin}</option>)}</select>{form.initiativeId && !form.origin && <span className="field-hint">Se guardará como «Iniciativa interna».</span>}</label>
+         <label className="form-field">Origen<select value={form.origin} onChange={(event) => { fieldErrors.clear('initiativeId'); setForm((current) => applyOriginChange(current, event.target.value)); }} disabled={saving || isConversion}><option value="">Sin definir</option>{opportunityOrigins.map((origin) => <option key={origin} value={origin}>{origin === 'Cross-selling' ? 'Venta cruzada' : origin}</option>)}</select>{form.initiativeId && !form.origin && <span className="field-hint">Se guardará como «Iniciativa interna».</span>}</label>
         {requiresOriginInitiative(form.origin) && <FormField form={fieldErrors} field="initiativeId" label="Iniciativa de origen" required><select value={form.initiativeId} onChange={(event) => update('initiativeId', event.target.value)} aria-required="true" disabled={saving || isConversion} {...fieldErrors.fieldProps('initiativeId')}><option value="">Selecciona una iniciativa</option>{initiativeChoices.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.title}{item.archivedAt ? ' (archivada)' : ''}</option>)}</select><span className="field-hint">{linkedInitiative ? `Vinculada a ${linkedInitiative.id} · ${linkedInitiative.title}. ` : ''}{isConversion ? 'Al guardar esta oportunidad, la iniciativa se marcará como Completada.' : 'Los ciclos de vida de la iniciativa y la oportunidad son independientes.'}</span></FormField>}
-        <label className="form-field">Responsable<select value={form.ownerId} onChange={(event) => update('ownerId', event.target.value)} disabled={saving}><option value="">Sin responsable</option>{people.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => update('ownerId', id))}>+ Crear responsable</button></label>
+         <FormField form={fieldErrors} field="ownerId" label="Responsable" required><select value={form.ownerId} onChange={(event) => update('ownerId', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('ownerId')}><option value="">{form.owner || 'Selecciona un responsable'}</option>{people.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => update('ownerId', id))}>+ Crear responsable</button></FormField>
         <AssigneeField value={form.assignedUserId} users={users} onChange={(value) => update('assignedUserId', value)} disabled={saving} />
-        <label className="form-field">Bid Manager<select value={form.bidManagerId} onChange={(event) => update('bidManagerId', event.target.value)} disabled={saving}><option value="">Sin asignar</option>{people.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => update('bidManagerId', id))}>+ Crear responsable</button></label>
+         <label className="form-field">Responsable de propuestas<select value={form.bidManagerId} onChange={(event) => update('bidManagerId', event.target.value)} disabled={saving}><option value="">Sin asignar</option>{people.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => update('bidManagerId', id))}>+ Crear responsable</button></label>
         {isResult && <FormField form={fieldErrors} field="outcome" label="Resultado" required><select value={form.outcome} onChange={(event) => update('outcome', event.target.value)} aria-required="true" disabled={saving} {...fieldErrors.fieldProps('outcome')}><option value="">Selecciona un resultado</option>{opportunityOutcomes.map((outcome) => <option key={outcome.id} value={outcome.id}>{outcome.label}</option>)}</select></FormField>}
         {isResult && form.outcome !== 'won' && <FormField form={fieldErrors} field="closureReason" label="Motivo de cierre" required className="wide"><input value={form.closureReason} onChange={(event) => update('closureReason', event.target.value)} maxLength="160" aria-required="true" disabled={saving} {...fieldErrors.fieldProps('closureReason')} /></FormField>}
         {form.outcome === 'won' && <label className="form-field wide">PEP<input value={form.pep} onChange={(event) => update('pep', event.target.value)} placeholder="Identificador PEP" maxLength="160" disabled={saving} /><span className="field-hint">Obligatorio para la etapa Resultado con resultado Ganada. Se conserva si cambia el resultado.</span></label>}
@@ -1676,7 +1696,8 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <label className="form-field">Fecha próximo hito<input type="date" value={form.nextMilestoneDate} onChange={(event) => update('nextMilestoneDate', event.target.value)} disabled={saving} /></label>
         <FormField form={fieldErrors} field="nextActionDate" label="Fecha de próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => update('nextActionDate', event.target.value)} disabled={saving || nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Independiente del próximo hito. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField>
         <h3 className="form-section-title">Clasificación comercial</h3>
-        <FormField form={fieldErrors} field="marketScope" label="Ámbito"><select value={form.marketScope} onChange={(event) => update('marketScope', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('marketScope')}><option value="">Sin definir</option>{opportunityMarketScopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></FormField>
+         <label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => update('deliveryType', event.target.value)} disabled={saving}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+         <FormField form={fieldErrors} field="marketScope" label="Ámbito"><select value={form.marketScope} onChange={(event) => update('marketScope', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('marketScope')}><option value="">Sin definir</option>{opportunityMarketScopes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></FormField>
         <FormField form={fieldErrors} field="contractType" label="Tipo de contrato"><select value={form.contractType} onChange={(event) => update('contractType', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('contractType')}><option value="">Sin definir</option>{opportunityContractTypes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></FormField>
         <FormField form={fieldErrors} field="serviceType" label="Tipo de servicio"><select value={form.serviceType} onChange={(event) => update('serviceType', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('serviceType')}><option value="">Sin definir</option>{opportunityServiceTypes.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></FormField>
         <FormField form={fieldErrors} field="aiScore" label="Scoring calificación IA"><input value={form.aiScore} onChange={(event) => update('aiScore', event.target.value)} inputMode="decimal" autoComplete="off" placeholder="Ej. 7,5" disabled={saving} {...fieldErrors.fieldProps('aiScore')} /><span className="field-hint">Opcional. De 1 a 10, admite decimales.</span></FormField>
@@ -1686,16 +1707,16 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <FormField form={fieldErrors} field="amount" label="Importe estimado" required><MoneyInput value={amountText} onChange={moneyChange('amount', setAmountText)} placeholder="125.000,00" required disabled={saving} inputProps={fieldErrors.fieldProps('amount')} /><span className="field-hint">Importe estimado de la oportunidad en euros sin IVA.</span></FormField>
         <FormField form={fieldErrors} field="addedValue" label="Valor añadido"><MoneyInput value={addedValueText} onChange={moneyChange('addedValue', setAddedValueText)} placeholder="Sin valor añadido" disabled={saving} inputProps={fieldErrors.fieldProps('addedValue')} /><span className="field-hint">Valor aportado por SEIDOR: servicios profesionales más el margen de hardware, software y licencias. Nunca superior al importe.</span></FormField>
         <FormField form={fieldErrors} field="servicesAddedValue" label="VA Servicios"><MoneyInput value={servicesAddedValueText} onChange={moneyChange('servicesAddedValue', setServicesAddedValueText)} placeholder="Sin VA Servicios" disabled={saving} inputProps={fieldErrors.fieldProps('servicesAddedValue')} /><span className="field-hint">Parte del valor aportado que corresponde a servicios profesionales excluido el coste de servicios subcontratados.</span></FormField>
-        <FormField form={fieldErrors} field="qaPercent" label="Participación del equipo QA (%)"><input type="number" min="0" max="100" value={form.qaPercent} onChange={(event) => update('qaPercent', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('qaPercent')} /><span className="field-hint">Alimenta el KPI Pipeline QE.</span></FormField>
+         <FormField form={fieldErrors} field="qaPercent" label="Participación del equipo QA (%)"><input type="number" min="0" max="100" value={form.qaPercent} onChange={(event) => update('qaPercent', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('qaPercent')} /><span className="field-hint">Alimenta el KPI Cartera abierta.</span></FormField>
         <FormField form={fieldErrors} field="probability" label="Probabilidad (%)"><input type="number" min="0" max="100" step="1" value={form.probability} onChange={(event) => update('probability', event.target.value)} placeholder="Sin probabilidad" disabled={saving} {...fieldErrors.fieldProps('probability')} /><span className="field-hint">{weightedPreview === null ? 'Sin probabilidad no se calcula el importe ponderado.' : `Importe ponderado (importe QE × probabilidad): ${formatCurrency(weightedPreview)}.`}</span></FormField>
       </div>
       <MultiSelect legend="LoB" hint="Las LoB se asignan de forma manual, sin inferencia desde las towers." options={lobs} selected={form.lobIds} onChange={(ids) => update('lobIds', ids)} disabled={saving} />
-      <MultiSelect legend="Towers" hint="Una oportunidad puede cubrir varias towers." options={towers} selected={form.towerIds} onChange={(ids) => update('towerIds', ids)} disabled={saving} />
+       <MultiSelect className="form-field wide ops-multiselect required" legend="Tower" hint={`Una oportunidad puede cubrir varias towers.${form.tower ? ` Valor guardado: ${form.tower}.` : ''}`} options={towers} selected={form.towerIds} onChange={(ids) => update('towerIds', ids)} disabled={saving} invalid={Boolean(fieldErrors.errors.towerIds)} errorId={fieldErrors.errorId('towerIds')}><FieldError form={fieldErrors} field="towerIds" /></MultiSelect>
       <MultiSelect legend="Servicios" hint={`Solo se asignan servicios activos del ejercicio ${currentServiceYear}. Los vínculos de otros ejercicios o inactivos se conservan y se pueden quitar.`} options={buildServiceOptions(services, form.serviceIds, currentServiceYear)} selected={form.serviceIds} onChange={(ids) => update('serviceIds', ids)} disabled={saving} />
       <WorkspaceLinksEditor links={form.links} onChange={(links) => update('links', links)} disabled={saving} />
       {isEditing && <CardHistory opportunityId={form.id} refreshKey={historyRefresh} />}
-      {isEditing && <RecordActions type="opportunities" id={form.id} onScheduledChange={setNextActionDerived} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(form.id, date); }} />}
-      <RecordComments kind="opportunities" id={isEditing ? form.id : ''} users={users} currentUserId={currentUserId} focus={focusComments} />
+       {isEditing && <RecordActions type="opportunities" id={form.id} onScheduledChange={setNextActionDerived} onMutation={onHistoryChange} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(form.id, date); }} />}
+       <RecordComments kind="opportunities" id={isEditing ? form.id : ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />
       <div className="dialog-hint"><span className="info-mark">i</span> Las propuestas y estimaciones se gestionan como registros independientes vinculados.</div>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : (isEditing ? 'Guardar cambios' : 'Crear oportunidad')}</button></div>
@@ -1782,7 +1803,7 @@ function ServiceYearDialog({ years, currentYear, onClose, onSave }) {
   return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
     <div className="dialog-heading"><div><span className="eyebrow">DATOS MAESTROS</span><h2>Nuevo ejercicio</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div>
     <div className="form-grid">
-      <FormField form={fieldErrors} field="year" label="Año" required className="wide"><input type="number" required min="2000" max="2100" step="1" value={year} onChange={(event) => { fieldErrors.clear('year'); setYear(event.target.value); }} {...fieldErrors.fieldProps('year')} /></FormField>
+      <FormField form={fieldErrors} field="year" label="Año" required className="wide"><input type="number" required min="2000" max="2100" step="1" value={year} onChange={(event) => { if (event.target.value.trim()) fieldErrors.clear('year'); setYear(event.target.value); }} {...fieldErrors.fieldProps('year')} /></FormField>
       {previous !== null
         ? <label className="form-field wide checkbox-field"><span><input type="checkbox" checked={copyPrevious} onChange={(event) => setCopyPrevious(event.target.checked)} /> Copiar servicios del ejercicio anterior ({previous})</span><span className="field-hint">Se copian los servicios activos como registros nuevos del ejercicio.</span></label>
         : <span className="field-hint wide">No hay un ejercicio anterior del que copiar servicios.</span>}
@@ -1798,7 +1819,7 @@ function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) 
     towers: ['Nueva tower', 'Tower', ['name', 'Nombre']],
     services: ['Nuevo servicio', 'Servicio', ['name', 'Nombre', 'description', 'Descripción']],
     lobs: ['Nueva LoB', 'LoB', ['name', 'Nombre', 'description', 'Descripción']],
-    people: ['Nuevo responsable', 'Responsable', ['name', 'Nombre', 'email', 'Email']],
+    people: ['Nuevo responsable', 'Responsable', ['name', 'Nombre', 'email', 'Correo electrónico']],
   }[kind];
   const [values, setValues] = useState({ name: record.name || '', sector: record.sector || '', email: record.email || '', description: record.description || '', responsibleId: record.responsibleId || '', lobId: record.lobId || '', active: record.active ?? true, ...(kind === 'services' && record.year ? { year: record.year } : {}), ...(kind === 'services' ? { links: toWorkspaceLinkForm(record.links) } : {}) });
   const [error, setError] = useState('');
@@ -1806,7 +1827,8 @@ function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) 
   const dialogRef = useRef(null);
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   const setValue = (field, value) => {
-    fieldErrors.clear(field);
+    const required = field === 'name' || (kind === 'towers' && field === 'responsibleId');
+    if (!required || String(value ?? '').trim() !== '') fieldErrors.clear(field);
     setValues((current) => ({ ...current, [field]: value }));
   };
   const submit = async (event) => {
@@ -1827,6 +1849,7 @@ function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) 
 function InitiativeDialog({ record, users = [], clients, services, lobs = [], towers = [], currentServiceYear, onQuickCreate, onClose, onSave, onCreateOpportunity, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
   const dialogRef = useRef(null);
   const [nextActionDerived, setNextActionDerived] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [form, setForm] = useState({
     id: record.id || '',
     title: record.title || '',
@@ -1835,6 +1858,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
     priority: record.priority || 'Media',
     stage: mapInitiativeStage(record.stage),
     operationalStatus: record.operationalStatus || 'active',
+    deliveryType: record.deliveryType || '',
     nextActionDate: record.nextActionDate || '',
     description: record.description || '',
     assignedUserId: record.assignedUserId || '',
@@ -1848,7 +1872,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
   const fieldErrors = useFieldErrors();
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   const update = (field, value) => {
-    fieldErrors.clear(field);
+    if (field !== 'title' || String(value ?? '').trim() !== '') fieldErrors.clear(field);
     setForm((current) => ({ ...current, [field]: value }));
   };
   const generatedOpportunities = record.opportunities || [];
@@ -1886,9 +1910,10 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
       <div className="dialog-heading"><div><span className="eyebrow">CRM QE · INICIATIVA</span><h2 id="initiative-dialog-title">{record.id ? 'Editar iniciativa' : 'Nueva iniciativa'}</h2><p>Registro independiente de las oportunidades, con su propio ciclo de vida.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
       <div className="form-grid">
         <FormField form={fieldErrors} field="title" label="Nombre de la iniciativa" required className="wide"><input autoFocus required value={form.title} onChange={(event) => update('title', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('title')} /></FormField>
-        <label className="form-field">Categoría<select value={form.category} onChange={(event) => update('category', event.target.value)} disabled={saving}>{initiativeCategories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
+         <label className="form-field">Categoría<select value={form.category} onChange={(event) => update('category', event.target.value)} disabled={saving}>{initiativeCategories.map((category) => <option key={category} value={category}>{initiativeCategoryLabel(category)}</option>)}</select></label>
         <label className="form-field">Cliente<select value={form.clientId} onChange={(event) => update('clientId', event.target.value)} disabled={saving}><option value="">Sin cliente</option>{clients.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => update('clientId', id))} disabled={saving}>+ Crear cliente</button></label>
-        <label className="form-field">Prioridad<select value={form.priority} onChange={(event) => update('priority', event.target.value)} disabled={saving}>{initiativePriorities.map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select></label>
+         <label className="form-field">Prioridad<select value={form.priority} onChange={(event) => update('priority', event.target.value)} disabled={saving}>{initiativePriorities.map((priority) => <option key={priority} value={priority}>{priority}</option>)}</select></label>
+         <label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => update('deliveryType', event.target.value)} disabled={saving}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
         <label className="form-field">Etapa<select value={form.stage} onChange={(event) => update('stage', event.target.value)} disabled={saving}>{initiativeStages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></label>
         <label className="form-field">Estado operativo<select value={form.operationalStatus} onChange={(event) => update('operationalStatus', event.target.value)} disabled={saving}>{initiativeStatuses.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}</select><span className="field-hint">Pausada y Descartada son estados alternativos, no columnas del tablero.</span></label>
         <label className="form-field">Fecha de la próxima acción<input type="date" value={form.nextActionDate} onChange={(event) => update('nextActionDate', event.target.value)} disabled={saving || nextActionDerived} />{nextActionDerived && <span className="field-hint">{NEXT_ACTION_DERIVED_HINT}</span>}</label>
@@ -1906,9 +1931,9 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
           ? <p className="field-hint">Todavía no hay oportunidades vinculadas a esta iniciativa.</p>
           : <ul className="generated-opportunity-list">{generatedOpportunities.map((item) => <li key={item.id} className={item.archived ? 'archived' : undefined}><span><strong>{item.id} · {item.title}</strong><small>{[stages.find((stage) => stage.id === item.stage)?.label || item.stage, item.owner || 'Sin responsable', item.resolutionDate ? `Resolución ${item.resolutionDate}` : 'Sin fecha de resolución', item.outcome, item.archived ? 'Archivada' : ''].filter(Boolean).join(' · ')}</small></span><b>{item.amount}</b></li>)}</ul>}
       </section>}
-      {record.id && <RecordActions type="initiatives" id={record.id} onScheduledChange={setNextActionDerived} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(record.id, date); }} />}
-      <RecordComments kind="initiatives" id={record.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} />
-      {record.id && <InitiativeHistory id={record.id} />}
+       {record.id && <RecordActions type="initiatives" id={record.id} onScheduledChange={setNextActionDerived} onMutation={() => setHistoryRefresh((value) => value + 1)} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(record.id, date); }} />}
+       <RecordComments kind="initiatives" id={record.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={() => setHistoryRefresh((value) => value + 1)} />
+       {record.id && <InitiativeHistory id={record.id} refreshKey={historyRefresh} />}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar iniciativa'}</button></div>
     </form>
@@ -1926,6 +1951,7 @@ function AgreementPanel({ agreements, query = '', clients, people, onEdit, onDel
     { id: 'client', label: 'Cliente', value: (item) => clients.find((x) => x.id === item.clientId)?.name },
     { id: 'amount', label: 'Importe', type: 'amount', value: (item) => Number(item.amount) || 0, render: (item) => formatCurrency(item.amount) },
     { id: 'endDate', label: 'Fin de vigencia', type: 'date', value: (item) => item.endDate },
+    { id: 'deliveryType', label: 'Tipo de Delivery', value: (item) => item.deliveryType },
     { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate },
     { id: 'owner', label: 'Responsable', value: (item) => people.find((x) => x.id === item.ownerId)?.name },
     { id: 'assignedUserName', label: 'Asignado a', value: (item) => item.assignedUserName },
@@ -1944,6 +1970,7 @@ function AgreementDetailsDialog({ agreement, clients = [], people = [], onClose 
     { label: 'Cliente', value: clientName },
     { label: 'Importe', value: formatCurrency(agreement.amount) },
     { label: 'Fin de vigencia', value: agreement.endDate },
+    { label: 'Tipo de Delivery', value: agreement.deliveryType },
     { label: 'Fecha próxima acción', value: agreement.nextActionDate },
     { label: 'Responsable', value: ownerName },
     { label: 'Asignado a', value: agreement.assignedUserName || agreement.assignedUserId },
@@ -1955,10 +1982,10 @@ function AgreementDetailsDialog({ agreement, clients = [], people = [], onClose 
   ]} />;
 }
 
-function AgreementDialog({ agreement = {}, users = [], clients, people, onQuickCreate, onClose, onSave, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
+function AgreementDialog({ agreement = {}, users = [], clients, people, onQuickCreate, onClose, onSave, currentUserId = '', focusComments = false, onNextActionDateSynced, onHistoryChange, historyRefresh = 0 }) {
   const isEditing = Boolean(agreement.id);
   const [nextActionDerived, setNextActionDerived] = useState(false);
-  const [form, setForm] = useState({ title: agreement.title || '', registryId: agreement.registryId || '', clientId: agreement.clientId || '', ownerId: agreement.ownerId || '', endDate: agreement.endDate || '', nextActionDate: agreement.nextActionDate || '', notes: agreement.notes || '', assignedUserId: agreement.assignedUserId || '', links: toWorkspaceLinkForm(agreement.links) });
+  const [form, setForm] = useState({ title: agreement.title || '', registryId: agreement.registryId || '', clientId: agreement.clientId || '', ownerId: agreement.ownerId || '', endDate: agreement.endDate || '', nextActionDate: agreement.nextActionDate || '', notes: agreement.notes || '', assignedUserId: agreement.assignedUserId || '', deliveryType: agreement.deliveryType || '', links: toWorkspaceLinkForm(agreement.links) });
   const [amountText, setAmountText] = useState(() => (agreement.amount ? formatAmountInput(String(agreement.amount).replace('.', ',')) : ''));
   const [error, setError] = useState('');
   const fieldErrors = useFieldErrors();
@@ -1974,7 +2001,7 @@ function AgreementDialog({ agreement = {}, users = [], clients, people, onQuickC
       else setError(err?.message || 'No se pudo guardar el acuerdo.');
     }
   };
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS COMERCIALES</span><h2>{isEditing ? 'Editar acuerdo marco' : 'Nuevo acuerdo marco'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid"><FormField form={fieldErrors} field="title" label="Nombre del acuerdo" required className="wide"><input required value={form.title} onChange={(event) => { fieldErrors.clear('title'); setForm({ ...form, title: event.target.value }); }} {...fieldErrors.fieldProps('title')} /></FormField><label className="form-field wide">ID registro<input value={form.registryId} onChange={(event) => setForm({ ...form, registryId: event.target.value })} placeholder="Portal del cliente, pliego o ERP" maxLength="120" /><span className="field-hint">Opcional. Referencia externa del registro.</span></label><label className="form-field">Cliente<select value={form.clientId} onChange={(event) => setForm({ ...form, clientId: event.target.value })}><option value="">Sin cliente</option>{clients.filter((x) => x.active || x.id === form.clientId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => setForm((current) => ({ ...current, clientId: id })))}>+ Crear cliente</button></label><label className="form-field">Responsable<select value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}><option value="">Sin responsable</option>{people.filter((x) => x.active || x.id === form.ownerId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => setForm((current) => ({ ...current, ownerId: id })))}>+ Crear responsable</button></label><AssigneeField value={form.assignedUserId} users={users} onChange={(value) => setForm((current) => ({ ...current, assignedUserId: value }))} /><FormField form={fieldErrors} field="amount" label="Importe"><span className="amount-field"><input value={amountText} onChange={(event) => { fieldErrors.clear('amount'); setAmountText(formatAmountInput(event.target.value)); }} onBlur={() => setAmountText(formatAmountInput(amountText.replace(/,+$/, '')))} inputMode="decimal" autoComplete="off" placeholder="0,00" {...fieldErrors.fieldProps('amount')} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span><span className="field-hint">Déjalo vacío o en 0 si no aplica.</span></FormField><label className="form-field">Fin de vigencia<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></label><FormField form={fieldErrors} field="nextActionDate" label="Fecha próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => { fieldErrors.clear('nextActionDate'); setForm({ ...form, nextActionDate: event.target.value }); }} disabled={nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField><label className="form-field wide">Notas<textarea rows="3" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength="2000" /></label></div><WorkspaceLinksEditor links={form.links} onChange={(links) => setForm((current) => ({ ...current, links }))} disabled={false} />{isEditing && <RecordActions type="agreements" id={agreement.id} onScheduledChange={setNextActionDerived} onNextActionDateChange={(date) => { setForm((current) => ({ ...current, nextActionDate: date })); onNextActionDateSynced?.(agreement.id, date); }} />}<RecordComments kind="agreements" id={agreement.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} />{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary">{isEditing ? 'Guardar cambios' : 'Crear acuerdo'}</button></div></form></dialog>;
+  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS COMERCIALES</span><h2>{isEditing ? 'Editar acuerdo marco' : 'Nuevo acuerdo marco'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid"><FormField form={fieldErrors} field="title" label="Nombre del acuerdo" required className="wide"><input required value={form.title} onChange={(event) => { if (event.target.value.trim()) fieldErrors.clear('title'); setForm({ ...form, title: event.target.value }); }} {...fieldErrors.fieldProps('title')} /></FormField><label className="form-field wide">ID registro<input value={form.registryId} onChange={(event) => setForm({ ...form, registryId: event.target.value })} placeholder="Portal del cliente, pliego o ERP" maxLength="120" /><span className="field-hint">Opcional. Referencia externa del registro.</span></label><label className="form-field">Cliente<select value={form.clientId} onChange={(event) => setForm({ ...form, clientId: event.target.value })}><option value="">Sin cliente</option>{clients.filter((x) => x.active || x.id === form.clientId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => setForm((current) => ({ ...current, clientId: id })))}>+ Crear cliente</button></label><label className="form-field">Responsable<select value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}><option value="">Sin responsable</option>{people.filter((x) => x.active || x.id === form.ownerId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => setForm((current) => ({ ...current, ownerId: id })))}>+ Crear responsable</button></label><AssigneeField value={form.assignedUserId} users={users} onChange={(value) => setForm((current) => ({ ...current, assignedUserId: value }))} /><FormField form={fieldErrors} field="amount" label="Importe"><span className="amount-field"><input value={amountText} onChange={(event) => { fieldErrors.clear('amount'); setAmountText(formatAmountInput(event.target.value)); }} onBlur={() => setAmountText(formatAmountInput(amountText.replace(/,+$/, '')))} inputMode="decimal" autoComplete="off" placeholder="0,00" {...fieldErrors.fieldProps('amount')} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span><span className="field-hint">Déjalo vacío o en 0 si no aplica.</span></FormField><label className="form-field">Fin de vigencia<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></label><FormField form={fieldErrors} field="nextActionDate" label="Fecha próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => { fieldErrors.clear('nextActionDate'); setForm({ ...form, nextActionDate: event.target.value }); }} disabled={nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField><label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => setForm((current) => ({ ...current, deliveryType: event.target.value }))}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="form-field wide">Notas<textarea rows="3" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength="2000" /></label></div><WorkspaceLinksEditor links={form.links} onChange={(links) => setForm((current) => ({ ...current, links }))} disabled={false} />{isEditing && <RecordActions type="agreements" id={agreement.id} onScheduledChange={setNextActionDerived} onMutation={onHistoryChange} onNextActionDateChange={(date) => { setForm((current) => ({ ...current, nextActionDate: date })); onNextActionDateSynced?.(agreement.id, date); }} />}<RecordComments kind="agreements" id={agreement.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />{isEditing && <AgreementHistory id={agreement.id} refreshKey={historyRefresh} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary">{isEditing ? 'Guardar cambios' : 'Crear acuerdo'}</button></div></form></dialog>;
 }
 
 const NEXT_ACTION_DERIVED_HINT = 'Se calcula con la acción pendiente con fecha más próxima (las vencidas primero). Edita la fecha en Notas y acciones.';
@@ -1984,41 +2011,24 @@ const NEXT_ACTION_DERIVED_HINT = 'Se calcula con la acción pendiente con fecha 
  * Actions may carry an optional due date ("Fecha"); the server derives the record's "Fecha próxima
  * acción" from the pending dated actions and reports it through `onNextActionDateChange`.
  */
-function RecordActions({ type, id, onNextActionDateChange, onScheduledChange }) {
-  const [items, setItems] = useState([]);
-  const [text, setText] = useState('');
-  const [kind, setKind] = useState('action');
-  const [dueDate, setDueDate] = useState('');
-  const [commentTexts, setCommentTexts] = useState({});
-  const [error, setError] = useState('');
-  const today = toLocalIsoDate(new Date());
-  const refresh = () => listActions(type, id).then(({ actions }) => setItems(actions || [])).catch((err) => setError(err?.message || 'No se pudieron cargar las notas y acciones.'));
-  useEffect(() => { refresh(); }, [type, id]);
-  useEffect(() => { onScheduledChange?.(items.some(isScheduledPendingAction)); }, [items]);
-  const reportNextActionDate = (payload) => { if (payload && typeof payload.nextActionDate === 'string') onNextActionDateChange?.(payload.nextActionDate); };
-  const add = async () => { if (!text.trim()) return; try { const payload = await createAction(type, id, { text: text.trim(), kind, ...(kind === 'action' ? { dueDate } : {}) }); setItems((current) => [payload.action, ...current]); setText(''); setDueDate(''); setError(''); reportNextActionDate(payload); } catch (err) { setError(err?.message || 'No se pudo guardar.'); } };
-  const patch = async (item, body, fallback) => { try { const payload = await updateAction(item.id, body); setItems((current) => current.map((entry) => entry.id === item.id ? payload.action : entry)); setError(''); reportNextActionDate(payload); } catch (err) { setError(err?.message || fallback); } };
-  const toggle = (item) => patch(item, { status: item.status === 'completed' ? 'pending' : 'completed' }, 'No se pudo actualizar la acción.');
-  const changeDueDate = (item, value) => { if (value !== (item.dueDate || '')) patch(item, { dueDate: value }, 'No se pudo actualizar la fecha.'); };
-  const renderDueDate = (item) => {
-    if (item.status !== 'pending') return item.dueDate ? <small className="action-due">Fecha: {item.dueDate}</small> : null;
-    const overdue = Boolean(item.dueDate) && item.dueDate < today;
-    return <label className={`action-due action-due-edit${overdue ? ' action-due-overdue' : ''}`}>Fecha<input type="date" defaultValue={item.dueDate || ''} key={item.dueDate || ''} onBlur={(event) => changeDueDate(item, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); } }} aria-label={`Fecha de ${item.text}`} />{overdue && <span className="action-due-flag">Vencida</span>}</label>;
-  };
-  const addComment = async (item) => { const commentText = (commentTexts[item.id] || '').trim(); if (!commentText) return; try { const { comment } = await createActionComment(item.id, { text: commentText }); setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, comments: [...(entry.comments || []), comment] } : entry)); setCommentTexts((current) => ({ ...current, [item.id]: '' })); setError(''); } catch (err) { setError(err?.message || 'No se pudo guardar el comentario.'); } };
-  const handleEnter = (event, submit) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); submit(); } };
-  const notes = items.filter((item) => item.kind === 'note');
-  const pending = items.filter((item) => item.kind === 'action' && item.status === 'pending');
-  const done = items.filter((item) => item.kind === 'action' && item.status === 'completed');
-  const renderAction = (item) => <li key={item.id}><div className="action-content"><strong className={item.status === 'completed' ? 'completed-action' : ''}>{item.text}</strong><small>{item.userName} · {new Date(item.createdAt).toLocaleString('es-ES')}</small>{renderDueDate(item)}{(item.comments || []).length > 0 && <ul className="action-comments">{item.comments.map((comment) => <li key={comment.id}><span>{comment.text}</span><small>{comment.userName} · {new Date(comment.createdAt).toLocaleString('es-ES')}</small></li>)}</ul>}<div className="comment-entry"><input aria-label={`Comentario para ${item.text}`} value={commentTexts[item.id] || ''} onChange={(event) => setCommentTexts((current) => ({ ...current, [item.id]: event.target.value }))} onKeyDown={(event) => handleEnter(event, () => addComment(item))} placeholder="Añade un comentario" maxLength="500" /><button type="button" className="button button-secondary" onClick={() => addComment(item)}>Comentar</button></div></div><button type="button" className="button button-secondary action-toggle" onClick={() => toggle(item)}>{item.status === 'completed' ? 'Reabrir' : 'Completar'}</button></li>;
-  return <section className="record-actions"><h3>Notas y acciones</h3><div className={`action-entry${kind === 'action' ? ' action-entry-dated' : ''}`}><select aria-label="Tipo de registro" value={kind} onChange={(event) => setKind(event.target.value)}><option value="action">Acción pendiente</option><option value="note">Nota</option></select><input value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => handleEnter(event, add)} placeholder={kind === 'note' ? 'Escribe una nota' : 'Añade una acción pendiente'} maxLength="500" />{kind === 'action' && <label className="action-entry-date" title="Opcional, recomendada: la acción pendiente más próxima fija la fecha próxima acción del registro">Fecha<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>}<button className="button button-secondary" type="button" onClick={add}>Añadir</button></div>{error && <p className="form-error" role="alert">{error}</p>}<section className="action-group"><h4>Pendientes</h4>{pending.length ? <ul className="action-list">{pending.map(renderAction)}</ul> : <p className="empty-actions">No hay acciones pendientes.</p>}</section><section className="action-group"><h4>Done</h4>{done.length ? <ul className="action-list">{done.map(renderAction)}</ul> : <p className="empty-actions">No hay acciones completadas.</p>}</section><section className="action-group"><h4>Notas</h4>{notes.length ? <ul className="action-list">{notes.map((item) => <li key={item.id}><div className="action-content"><strong>{item.text}</strong><small>{item.userName} · {new Date(item.createdAt).toLocaleString('es-ES')}</small></div></li>)}</ul> : <p className="empty-actions">No hay notas registradas.</p>}</section></section>;
+function InitiativeHistory({ id, refreshKey = 0 }) {
+  const [events, setEvents] = useState([]);
+  useEffect(() => { listInitiativeEvents(id).then(({ events: rows }) => setEvents(rows || [])).catch(() => setEvents([])); }, [id, refreshKey]);
+  const labels = { created: 'Creó la iniciativa', updated: 'Actualizó la iniciativa', deleted: 'Eliminó la iniciativa', action_added: 'Añadió una acción o nota', action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_deleted: 'Eliminó una acción', action_completed: 'Completó una acción', action_reopened: 'Reabrió una acción', action_due_date_changed: 'Cambió la fecha de una acción', action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito', note_created: 'Añadió una nota', note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', action_comment_added: 'Comentó una acción', comment_created: 'Añadió un comentario', comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', converted: 'Creó una oportunidad y completó la iniciativa' };
+  return <section className="record-actions" aria-labelledby="initiative-history-title"><h3 id="initiative-history-title">Historial</h3>{events.length === 0 ? <p className="empty-actions">Todavía no hay cambios registrados.</p> : <div className="history-scroll" tabIndex={0} role="region" aria-label="Historial de la iniciativa"><ul className="action-list">{events.map((event) => <li key={event.id}><span><strong>{labels[event.action] || event.action}{event.action === 'updated' && Array.isArray(event.detail?.fields) && event.detail.fields.length > 0 ? `: ${event.detail.fields.map(fieldLabel).join(', ')}` : ''}</strong><small>{event.userName} · {new Date(event.createdAt).toLocaleString('es-ES')}</small></span></li>)}</ul></div>}</section>;
 }
 
-function InitiativeHistory({ id }) {
+function AgreementHistory({ id, refreshKey = 0 }) {
   const [events, setEvents] = useState([]);
-  useEffect(() => { listInitiativeEvents(id).then(({ events: rows }) => setEvents(rows || [])).catch(() => setEvents([])); }, [id]);
-  const labels = { created: 'Creó la iniciativa', updated: 'Actualizó la iniciativa', action_added: 'Añadió una acción o nota', action_completed: 'Completó una acción', action_reopened: 'Reabrió una acción', action_due_date_changed: 'Cambió la fecha de una acción', converted: 'Creó una oportunidad y completó la iniciativa' };
-  return <section className="record-actions" aria-labelledby="initiative-history-title"><h3 id="initiative-history-title">Historial</h3>{events.length === 0 ? <p className="empty-actions">Todavía no hay cambios registrados.</p> : <div className="history-scroll" tabIndex={0} role="region" aria-label="Historial de la iniciativa"><ul className="action-list">{events.map((event) => <li key={event.id}><span><strong>{labels[event.action] || event.action}{event.action === 'updated' && Array.isArray(event.detail?.fields) && event.detail.fields.length > 0 ? `: ${event.detail.fields.map(fieldLabel).join(', ')}` : ''}</strong><small>{event.userName} · {new Date(event.createdAt).toLocaleString('es-ES')}</small></span></li>)}</ul></div>}</section>;
+  useEffect(() => { listAgreementEvents(id).then(({ events: rows }) => setEvents(rows || [])).catch(() => setEvents([])); }, [id, refreshKey]);
+  const labels = {
+    created: 'Creó el acuerdo marco', updated: 'Actualizó el acuerdo marco', deleted: 'Eliminó el acuerdo marco',
+    action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito', action_completed: 'Completó una acción',
+    action_reopened: 'Reabrió una acción', action_deleted: 'Eliminó una acción', note_created: 'Añadió una nota',
+    note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', comment_created: 'Añadió un comentario',
+    comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', action_comment_added: 'Comentó una acción',
+  };
+  return <section className="record-actions" aria-label="Historial del acuerdo marco"><h3>Historial</h3>{events.length === 0 ? <p className="empty-actions">Todavía no hay cambios registrados.</p> : <div className="history-scroll" tabIndex={0} role="region" aria-label="Historial del acuerdo marco"><ul className="action-list">{events.map((event) => <li key={event.id}><span><strong>{labels[event.action] || event.action}{event.action === 'updated' && event.detail?.fields?.length ? `: ${event.detail.fields.map(fieldLabel).join(', ')}` : ''}</strong><small>{event.userName} · {new Date(event.createdAt).toLocaleString('es-ES')}</small></span></li>)}</ul></div>}</section>;
 }
 
 export default App;

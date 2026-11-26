@@ -111,7 +111,7 @@ function MentionTextarea({ value, onChange, onSubmit, users, excludeId, label, p
  * `kind` is the API collection ('opportunities', 'initiatives' or 'agreements'); without `id`
  * (unsaved record) only a hint is shown.
  */
-export default function RecordComments({ kind, id, users = [], currentUserId = '', focus = false }) {
+export default function RecordComments({ kind, id, users = [], currentUserId = '', focus = false, onMutation }) {
   const sectionRef = useRef(null);
   const titleId = useId();
   const [state, setState] = useState({ status: 'loading', comments: [], error: '' });
@@ -165,6 +165,7 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       setDraft('');
       setError('');
       setNow(new Date());
+      onMutation?.();
     } catch (err) {
       setError(err?.message || 'No se pudo publicar el comentario.');
     } finally {
@@ -182,6 +183,7 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       replaceComment(comment);
       setEditing(null);
       setError('');
+      onMutation?.();
     } catch (err) {
       setEditing((current) => (current ? { ...current, saving: false } : current));
       setError(err?.message || 'No se pudo guardar el comentario.');
@@ -195,6 +197,7 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       setState((current) => ({ ...current, comments: current.comments.filter((item) => item.id !== comment.id) }));
       if (editing?.id === comment.id) setEditing(null);
       setError('');
+      onMutation?.();
     } catch (err) {
       setError(err?.message || 'No se pudo eliminar el comentario.');
     }

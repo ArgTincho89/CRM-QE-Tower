@@ -22,10 +22,10 @@ test('the earliest pending due date wins, overdue dates included', () => {
   assert.equal(earliestPendingDueDate(undefined), '');
 });
 
-test('without dated pending actions the manually entered value is kept', () => {
+test('the date is cleared when no pending dated action remains', () => {
   assert.equal(deriveNextActionDate([action('2026-11-20')], '2026-12-31'), '2026-11-20');
-  assert.equal(deriveNextActionDate([action('')], '2026-12-31'), '2026-12-31');
-  assert.equal(deriveNextActionDate([action('2026-11-20', { status: 'completed' })], '2026-12-31'), '2026-12-31');
+  assert.equal(deriveNextActionDate([action('')], '2026-12-31'), '');
+  assert.equal(deriveNextActionDate([action('2026-11-20', { status: 'completed' })], '2026-12-31'), '');
   assert.equal(deriveNextActionDate([], ''), '');
   assert.equal(deriveNextActionDate([], null), '');
 });

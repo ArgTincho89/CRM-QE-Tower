@@ -195,6 +195,23 @@ describe('calendar events', () => {
     assert.deepEqual(filterEventsByType(events, ['action']).map((event) => event.key), ['action:a1', 'action:a3', 'action:a4', 'action:a2']);
   });
 
+  test('completed actions are opt-in, inherit their record type, and opportunity milestones remain separate events', () => {
+    const input = {
+      opportunities: [{ id: 'OP-1', title: 'Renovación', stage: 'proposal', nextActionDate: '2026-11-22', nextMilestone: 'Propuesta', nextMilestoneDate: '2026-11-22' }],
+      actions: [{ id: 'a1', text: 'Enviar propuesta', dueDate: '2026-11-22', status: 'completed', entityType: 'opportunity', entityId: 'OP-1', milestoneTitle: 'Propuesta' }],
+      milestones: [{ id: 'm1', opportunityId: 'OP-1', title: 'Aprobación', dueDate: '2026-11-23' }],
+    };
+    const pendingOnly = buildCalendarEvents(input, today);
+    assert.equal(pendingOnly.some((event) => event.key === 'action:a1'), false);
+    const includingCompleted = buildCalendarEvents(input, today, true);
+    assert.deepEqual(includingCompleted.filter((event) => event.type === 'opportunity').map((event) => event.key), ['opportunity:milestone:OP-1', 'opportunity:OP-1', 'milestone:m1']);
+    const completed = includingCompleted.find((event) => event.key === 'action:a1');
+    assert.equal(completed.completed, true);
+    assert.equal(completed.entityType, 'opportunity');
+    assert.equal(completed.milestoneId, '');
+    assert.equal(completed.date, '2026-11-22');
+  });
+
   test('assignments with an end date show as "Fin de asignación" on that day', () => {
     const events = buildCalendarEvents({ assignments: [
       { id: 'AS-1', talentName: 'Pérez, Ana', clientName: 'Cliente Uno', towerName: 'Tower X', endDate: '2026-03-10' },

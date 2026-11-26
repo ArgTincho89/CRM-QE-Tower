@@ -89,7 +89,7 @@ export default function MultiSelect({ legend, hint, options, selected, onChange,
           {chips.map((option) => <li key={option.id} className={`relation-option selected${option.active === false ? ' inactive' : ''}`}><span>{optionLabel(option)}</span><button type="button" className="chip-remove" onClick={() => onChange(removeSelection(selected, option.id))} aria-label={`Quitar ${option.name}`}>×</button></li>)}
         </ul>
         : <span className="multi-select-placeholder">Sin selección</span>}
-      <button type="button" ref={toggleRef} className="multi-select-toggle" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} aria-describedby={hint ? hintId : undefined} onClick={() => (open ? close(true) : openList(edgeEnabledIndex(visible, selected, 'start')))} onKeyDown={handleKeyDown}>
+       <button type="button" ref={toggleRef} className="multi-select-toggle" aria-haspopup="listbox" aria-expanded={open} aria-invalid={invalid ? 'true' : undefined} aria-controls={open ? listId : undefined} aria-describedby={invalid && errorId ? errorId : hint ? hintId : undefined} onClick={() => (open ? close(true) : openList(edgeEnabledIndex(visible, selected, 'start')))} onKeyDown={handleKeyDown}>
         <span className="sr-only">{open ? 'Cerrar' : 'Abrir'} opciones de {legend}</span><ChevronIcon />
       </button>
     </div>

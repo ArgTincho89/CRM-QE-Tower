@@ -356,6 +356,11 @@ describe('CRM API', () => {
     assert.equal(me.status, 200);
     assert.deepEqual(me.body.user, response.body.user);
 
+    const activity = await app.json('POST', '/api/auth/activity', { cookie: response.cookie });
+    assert.equal(activity.status, 204);
+    assert.match(activity.setCookie, /; Max-Age=604800/);
+    assert.equal((await app.json('POST', '/api/auth/activity')).status, 401);
+
     session = response.cookie;
   });
 
@@ -640,6 +645,8 @@ describe('CRM API', () => {
       body: {
         title: 'Oportunidad multi',
         account: 'Cliente multi',
+        tower: 'Tower multi',
+        owner: 'Responsable multi',
         amount: '10000',
         stage: 'contacted',
         opportunityType: 'staffing',
@@ -705,7 +712,7 @@ describe('CRM API', () => {
     assert.equal(empty.status, 400);
     const invalid = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, opportunityType: 'Pliego' }, cookie: session });
     assert.equal(invalid.status, 400);
-    assert.match(invalid.body.error.message, /Pliego, Oferta o Staffing/);
+    assert.match(invalid.body.error.message, /Pliego, Oferta o Dotación de personal/);
 
     const client = await app.json('POST', '/api/clients', { body: { name: 'Cliente de pliego' }, cookie: session });
     const created = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, opportunityType: 'tender', clientId: client.body.record.id }, cookie: session });
@@ -723,7 +730,7 @@ describe('CRM API', () => {
       assert.equal(missing.body.error.field, 'clientId');
       assert.match(missing.body.error.message, /cliente/i);
     }
-    const staffing = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, account: '', opportunityType: 'staffing' }, cookie: session });
+    const staffing = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, account: 'Solicitud de Staffing', opportunityType: 'staffing' }, cookie: session });
     assert.equal(staffing.status, 201);
     assert.equal(staffing.body.opportunity.clientId, '');
     const id = staffing.body.opportunity.id;
@@ -753,6 +760,11 @@ describe('CRM API', () => {
     assert.equal(created.body.opportunity.nextMilestoneDate, '2026-12-20');
     const id = created.body.opportunity.id;
     assert.equal(app.db.prepare('SELECT next_action_date FROM opportunities WHERE id = ?').get(id).next_action_date, '2026-12-01');
+    const milestoneEdit = await app.json('PATCH', `/api/opportunities/${id}`, { body: { nextMilestone: 'Aprobación', nextMilestoneDate: '2026-12-25' }, cookie: session });
+    assert.equal(milestoneEdit.body.opportunity.nextMilestoneDate, '2026-12-25');
+    assert.equal(app.db.prepare('SELECT next_milestone_date FROM opportunities WHERE id = ?').get(id).next_milestone_date, '2026-12-25');
+    const milestoneClear = await app.json('PATCH', `/api/opportunities/${id}`, { body: { nextMilestoneDate: '' }, cookie: session });
+    assert.equal(milestoneClear.body.opportunity.nextMilestoneDate, '');
 
     const invalid = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, nextActionDate: '01/12/2026' }, cookie: session });
     assert.equal(invalid.status, 400);
@@ -1215,13 +1227,14 @@ describe('CRM API', () => {
   test('initiative and framework agreement records persist, with notes and action completion', async () => {
     const client = await app.json('POST', '/api/clients', { body: { name: 'Cliente iniciativa' }, cookie: session });
     const created = await app.json('POST', '/api/initiatives', {
-      body: { title: 'Explorar servicio QE', category: 'Cross-selling', clientId: client.body.record.id },
+      body: { title: 'Explorar servicio QE', category: 'Cross-selling', clientId: client.body.record.id, deliveryType: 'Propio' },
       cookie: session,
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.initiative.category, 'Cross-selling');
     assert.equal(created.body.initiative.clientName, 'Cliente iniciativa');
     assert.equal(created.body.initiative.stage, 'pending');
+    assert.equal(created.body.initiative.deliveryType, 'Propio');
     const list = await app.json('GET', '/api/initiatives', { cookie: session });
     assert.equal(list.body.initiatives.some((item) => item.id === created.body.initiative.id), true);
     const initialEvents = await app.json('GET', `/api/initiatives/${created.body.initiative.id}/events`, { cookie: session });
@@ -1259,7 +1272,7 @@ describe('CRM API', () => {
     assert.equal(reopened.body.action.status, 'pending');
     assert.equal(reopened.body.action.completedAt, null);
     const audit = await app.json('GET', `/api/initiatives/${created.body.initiative.id}/events`, { cookie: session });
-    assert.ok(audit.body.events.some((event) => event.action === 'action_added'));
+    assert.ok(audit.body.events.some((event) => event.action === 'action_created'));
     assert.ok(audit.body.events.some((event) => event.action === 'action_completed'));
     assert.ok(audit.body.events.some((event) => event.action === 'action_reopened'));
     assert.ok(audit.body.events.some((event) => event.action === 'action_comment_added' && event.detail.commentId === comment.body.comment.id));
@@ -1274,8 +1287,9 @@ describe('CRM API', () => {
       app.db.exec('DROP TRIGGER reject_action_comment_event');
     }
 
-    const agreement = await app.json('POST', '/api/agreements', { body: { title: 'Acuerdo de soporte', clientId: client.body.record.id }, cookie: session });
+    const agreement = await app.json('POST', '/api/agreements', { body: { title: 'Acuerdo de soporte', clientId: client.body.record.id, deliveryType: 'Otra LOB' }, cookie: session });
     assert.equal(agreement.status, 201);
+    assert.equal(agreement.body.agreement.deliveryType, 'Otra LOB');
     const agreements = await app.json('GET', '/api/agreements', { cookie: session });
     assert.equal(agreements.body.agreements.some((item) => item.id === agreement.body.agreement.id), true);
   });
@@ -1307,15 +1321,53 @@ describe('CRM API', () => {
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = ? AND entity_id = ?').get('agreement', id).count, 0);
   });
 
+  test('opportunity account, Tower, and Responsable are required on the server', async () => {
+    const missingAccount = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, account: '', clientId: '' }, cookie: session });
+    assert.equal(missingAccount.status, 400);
+    assert.equal(missingAccount.body.error.field, 'account');
+    const missingTower = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, tower: '', towerId: '', towerIds: [] }, cookie: session });
+    assert.equal(missingTower.status, 400);
+    assert.equal(missingTower.body.error.field, 'tower');
+    const missingOwner = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, owner: '', ownerId: '' }, cookie: session });
+    assert.equal(missingOwner.status, 400);
+    assert.equal(missingOwner.body.error.field, 'owner');
+  });
+
+  test('notes and pending or completed actions support audited edit and delete mutations', async () => {
+    const agreement = (await app.json('POST', '/api/agreements', { body: { title: 'Acuerdo editable' }, cookie: session })).body.agreement;
+    const note = (await app.json('POST', `/api/agreements/${agreement.id}/actions`, { body: { text: 'Nota inicial', kind: 'note' }, cookie: session })).body.action;
+    const editedNote = await app.json('PATCH', `/api/actions/${note.id}`, { body: { text: 'Nota corregida' }, cookie: session });
+    assert.equal(editedNote.body.action.text, 'Nota corregida');
+    assert.equal((await app.json('DELETE', `/api/actions/${note.id}`, { cookie: session })).body.deleted, true);
+
+    const action = (await app.json('POST', `/api/agreements/${agreement.id}/actions`, { body: { text: 'Renovar', dueDate: '2026-12-10' }, cookie: session })).body.action;
+    const editedAction = await app.json('PATCH', `/api/actions/${action.id}`, { body: { text: 'Renovar contrato', dueDate: '2026-12-11', status: 'completed' }, cookie: session });
+    assert.equal(editedAction.body.action.text, 'Renovar contrato');
+    assert.equal(editedAction.body.action.status, 'completed');
+    assert.equal(editedAction.body.nextActionDate, '');
+    const reopened = await app.json('PATCH', `/api/actions/${action.id}`, { body: { status: 'pending' }, cookie: session });
+    assert.equal(reopened.body.nextActionDate, '2026-12-11');
+    const deleted = await app.json('DELETE', `/api/actions/${action.id}`, { cookie: session });
+    assert.equal(deleted.body.nextActionDate, '');
+
+    const history = await app.json('GET', `/api/agreements/${agreement.id}/events`, { cookie: session });
+    assert.ok(history.body.events.some((event) => event.action === 'note_created'));
+    assert.ok(history.body.events.some((event) => event.action === 'note_updated'));
+    assert.ok(history.body.events.some((event) => event.action === 'note_deleted'));
+    assert.ok(history.body.events.some((event) => event.action === 'action_completed'));
+    assert.ok(history.body.events.some((event) => event.action === 'action_reopened'));
+    assert.ok(history.body.events.some((event) => event.action === 'action_deleted'));
+  });
+
   test('pending dated actions drive the next action date of their record', async () => {
     const created = await app.json('POST', '/api/initiatives', { body: { title: 'Iniciativa con agenda', category: 'Cross-selling', nextActionDate: '2026-12-31' }, cookie: session });
     const id = created.body.initiative.id;
     const nextActionDate = () => app.db.prepare('SELECT next_action_date FROM initiatives WHERE id = ?').get(id).next_action_date;
 
-    // An undated action keeps the manually entered date.
+    // No pending dated actions means the parent date is cleared.
     const undated = await app.json('POST', `/api/initiatives/${id}/actions`, { body: { text: 'Sin fecha' }, cookie: session });
-    assert.equal(undated.body.nextActionDate, '2026-12-31');
-    assert.equal(nextActionDate(), '2026-12-31');
+    assert.equal(undated.body.nextActionDate, '');
+    assert.equal(nextActionDate(), '');
     const invalid = await app.json('POST', `/api/initiatives/${id}/actions`, { body: { text: 'Fecha rota', dueDate: '2026-02-30' }, cookie: session });
     assert.equal(invalid.status, 400);
 
@@ -1349,10 +1401,10 @@ describe('CRM API', () => {
     assert.deepEqual(mine.map((item) => [item.text, item.dueDate, item.entityType]), [['Más tarde', '2025-01-05', 'initiative'], ['Antes', '2026-11-20', 'initiative']]);
     assert.equal((await app.json('GET', '/api/actions')).status, 401);
 
-    // Without dated pending actions the last value stays and the field is editable again.
+    // Without dated pending actions the date clears and remains editable.
     await app.json('PATCH', `/api/actions/${later.body.action.id}`, { body: { status: 'completed' }, cookie: session });
     const undatedAgain = await app.json('PATCH', `/api/actions/${sooner.body.action.id}`, { body: { dueDate: '' }, cookie: session });
-    assert.equal(undatedAgain.body.nextActionDate, '2026-11-20');
+    assert.equal(undatedAgain.body.nextActionDate, '');
     const manual = await app.json('PATCH', `/api/initiatives/${id}`, { body: { nextActionDate: '2027-02-01' }, cookie: session });
     assert.equal(manual.status, 200);
     assert.equal(nextActionDate(), '2027-02-01');
@@ -1370,6 +1422,42 @@ describe('CRM API', () => {
     const ignored = await app.json('PATCH', `/api/opportunities/${id}`, { body: { nextActionDate: '2027-03-01' }, cookie: session });
     assert.equal(ignored.status, 200);
     assert.equal(ignored.body.opportunity.nextActionDate, '2026-11-28');
+  });
+
+  test('opportunity milestones are private to their owner, link safely to actions, and remain in history', async () => {
+    const first = (await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, title: 'Oportunidad con hitos', deliveryType: 'LOB' }, cookie: session })).body.opportunity;
+    const second = (await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, title: 'Otra oportunidad' }, cookie: session })).body.opportunity;
+    assert.equal(first.deliveryType, 'LOB');
+    const invalidDeliveryType = await app.json('PATCH', `/api/opportunities/${first.id}`, { body: { deliveryType: 'External' }, cookie: session });
+    assert.equal(invalidDeliveryType.status, 400);
+    const changedDeliveryType = await app.json('PATCH', `/api/opportunities/${first.id}`, { body: { deliveryType: 'Propio' }, cookie: session });
+    assert.equal(changedDeliveryType.body.opportunity.deliveryType, 'Propio');
+    const milestone = await app.json('POST', `/api/opportunities/${first.id}/milestones`, { body: { title: 'Propuesta', dueDate: '2026-12-01' }, cookie: session });
+    assert.equal(milestone.status, 201);
+    const otherOwner = await app.json('POST', `/api/opportunities/${second.id}/actions`, { body: { text: 'No compartir', milestoneId: milestone.body.milestone.id }, cookie: session });
+    assert.equal(otherOwner.status, 400);
+
+    const action = await app.json('POST', `/api/opportunities/${first.id}/actions`, { body: { text: 'Enviar propuesta', dueDate: '2026-12-01', milestoneId: milestone.body.milestone.id }, cookie: session });
+    assert.equal(action.body.action.milestoneId, milestone.body.milestone.id);
+    const updated = await app.json('PATCH', `/api/actions/${action.body.action.id}`, { body: { text: 'Enviar versión final', dueDate: '2026-12-02', milestoneId: '' }, cookie: session });
+    assert.equal(updated.body.action.text, 'Enviar versión final');
+    assert.equal(updated.body.action.milestoneId, '');
+    assert.equal(updated.body.nextActionDate, '2026-12-02');
+    const changedMilestone = await app.json('PATCH', `/api/milestones/${milestone.body.milestone.id}`, { body: { dueDate: '2026-12-03' }, cookie: session });
+    assert.equal(changedMilestone.body.milestone.dueDate, '2026-12-03');
+
+    await app.json('PATCH', `/api/actions/${action.body.action.id}`, { body: { milestoneId: milestone.body.milestone.id }, cookie: session });
+    const removed = await app.json('DELETE', `/api/milestones/${milestone.body.milestone.id}`, { cookie: session });
+    assert.equal(removed.status, 200);
+    const actions = await app.json('GET', `/api/opportunities/${first.id}/actions`, { cookie: session });
+    assert.equal(actions.body.actions[0].milestoneId, '');
+    assert.equal(app.db.prepare('SELECT milestone_id FROM record_actions WHERE id = ?').get(action.body.action.id).milestone_id, null);
+    const history = await app.json('GET', `/api/opportunities/${first.id}/events`, { cookie: session });
+    assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_created'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_updated'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_deleted'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'action_milestone_linked'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'action_milestone_unlinked'));
   });
 
   test('initiatives follow the four-stage lifecycle, fixed categories, priority, status, and services', async () => {
@@ -1538,7 +1626,10 @@ describe('CRM API', () => {
     assert.deepEqual(deleted.body, { deleted: true });
     assert.equal(app.db.prepare('SELECT id FROM opportunities WHERE id = ?').get(id), undefined);
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM card_events WHERE card_id = ?').get(id).count, 0);
-    assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('opportunity', id).count, 0);
+    assert.ok(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('opportunity', id).count > 0);
+    const deletedHistory = await app.json('GET', `/api/opportunities/${id}/events`, { cookie: session });
+    assert.ok(deletedHistory.body.events.some((event) => event.action === 'deleted'));
+    assert.ok(deletedHistory.body.events.some((event) => event.action === 'action_deleted'));
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = ? AND entity_id = ?').get('opportunity', id).count, 0);
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_action_comments WHERE action_id = ?').get(action.body.action.id).count, 0);
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM workspace_links WHERE entity_type = ? AND entity_id = ?').get('opportunity', id).count, 0);
@@ -1574,7 +1665,10 @@ describe('CRM API', () => {
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM initiative_services WHERE initiative_id = ?').get(id).count, 0);
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = ? AND entity_id = ?').get('initiative', id).count, 0);
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_action_comments WHERE action_id = ?').get(action.body.action.id).count, 0);
-    assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('initiative', id).count, 0);
+    assert.ok(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('initiative', id).count > 0);
+    const deletedHistory = await app.json('GET', `/api/initiatives/${id}/events`, { cookie: session });
+    assert.ok(deletedHistory.body.events.some((event) => event.action === 'deleted'));
+    assert.ok(deletedHistory.body.events.some((event) => event.action === 'action_deleted'));
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM workspace_links WHERE entity_type = ? AND entity_id = ?').get('initiative', id).count, 0);
     assert.equal((await app.json('DELETE', `/api/initiatives/${id}`, { cookie: session })).status, 404);
 
@@ -1776,7 +1870,9 @@ describe('CRM API', () => {
     const removed = await app.json('DELETE', `/api/agreements/${agreementId}`, { cookie: session });
     assert.equal(removed.status, 200);
     assert.equal(app.db.prepare('SELECT id FROM framework_agreements WHERE id = ?').get(agreementId), undefined);
-    assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('agreement', agreementId).count, 0);
+    assert.ok(app.db.prepare('SELECT COUNT(*) AS count FROM entity_events WHERE entity_type = ? AND entity_id = ?').get('agreement', agreementId).count > 0);
+    const deletedHistory = await app.json('GET', `/api/agreements/${agreementId}/events`, { cookie: session });
+    assert.ok(deletedHistory.body.events.some((event) => event.action === 'deleted'));
     assert.equal((await app.json('DELETE', `/api/agreements/${agreementId}`, { cookie: session })).status, 404);
     assert.equal((await app.json('DELETE', `/api/agreements/${agreementId}`)).status, 401);
 
@@ -1930,10 +2026,9 @@ describe('CRM API', () => {
     assert.equal(patch.status, 200);
     assert.equal(patch.body.events.length, 1);
     assert.equal(patch.body.events[0].action, 'updated');
-    assert.deepEqual(patch.body.events[0].detail, { fields: ['title', 'amount'] });
-    const serialized = JSON.stringify(patch.body.events[0].detail);
-    assert.ok(!serialized.includes('Título renovado'));
-    assert.ok(!serialized.includes('200.000'));
+    assert.deepEqual(patch.body.events[0].detail.fields, ['title', 'amount']);
+    assert.deepEqual(patch.body.events[0].detail.oldValues, { title: 'Título original', amount: '185000' });
+    assert.deepEqual(patch.body.events[0].detail.newValues, { title: 'Título renovado', amount: '200000' });
   });
 
   test('a stage and field change in the same PATCH writes moved then updated', async () => {
@@ -1953,7 +2048,9 @@ describe('CRM API', () => {
     assert.equal(patch.body.events[0].action, 'moved');
     assert.deepEqual(patch.body.events[0].detail, { from: 'prospecting', to: 'contacted' });
     assert.equal(patch.body.events[1].action, 'updated');
-    assert.deepEqual(patch.body.events[1].detail, { fields: ['title'] });
+    assert.deepEqual(patch.body.events[1].detail.fields, ['title']);
+    assert.deepEqual(patch.body.events[1].detail.oldValues, { title: 'Doble cambio' });
+    assert.deepEqual(patch.body.events[1].detail.newValues, { title: 'Doble cambio aplicado' });
 
     const stored = await app.json('GET', `/api/opportunities/${id}/events`, { cookie: session });
     // Newest first: the updated event has the higher id.
@@ -2748,6 +2845,10 @@ describe('monthly reports', () => {
 
     // Later data changes, and later requests, leave the stored snapshot untouched.
     clock.value = '2026-04-02T09:00:00.000Z';
+    // The inactivity window is five minutes, so a one-day clock jump needs a fresh login.
+    const relogin = await app.login({ email: 'reports@example.com', password: 'password123' });
+    assert.equal(relogin.status, 200);
+    cookie = relogin.cookie;
     const march = (await app.json('GET', '/api/opportunities', { cookie })).body.opportunities.find((item) => item.title === 'Staffing marzo');
     assert.equal((await app.json('PATCH', `/api/opportunities/${march.id}`, { body: { amount: '9.999' }, cookie })).status, 200);
     assert.equal((await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, title: 'Abril' }, cookie })).status, 201);

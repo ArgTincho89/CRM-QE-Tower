@@ -51,6 +51,7 @@ async function request(path, { method = 'GET', body } = {}) {
 
 export const getVersion = () => request('/version');
 export const getMe = () => request('/me');
+export const recordSessionActivity = () => request('/auth/activity', { method: 'POST', body: {} });
 export const login = (body) => request('/auth/login', { method: 'POST', body });
 export const register = (body) => request('/auth/register', { method: 'POST', body });
 export const logout = () => request('/auth/logout', { method: 'POST' });
@@ -67,6 +68,7 @@ export const listEvents = (id, { limit } = {}) => {
   return request(`/opportunities/${encodeURIComponent(id)}/events${query}`);
 };
 export const listInitiativeEvents = (id) => request(`/initiatives/${encodeURIComponent(id)}/events`);
+export const listAgreementEvents = (id) => request(`/agreements/${encodeURIComponent(id)}/events`);
 export const listClients = () => request('/clients');
 export const createClient = (body) => request('/clients', { method: 'POST', body });
 export const updateClient = (id, body) => request(`/clients/${encodeURIComponent(id)}`, { method: 'PATCH', body });
@@ -114,9 +116,15 @@ export const updateAgreement = (id, body) => request(`/agreements/${encodeURICom
 export const deleteAgreement = (id) => request(`/agreements/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const listActions = (type, id) => request(`/${type}/${encodeURIComponent(id)}/actions`);
 export const createAction = (type, id, body) => request(`/${type}/${encodeURIComponent(id)}/actions`, { method: 'POST', body });
-// Pending actions with a due date across every record (calendar): { actions: [{ ..., entityType, entityId }] }.
+// Dated actions across every record (calendar): { actions: [{ ..., entityType, entityId }] }.
 export const listScheduledActions = () => request('/actions');
 export const updateAction = (id, body) => request(`/actions/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+export const deleteAction = (id) => request(`/actions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const listMilestones = (id) => request(`/opportunities/${encodeURIComponent(id)}/milestones`);
+export const listAllMilestones = () => request('/opportunity-milestones');
+export const createMilestone = (id, body) => request(`/opportunities/${encodeURIComponent(id)}/milestones`, { method: 'POST', body });
+export const updateMilestone = (id, body) => request(`/milestones/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+export const deleteMilestone = (id) => request(`/milestones/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const createActionComment = (id, body) => request(`/actions/${encodeURIComponent(id)}/comments`, { method: 'POST', body });
 // Minimal user directory ({ id, name }) for the "Asignado a" selector.
 // Record comments: kind is 'opportunities', 'initiatives' or 'agreements'.

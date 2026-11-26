@@ -53,9 +53,10 @@ export function describeOpportunityType(id) {
 
 /** Returns a Spanish error message, or '' when the type is one of the allowed ids. */
 export function validateOpportunityType(value) {
+  if (!value) return 'Este campo es obligatorio';
   return opportunityTypes.some((item) => item.id === value)
     ? ''
-    : 'Selecciona el tipo de oportunidad (Pliego, Oferta o Staffing).';
+    : 'Selecciona el tipo de oportunidad (Pliego, Oferta o Dotación de personal).';
 }
 
 /** Staffing requests may arrive before a client exists: their client is optional. */

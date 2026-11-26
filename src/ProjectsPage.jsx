@@ -3,7 +3,7 @@ import { listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
   AUTOMATION_STATES, DEFAULT_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_FORM_FIELDS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, NAQ_LEVELS, PROJECT_FORM_FIELDS, PROJECT_PHASES,
-  PROJECT_STATUSES, PROJECT_TYPES, QA_SERVICE_TYPES, RISK_LEVELS, TESTING_SCOPE_DEFAULTS, filterRecords, mergeOptions, safeExternalUrl, validateDeliveryProjectForm, validateProjectForm,
+  PROJECT_STATUSES, PROJECT_TYPES, QA_SERVICE_TYPES, RISK_LEVELS, TESTING_SCOPE_DEFAULTS, filterRecords, mergeOptions, projectOptionLabel, safeExternalUrl, validateDeliveryProjectForm, validateProjectForm,
 } from './people.js';
 import { loadProjectTab, saveProjectTab } from './preferences.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
@@ -27,7 +27,7 @@ function ProjectLink({ url, text }) {
   return <a href={href} target="_blank" rel="noopener noreferrer">{text || 'Abrir proyecto'}<span className="sr-only"> (se abre en una pestaña nueva)</span></a>;
 }
 
-const scopeText = (row) => (row.testingScope || []).join(', ');
+const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
 export default function ProjectsPage({ clients = [], towers = [], onNotice, onUnauthorized }) {
@@ -53,18 +53,18 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
   const records = collection.records;
   const editing = actions.editing;
   const rows = filterRecords(records, query, ['code', 'applicationName', 'client', 'naq', 'projectType', 'deliveryTarget', 'testingScope', 'qaServiceType', 'phase', 'riskLevel', 'automation', 'status', 'qaOwner', 'comments']);
-  // "QA Owner" is a person: talents of People plus any name already stored.
+  // The QA owner is a person: talents plus any name already stored.
   const ownerOptions = mergeOptions(talents.records.map((talent) => talent.name), records.map((record) => record.qaOwner));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
 
   return <>
-    <RecordPanel title="QE - NAQ Application Portfolio" description="Portfolio de aplicaciones con servicio QA. Pulsa una fila para ver su detalle." tableId="projects-portfolio"
+    <RecordPanel title="Cartera de aplicaciones QE - NAQ" description="Cartera de aplicaciones con servicio QA. Pulsa una fila para ver su detalle." tableId="projects-portfolio"
       columns={[
         textColumn('code', 'ID'), textColumn('applicationName', 'Aplicación'), textColumn('version', 'Versión'), textColumn('client', 'Cliente'), textColumn('naq', 'NAQ'),
-        textColumn('projectType', 'Tipo de proyecto'), textColumn('deliveryTarget', 'Delivery target'),
+        textColumn('projectType', 'Tipo de proyecto'), { id: 'deliveryTarget', label: 'Objetivo de delivery', value: (row) => row.deliveryTarget, render: (row) => projectOptionLabel(row.deliveryTarget) },
         { id: 'testingScope', label: 'Alcance de pruebas', sortable: false, value: scopeText, render: (row) => (row.testingScope?.length ? <span className="ops-chips">{row.testingScope.map((item) => <span key={item} className="status-pill ops-chip">{item}</span>)}</span> : '—') },
-        ...CHOICE_FIELDS.map(([id, label]) => textColumn(id, label)),
+        ...CHOICE_FIELDS.map(([id, label]) => ({ id, label, value: (row) => row[id], render: (row) => projectOptionLabel(row[id]) })),
         { id: 'projectUrl', label: 'URL del proyecto', value: (row) => row.projectUrlText || row.projectUrl, render: (row) => <ProjectLink url={row.projectUrl} text={row.projectUrlText} /> },
         textColumn('qaOwner', 'Responsable QA'),
         dateColumn('qaEntryDate', 'Fecha de entrada QA'),
@@ -85,10 +85,10 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
         { id: 'client', label: 'Cliente', type: 'select', placeholder: 'Sin cliente', options: clientNameOptions(clients, editing.client), hint: 'Clientes de Datos Maestros.' },
         { id: 'naq', label: 'NAQ', type: 'select', placeholder: 'Sin NAQ', options: mergeOptions(NAQ_LEVELS, [editing.naq]) },
         { id: 'projectType', label: 'Tipo de proyecto', type: 'select', placeholder: 'Sin tipo', options: mergeOptions(PROJECT_TYPES, [editing.projectType]), hint: 'Tipologías del modelo de Quality Gates.' },
-        { id: 'deliveryTarget', label: 'Delivery target', type: 'select', placeholder: 'Sin delivery target', options: mergeOptions(DELIVERY_TARGETS, [editing.deliveryTarget]) },
-        ...CHOICE_FIELDS.map(([id, label, options]) => ({ id, label, type: 'select', placeholder: 'Sin valor', options: mergeOptions(options, [editing[id]]) })),
-        { id: 'testingScope', label: 'Alcance de pruebas', type: 'checklist', options: mergeOptions(TESTING_SCOPE_DEFAULTS, editing.testingScope || []) },
-        { id: 'qaOwner', label: 'Responsable QA', type: 'combo', options: ownerOptions, hint: 'Talento de People o nombre/correo.' },
+        { id: 'deliveryTarget', label: 'Objetivo de delivery', type: 'select', placeholder: 'Sin definir', options: mergeOptions(DELIVERY_TARGETS, [editing.deliveryTarget]) },
+        ...CHOICE_FIELDS.map(([id, label, options]) => ({ id, label, type: 'select', placeholder: 'Sin valor', options: mergeOptions(options, [editing[id]]).map((value) => ({ value, label: projectOptionLabel(value) })) })),
+        { id: 'testingScope', label: 'Alcance de pruebas', type: 'checklist', options: mergeOptions(TESTING_SCOPE_DEFAULTS, editing.testingScope || []).map((value) => ({ value, label: projectOptionLabel(value) })) },
+        { id: 'qaOwner', label: 'Responsable QA', type: 'combo', options: ownerOptions, hint: 'Talento de la sección Personas o nombre/correo.' },
         { id: 'projectUrl', label: 'URL del proyecto', type: 'url', wide: true, hint: 'Solo enlaces http:// o https://.' },
         { id: 'projectUrlText', label: 'Texto del enlace', hint: 'Opcional. Si se deja vacío se muestra «Abrir proyecto».' },
         { id: 'qaEntryDate', label: 'Fecha de entrada QA', type: 'date' },
@@ -106,9 +106,9 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
       { label: 'Cliente', value: detail.client },
       { label: 'NAQ', value: detail.naq },
       { label: 'Tipo de proyecto', value: detail.projectType },
-      { label: 'Delivery target', value: detail.deliveryTarget },
+      { label: 'Objetivo de delivery', value: projectOptionLabel(detail.deliveryTarget) },
       { label: 'Alcance de pruebas', value: scopeText(detail) },
-      ...CHOICE_FIELDS.map(([id, label]) => ({ label, value: detail[id] })),
+      ...CHOICE_FIELDS.map(([id, label]) => ({ label, value: projectOptionLabel(detail[id]) })),
       { label: 'URL del proyecto', value: detail.projectUrl ? <ProjectLink url={detail.projectUrl} text={detail.projectUrlText} /> : '' },
       { label: 'Responsable QA', value: detail.qaOwner },
       { label: 'Fecha de entrada QA', value: detail.qaEntryDate },
@@ -162,7 +162,7 @@ function DeliveryProjectsPanel({ clients, towers, onNotice, onUnauthorized }) {
         { id: 'clientId', label: 'Cliente', type: 'select', required: true, placeholder: 'Selecciona un cliente', options: masterOptions(clients, editing.clientId) },
         { id: 'status', label: 'Estado', type: 'select', required: true, placeholder: 'Selecciona un estado', options: DELIVERY_PROJECT_STATUSES },
         { id: 'towerId', label: 'Tower', type: 'select', placeholder: 'Sin tower', options: masterOptions(towers, editing.towerId), hint: 'Opcional.' },
-        { id: 'talentId', label: 'Responsable', type: 'select', placeholder: 'Sin responsable', options: masterOptions(talents.records, editing.talentId), hint: 'Opcional. Talento de People.' },
+        { id: 'talentId', label: 'Responsable', type: 'select', placeholder: 'Sin responsable', options: masterOptions(talents.records, editing.talentId), hint: 'Opcional. Talento de la sección Personas.' },
         { id: 'startDate', label: 'Fecha inicio', type: 'date' },
         { id: 'endDate', label: 'Fecha fin', type: 'date' },
         { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'date', hint: 'Aparece en el Calendario con el texto del hito.' },

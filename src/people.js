@@ -33,6 +33,19 @@ export const RISK_LEVELS = ['Low', 'Medium', 'High', 'Critical'];
 export const AUTOMATION_STATES = ['Not Required', 'Planned', 'In Progress', 'Implemented'];
 export const PROJECT_STATUSES = ['Planned', 'In Progress', 'On Hold', 'Completed', 'Cancelled'];
 
+const PROJECT_OPTION_LABELS = {
+  Functional: 'Funcional', Performance: 'Rendimiento', Security: 'Seguridad', Accessibility: 'Accesibilidad',
+  'Full QA': 'QA integral', 'QA Support': 'Soporte QA', Automation: 'Automatización', Auditor: 'Auditoría',
+  Pressales: 'Preventa', Win: 'Ganada', Lost: 'Perdida', Low: 'Bajo', Medium: 'Medio', High: 'Alto', Critical: 'Crítico',
+  'Not Required': 'No requerida', Planned: 'Planificado', 'In Progress': 'En curso', Implemented: 'Implementada',
+  'On Hold': 'En pausa', Completed: 'Completado', Cancelled: 'Cancelado',
+};
+
+/** Spanish UI label for a legacy stored NAQ option; the persisted code remains unchanged. */
+export function projectOptionLabel(value) {
+  return PROJECT_OPTION_LABELS[String(value ?? '')] || String(value ?? '');
+}
+
 export const ASSIGNMENT_LIMIT = 100;
 
 /** "Tipo de proyecto" of the NAQ portfolio: the project typologies of the Quality Gates model. */
@@ -255,9 +268,9 @@ function numberError(value, { min = 0, max = Infinity, required = false, label }
   return '';
 }
 
-export const TALENT_FORM_FIELDS = ['name', 'location', 'category', 'profiles', 'lobIds', 'towerIds', 'primaryTowerId'];
-/** Fields of the create dialog: the name is composed from these, so `name` is not a form field. */
 export const TALENT_CREATE_FORM_FIELDS = ['firstName', 'lastName', 'secondLastName', 'location', 'category', 'profiles', 'lobIds', 'towerIds', 'primaryTowerId'];
+/** Create and edit forms share the three persisted name components. */
+export const TALENT_FORM_FIELDS = TALENT_CREATE_FORM_FIELDS;
 export const SKILL_FORM_FIELDS = ['talentId', 'activityId', 'currentLevel', 'targetLevel', 'careerLevel', 'certificate', 'comment'];
 export const ASSIGNMENT_FORM_FIELDS = ['talentId', 'towerId', 'lobId', 'clientId', 'percentage', 'startDate', 'endDate'];
 export const ACTIVITY_FORM_FIELDS = ['name', 'category', ...CAREER_LEVELS.map((level) => level.toLowerCase())];
@@ -299,9 +312,9 @@ export function composeTalentName({ firstName = '', lastName = '', secondLastNam
 /** Create-only validation: first name, first surname and second surname, plus the shared talent rules. */
 export function validateTalentCreateForm(form) {
   const errors = {};
-  if (isBlank(form.firstName)) errors.firstName = 'Indica el nombre.';
-  if (isBlank(form.lastName)) errors.lastName = 'Indica el primer apellido.';
-  if (isBlank(form.secondLastName)) errors.secondLastName = 'Indica el segundo apellido.';
+  if (isBlank(form.firstName)) errors.firstName = 'Este campo es obligatorio';
+  if (isBlank(form.lastName)) errors.lastName = 'Este campo es obligatorio';
+  if (isBlank(form.secondLastName)) errors.secondLastName = 'Este campo es obligatorio';
   // The composed name error is redundant with the three fields above.
   const talentErrors = validateTalentForm({ ...form, name: composeTalentName(form) });
   delete talentErrors.name;

@@ -16,10 +16,10 @@ const MIN_ACCEPTED_N = 1024;
 const MAX_ACCEPTED_N = 1048576;
 
 export const SESSION_COOKIE_NAME = 'crm_session';
-export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const SESSION_MAX_AGE_SECONDS = 604800;
-/** Sliding refresh granularity: at most one `expires_at` write per session per hour. */
-export const SESSION_REFRESH_MS = 60 * 60 * 1000;
+export const SESSION_TTL_MS = 5 * 60 * 1000;
+// The database expiry is authoritative; the cookie remains available for the browser session so
+// each authenticated request can refresh it without requiring a new login every five minutes.
+export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
 /** At least 8 characters, at most 200. Anything else is rejected before hashing. */
 export function validatePassword(password) {
@@ -184,10 +184,20 @@ export function createSession(db, userId, now = new Date()) {
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
 
   db.prepare(
-    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-  ).run(hashSessionToken(token), userId, createdAt, expiresAt);
+    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_activity_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(hashSessionToken(token), userId, createdAt, expiresAt, createdAt);
 
   return { token, createdAt, expiresAt };
+}
+
+/** Extends a live session only after an explicit client activity signal. */
+export function refreshSession(db, token, now = new Date()) {
+  if (typeof token !== 'string' || !token) return false;
+  const nowIso = now.toISOString();
+  const result = db.prepare('UPDATE sessions SET expires_at = ?, last_activity_at = ? WHERE token_hash = ? AND expires_at > ?')
+    .run(new Date(now.getTime() + SESSION_TTL_MS).toISOString(), nowIso, hashSessionToken(token), nowIso);
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+  return result.changes > 0;
 }
 
 export function destroySession(db, token) {
@@ -199,7 +209,7 @@ export function destroySession(db, token) {
 /**
  * Resolves the authenticated user for a request, or null.
  * Expired rows for the presented token are deleted lazily, and a valid session is
- * extended at most once per hour (sliding expiry without write amplification).
+ * extended only by refreshSession after an explicit client activity signal.
  *
  * Returns `{ id, email, name, role }` — never the password hash.
  */
@@ -210,7 +220,7 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
   const tokenHash = hashSessionToken(token);
   const row = db
     .prepare(
-      `SELECT s.expires_at, u.id, u.email, u.name, u.role
+      `SELECT s.expires_at, s.last_activity_at, s.created_at, u.id, u.email, u.name, u.role
          FROM sessions s
          JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = ?`,
@@ -225,16 +235,16 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
     return null;
   }
 
-  const user = { id: row.id, email: row.email, name: row.name, role: row.role };
-
-  if (expiresMs - nowMs <= SESSION_TTL_MS - SESSION_REFRESH_MS) {
+  // Sessions created before the inactivity field was introduced are granted one authenticated
+  // request to migrate, then they use the same five-minute sliding window as new sessions.
+  if (!row.last_activity_at) {
     const nowIso = new Date(nowMs).toISOString();
-    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(
-      new Date(nowMs + SESSION_TTL_MS).toISOString(),
-      tokenHash,
+    db.prepare('UPDATE sessions SET expires_at = ?, last_activity_at = ? WHERE token_hash = ?').run(
+      new Date(nowMs + SESSION_TTL_MS).toISOString(), nowIso, tokenHash,
     );
-    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
   }
+
+  const user = { id: row.id, email: row.email, name: row.name, role: row.role };
 
   return user;
 }

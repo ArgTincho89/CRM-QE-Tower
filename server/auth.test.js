@@ -7,6 +7,7 @@ import {
   destroySession,
   formatSessionCookieValue,
   getSessionUser,
+  refreshSession,
   hashPassword,
   readSessionCookieValue,
   serializeSessionCookie,
@@ -172,7 +173,7 @@ test('expired sessions are rejected and deleted lazily', () => {
   }
 });
 
-test('the session expiry slides at most once per hour', () => {
+test('only explicit browser activity slides the five-minute session expiry', () => {
   const temp = createTempDatabase();
   try {
     const userId = insertUser(temp.db);
@@ -187,17 +188,15 @@ test('the session expiry slides at most once per hour', () => {
 
     assert.equal(new Date(expiry()).getTime(), startedAt.getTime() + SESSION_TTL_MS);
 
-    // 30 minutes later: still inside the quiet window, no write.
-    getSessionUser(req, { db: temp.db, config }, new Date('2026-01-01T00:30:00.000Z'));
+    assert.equal(SESSION_TTL_MS, 5 * 60 * 1000);
+    getSessionUser(req, { db: temp.db, config }, new Date(startedAt.getTime() + 60_000));
     assert.equal(new Date(expiry()).getTime(), startedAt.getTime() + SESSION_TTL_MS);
+    assert.equal(refreshSession(temp.db, token, new Date(startedAt.getTime() + 60_000)), true);
+    assert.equal(new Date(expiry()).getTime(), startedAt.getTime() + 6 * 60_000);
 
-    // Two hours later: refreshed.
-    getSessionUser(req, { db: temp.db, config }, new Date('2026-01-01T02:00:00.000Z'));
-    assert.equal(expiry(), '2026-01-08T02:00:00.000Z');
-
-    // One minute after the refresh: inside the quiet window again.
-    getSessionUser(req, { db: temp.db, config }, new Date('2026-01-01T02:01:00.000Z'));
-    assert.equal(expiry(), '2026-01-08T02:00:00.000Z');
+    // No request arrives after the inactivity deadline, so the session is deleted and cannot be revived.
+    assert.equal(getSessionUser(req, { db: temp.db, config }, new Date(startedAt.getTime() + 6 * 60_000)), null);
+    assert.equal(temp.db.prepare('SELECT COUNT(*) AS count FROM sessions').get().count, 0);
   } finally {
     temp.cleanup();
   }

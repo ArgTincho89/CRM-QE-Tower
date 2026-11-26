@@ -314,6 +314,9 @@ const RESOURCES = {
     order: 'ORDER BY talents.sort_order, talents.name COLLATE NOCASE',
     fields: [
       ['name', text('name', 'Nombre', { max: 120, required: true })],
+      ['first_name', text('firstName', 'Nombre', { max: 80 })],
+      ['last_name', text('lastName', 'Primer apellido', { max: 80 })],
+      ['second_last_name', text('secondLastName', 'Segundo apellido', { max: 80 })],
       ['location', text('location', 'Ubicación', { max: 120 })],
       ['category', oneOf('category', 'Categoría', TALENT_CATEGORIES)],
       ['profile', choiceList('profiles', 'Perfil', TALENT_PROFILES)],
@@ -323,7 +326,15 @@ const RESOURCES = {
       relation('lobIds', 'lobNames', 'LoBs', { table: 'talent_lobs', owner: 'talent_id', column: 'lob_id', master: 'lobs' }),
       relation('towerIds', 'towerNames', 'Towers', { table: 'talent_towers', owner: 'talent_id', column: 'tower_id', master: 'towers' }),
     ],
-    validate(db, values, id, relations) {
+    validate(db, values, id, relations, body = {}) {
+      const nameFields = ['firstName', 'lastName', 'secondLastName'];
+      if (nameFields.some((field) => Object.hasOwn(body, field))) {
+        for (const [field, label] of [['firstName', 'Nombre'], ['lastName', 'Primer apellido'], ['secondLastName', 'Segundo apellido']]) {
+          if (!String(body[field] ?? '').trim()) throw validationError('Este campo es obligatorio', field);
+        }
+        const surnames = [values.last_name, values.second_last_name].filter(Boolean).join(', ');
+        values.name = surnames ? `${surnames}, ${values.first_name}` : values.first_name;
+      }
       const found = db.prepare('SELECT id FROM talents WHERE name = ? COLLATE NOCASE').get(values.name);
       if (found && found.id !== id) throw new HttpError(409, 'duplicate_record', 'Ya existe un talento con ese nombre.', 'name');
       // The main tower (accountable for billability) must be one of the talent's towers.
@@ -334,10 +345,10 @@ const RESOURCES = {
       }
     },
     deleteChecks: [
-      ['SELECT COUNT(*) AS count FROM talent_skills WHERE talent_id = $id', 'skill', 'skills'],
+      ['SELECT COUNT(*) AS count FROM talent_skills WHERE talent_id = $id', 'competencia', 'competencias'],
       ['SELECT COUNT(*) AS count FROM assignments WHERE talent_id = $id', 'asignación', 'asignaciones'],
       ['SELECT COUNT(*) AS count FROM training_plan WHERE talent_id = $id', 'fila del plan de formación', 'filas del plan de formación'],
-      ['SELECT COUNT(*) AS count FROM performance_reviews WHERE talent_id = $id', 'objetivo de performance review', 'objetivos de performance review'],
+      ['SELECT COUNT(*) AS count FROM performance_reviews WHERE talent_id = $id', 'objetivo de evaluación de desempeño', 'objetivos de evaluación de desempeño'],
       ['SELECT COUNT(*) AS count FROM delivery_projects WHERE talent_id = $id', 'proyecto', 'proyectos'],
       ['SELECT COUNT(*) AS count FROM talent_certifications WHERE talent_id = $id', 'certificación', 'certificaciones'],
     ],
@@ -355,15 +366,15 @@ const RESOURCES = {
     order: 'ORDER BY activity_catalog.sort_order, activity_catalog.name',
     // l1..l7 keep the raw cell text: ✅ required, ⚪ optional, other text a specific role, '' not applicable.
     fields: [
-      ['name', text('name', 'Actividad (Skill)', { max: 200, required: true })],
-      ['category', text('category', 'Skill - Categoría', { max: 120 })],
+      ['name', text('name', 'Actividad (competencia)', { max: 200, required: true })],
+      ['category', text('category', 'Competencia - Categoría', { max: 120 })],
       ...CAREER_LEVELS.map((level) => [level.toLowerCase(), text(level.toLowerCase(), level, { max: 120 })]),
     ],
     // Seeded ids are the catalog's numeric "ID" column, so new activities continue that sequence.
     newId: (db) => String(nextInteger(db, 'activity_catalog', 'id')),
     insertDefaults: (db) => ({ sort_order: nextInteger(db, 'activity_catalog', 'sort_order') }),
     deleteChecks: [
-      ['SELECT COUNT(*) AS count FROM talent_skills WHERE activity_id = $id', 'skill de talento', 'skills de talento'],
+      ['SELECT COUNT(*) AS count FROM talent_skills WHERE activity_id = $id', 'competencia de talento', 'competencias de talento'],
     ],
     describe: (row) => row.name,
     map: (record) => ({ ...record, levels: Object.fromEntries(CAREER_LEVELS.map((level) => [level, record[level.toLowerCase()] ?? ''])) }),
@@ -371,8 +382,8 @@ const RESOURCES = {
   'talent-skills': {
     table: 'talent_skills',
     entityType: 'talent_skill',
-    subject: 'la skill',
-    notFound: 'La skill no existe.',
+    subject: 'la competencia',
+    notFound: 'La competencia no existe.',
     select: `SELECT talent_skills.*, talents.name AS talent_name, activity_catalog.name AS activity_name,
         activity_catalog.category AS activity_category
       FROM talent_skills JOIN talents ON talents.id = talent_skills.talent_id
@@ -380,7 +391,7 @@ const RESOURCES = {
     order: 'ORDER BY talents.name COLLATE NOCASE, activity_catalog.sort_order, activity_catalog.name',
     fields: [
       ['talent_id', reference('talentId', 'Persona', 'talents', { required: true })],
-      ['activity_id', reference('activityId', 'Actividad (Skill)', 'activity_catalog', { required: true })],
+      ['activity_id', reference('activityId', 'Actividad (competencia)', 'activity_catalog', { required: true })],
       ['current_level', number('currentLevel', 'Nivel actual', { min: 1, max: 4, required: true, integer: true })],
       ['target_level', number('targetLevel', 'Nivel objetivo', { min: 1, max: 4, integer: true })],
       ['certificate', text('certificate', 'Certificado', { max: 200 })],
@@ -434,7 +445,7 @@ const RESOURCES = {
     table: 'performance_reviews',
     entityType: 'performance_review',
     subject: 'el objetivo',
-    notFound: 'El objetivo de performance review no existe.',
+    notFound: 'El objetivo de evaluación de desempeño no existe.',
     select: `SELECT performance_reviews.*, talents.name AS talent_name
       FROM performance_reviews JOIN talents ON talents.id = performance_reviews.talent_id`,
     order: 'ORDER BY performance_reviews.year DESC, talents.name COLLATE NOCASE, performance_reviews.created_at',
@@ -530,7 +541,7 @@ const RESOURCES = {
     fields: [
       ['year', number('year', 'Año', { min: 2000, max: 2100, required: true, integer: true })],
       ['title', text('title', 'Título', { max: 200 })],
-      ['business_case', jsonList('businessCase', 'Business case', { concept: { type: 'text', max: 200, required: true }, detail: { type: 'text', max: 4000 } })],
+      ['business_case', jsonList('businessCase', 'Caso de negocio', { concept: { type: 'text', max: 200, required: true }, detail: { type: 'text', max: 4000 } })],
       ['investment_lines', jsonList('investmentLines', 'Plan de inversión', { line: { type: 'text', max: 200, required: true }, priority: { type: 'text', max: 120 }, unitPrice: 'number', vouchers: 'number' })],
       ['investment_note', text('investmentNote', 'Nota del plan de inversión', { max: 4000 })],
       ['category_targets', jsonList('categoryTargets', 'Objetivos por categoría', { category: { type: 'text', max: 120, required: true }, target: 'number' })],
@@ -599,12 +610,12 @@ const RESOURCES = {
     order: 'ORDER BY projects.application_name COLLATE NOCASE',
     fields: [
       ['code', text('code', 'ID', { max: 60 })],
-      ['application_name', text('applicationName', 'Application Name', { max: 200, required: true })],
-      ['version', text('version', 'Version', { max: 60 })],
-      ['client', text('client', 'Client', { max: 200 })],
+      ['application_name', text('applicationName', 'Nombre de la aplicación', { max: 200, required: true })],
+      ['version', text('version', 'Versión', { max: 60 })],
+      ['client', text('client', 'Cliente', { max: 200 })],
       ['naq', normalizedText('naq', 'NAQ', normalizeNaq, { max: 60 })],
       ['project_type', text('projectType', 'Tipo de proyecto', { max: 120 })],
-      ['delivery_target', normalizedText('deliveryTarget', 'Delivery target', normalizeDeliveryTarget, { max: 120 })],
+      ['delivery_target', normalizedText('deliveryTarget', 'Objetivo de delivery', normalizeDeliveryTarget, { max: 120 })],
       ['testing_scope', stringList('testingScope', 'Alcance de pruebas')],
       ['qa_service_type', text('qaServiceType', 'Tipo de servicio QA', { max: 120 })],
       ['phase', text('phase', 'Fase', { max: 120 })],
@@ -707,7 +718,7 @@ function insertRecord(db, resource, body, { user, now }) {
   for (const [column, parser] of resource.fields) values[column] = parser.parse(body[parser.key], db);
   const relations = Object.fromEntries((resource.relations || []).map((rel) => [rel.key, rel.parse(body[rel.key], db)]));
   const links = resource.linkEntityType ? parseWorkspaceLinks(body.links) : [];
-  resource.validate?.(db, values, null, relations);
+  resource.validate?.(db, values, null, relations, body);
   Object.assign(values, resource.insertDefaults?.(db) || {});
   const columns = ['id', ...Object.keys(values), 'created_at', 'updated_at'];
   db.prepare(`INSERT INTO ${resource.table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
@@ -775,7 +786,7 @@ async function updateResource(ctx, req, res, resource, rawId) {
     // Links missing from the body are kept; present ones replace the stored list when they differ.
     const nextLinks = resource.linkEntityType && Object.hasOwn(body, 'links') ? parseWorkspaceLinks(body.links) : null;
     const linksChanged = nextLinks !== null && !sameWorkspaceLinks(nextLinks, loadWorkspaceLinks(ctx.db, resource.linkEntityType, id));
-    resource.validate?.(ctx.db, merged, id, relations);
+    resource.validate?.(ctx.db, merged, id, relations, body);
     const changed = resource.fields.map(([column]) => column).filter((column) => merged[column] !== existing[column]);
     if (changed.length === 0 && changedRelations.length === 0 && !linksChanged) return;
     ctx.db.prepare(`UPDATE ${resource.table} SET ${changed.map((column) => `${column} = ?, `).join('')}updated_at = ? WHERE id = ?`)

@@ -59,7 +59,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
   const description = 'Certificaciones del catálogo que tiene (o persigue) cada talento. La caducidad se calcula con la fecha de obtención y la vigencia del catálogo.';
   return <>
     {view === 'list'
-      ? <RecordPanel title="Certificaciones x talento" description={description} tableId="people-talent-certifications"
+      ? <RecordPanel title="Certificaciones por talento" description={description} tableId="people-talent-certifications"
         columns={[
           { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
           { id: 'courseName', label: 'Certificación', value: (row) => row.courseName, cellClassName: 'ops-wrap' },
@@ -76,7 +76,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
         <div className="ops-filters">{viewSwitch}</div>
       </RecordPanel>
       : <section className="secondary-panel">
-        <div className="secondary-panel-heading"><div><h2>Certificaciones x talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{matrix.rows.length} talentos · {records.length} certificaciones</span></div>
+        <div className="secondary-panel-heading"><div><h2>Certificaciones por talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{matrix.rows.length} talentos · {records.length} certificaciones</span></div>
         <div className="ops-toolbar">
           <SearchBox value={query} onChange={setQuery} label="Buscar certificaciones" />
           <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva certificación</button>
@@ -165,7 +165,7 @@ function CATEGORY_GROUPS(columns) {
 // ---------------------------------------------------------------------------
 
 const euros = (value) => formatCurrency(value);
-const LIVE_NOTE = 'Las cifras de certificaciones salen en vivo de «Certificaciones x talento» y las del plan, de «Plan de formación» (por año de la fecha de inicio). Objetivos, business case e inversión son los guardados en la estrategia.';
+const LIVE_NOTE = 'Las cifras de certificaciones salen en vivo de «Certificaciones por talento» y las del plan, de «Plan de formación» (por año de la fecha de inicio). Los objetivos, el caso de negocio y la inversión son los guardados en la estrategia.';
 
 function Metric({ label, value, hint, tone = '' }) {
   return <div className={`report-metric strategy-metric${tone ? ` report-metric-${tone}` : ''}`}><span className="report-metric-label">{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</div>;
@@ -187,7 +187,7 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
     collection.reload();
   };
   return <section className="secondary-panel strategy-panel">
-    <div className="secondary-panel-heading"><div><h2>Estrategia de formación</h2><p>Business case, plan de inversión y cuadro de mando de certificaciones por año.</p></div><span className="record-count">{years.length} {years.length === 1 ? 'estrategia' : 'estrategias'}</span></div>
+    <div className="secondary-panel-heading"><div><h2>Estrategia de formación</h2><p>Caso de negocio, plan de inversión y cuadro de mando de certificaciones por año.</p></div><span className="record-count">{years.length} {years.length === 1 ? 'estrategia' : 'estrategias'}</span></div>
     <div className="ops-toolbar">
       <label className="filter-select ops-filter-select"><span>Año</span><select value={year ?? ''} onChange={(event) => setSelectedYear(Number(event.target.value))} disabled={years.length === 0}>
         {years.length === 0 && <option value="">Sin estrategias</option>}
@@ -261,8 +261,8 @@ function StrategyDashboard({ strategy, certifications, courses, plan }) {
     </section>}
     <div className="strategy-columns">
       <section className="report-block">
-        <h4>Business case {strategy.year}</h4>
-        {(strategy.businessCase || []).length === 0 ? <p className="field-hint">Sin business case.</p>
+        <h4>Caso de negocio {strategy.year}</h4>
+        {(strategy.businessCase || []).length === 0 ? <p className="field-hint">Sin caso de negocio.</p>
           : <dl className="strategy-business-case">{strategy.businessCase.map((item, index) => <div key={index}><dt>{item.concept}</dt><dd>{item.detail || '—'}</dd></div>)}</dl>}
       </section>
       <section className="report-block">
@@ -281,7 +281,7 @@ function StrategyDashboard({ strategy, certifications, courses, plan }) {
 
 /** Editable line lists of the strategy dialog: id, title, columns and the empty row. */
 const STRATEGY_LISTS = [
-  { id: 'businessCase', title: 'Business case', add: 'Añadir concepto', columns: [['concept', 'Concepto', 'text'], ['detail', 'Detalle', 'textarea']] },
+  { id: 'businessCase', title: 'Caso de negocio', add: 'Añadir concepto', columns: [['concept', 'Concepto', 'text'], ['detail', 'Detalle', 'textarea']] },
   { id: 'investmentLines', title: 'Plan de inversión', add: 'Añadir línea', columns: [['line', 'Línea', 'text'], ['priority', 'Prioridad', 'text'], ['unitPrice', 'Precio unitario (€)', 'number'], ['vouchers', 'Vouchers', 'number']] },
   { id: 'categoryTargets', title: 'Objetivos por categoría', add: 'Añadir objetivo', columns: [['category', 'Categoría', 'text'], ['target', 'Objetivo', 'number']] },
   { id: 'strategicAxes', title: 'Ejes estratégicos', add: 'Añadir eje', columns: [['axis', 'Eje estratégico', 'text'], ['decision', 'Decisión', 'text']] },

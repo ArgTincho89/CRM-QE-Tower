@@ -41,7 +41,8 @@ const RECORD_ACTION_COLUMNS = `id TEXT PRIMARY KEY,
        entity_id TEXT NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'action' CHECK(kind IN ('note','action')),
        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','note')),
        user_id TEXT REFERENCES users(id) ON DELETE SET NULL, user_name TEXT NOT NULL,
-       created_at TEXT NOT NULL, completed_at TEXT, due_date TEXT NOT NULL DEFAULT ''`;
+       created_at TEXT NOT NULL, completed_at TEXT, due_date TEXT NOT NULL DEFAULT '',
+       milestone_id TEXT REFERENCES opportunity_milestones(id) ON DELETE SET NULL`;
 const RECORD_ACTIONS_INDEX = 'CREATE INDEX IF NOT EXISTS idx_record_actions_entity ON record_actions(entity_type, entity_id, created_at)';
 
 const SCHEMA_STATEMENTS = [
@@ -55,9 +56,10 @@ const SCHEMA_STATEMENTS = [
    )`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token_hash TEXT PRIMARY KEY,
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     created_at TEXT NOT NULL,
-     expires_at TEXT NOT NULL
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_activity_at TEXT NOT NULL DEFAULT ''
     )`,
   `CREATE TABLE IF NOT EXISTS clients (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, sector TEXT NOT NULL DEFAULT '',
@@ -81,9 +83,9 @@ const SCHEMA_STATEMENTS = [
      tower TEXT NOT NULL,
      owner TEXT NOT NULL,
      due TEXT NOT NULL,
-     tags TEXT NOT NULL DEFAULT '[]',
-     created_at TEXT NOT NULL,
-     updated_at TEXT NOT NULL
+      tags TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, delivery_type TEXT NOT NULL DEFAULT ''
    )`,
   `CREATE TABLE IF NOT EXISTS card_events (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,13 +103,18 @@ const SCHEMA_STATEMENTS = [
       amount TEXT NOT NULL DEFAULT '0', qa_percent REAL NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'open', closure_reason TEXT NOT NULL DEFAULT '',
       stage TEXT NOT NULL DEFAULT 'prospecting',
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )`,
+       created_at TEXT NOT NULL, updated_at TEXT NOT NULL, delivery_type TEXT NOT NULL DEFAULT ''
+     )`,
   `CREATE TABLE IF NOT EXISTS framework_agreements (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, client_id TEXT REFERENCES clients(id),
       owner_id TEXT REFERENCES people(id), end_date TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )`,
+       status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+       delivery_type TEXT NOT NULL DEFAULT ''
+     )`,
+  `CREATE TABLE IF NOT EXISTS opportunity_milestones (
+       id TEXT PRIMARY KEY, opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+     )`,
   `CREATE TABLE IF NOT EXISTS record_actions (${RECORD_ACTION_COLUMNS})`,
   `CREATE TABLE IF NOT EXISTS record_action_comments (
        id TEXT PRIMARY KEY, action_id TEXT NOT NULL REFERENCES record_actions(id) ON DELETE CASCADE,
@@ -170,8 +177,8 @@ const SCHEMA_STATEMENTS = [
       mentions TEXT NOT NULL DEFAULT '[]',
       edited INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
+       updated_at TEXT NOT NULL
+     )`,
   'CREATE INDEX IF NOT EXISTS idx_entity_comments_entity ON entity_comments(entity_type, entity_id, created_at)',
   // Immutable monthly report snapshots ("Informe mensual"): one row per elapsed month 'YYYY-MM',
   // written once by ensureMonthlyReports (server/reports.js) and never updated.
@@ -183,10 +190,11 @@ const SCHEMA_STATEMENTS = [
   // "People": talents (QA staff), their skills, assignments and training. Seeded once from the
   // private CSVs in content/seed (server/seed.js); afterwards maintained only through the API.
   `CREATE TABLE IF NOT EXISTS talents (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
+       id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
+       first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '', second_last_name TEXT NOT NULL DEFAULT '',
       location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )`,
+     )`,
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_talents_name ON talents(name COLLATE NOCASE)',
   // A talent can belong to several LoBs and towers; talents.primary_tower_id marks the main tower.
   `CREATE TABLE IF NOT EXISTS talent_lobs (
@@ -346,6 +354,7 @@ const TALENT_SORT_ORDER_MARKER = 'talent_sort_order_v1';
 const RECORD_ACTIONS_AGREEMENTS_MARKER = 'record_actions_agreements_v1';
 const WORKSPACE_LINKS_SERVICES_MARKER = 'workspace_links_services_projects_v1';
 const PROJECT_SPANISH_VALUES_MARKER = 'project_spanish_values_v1';
+const TALENT_NAMES_MARKER = 'talent_names_split_v1';
 
 /** Fiscal year that receives the seeded catalog and every service created before years existed. */
 export const INITIAL_SERVICE_YEAR = 2026;
@@ -372,6 +381,8 @@ export function withTransaction(db, fn) {
 
 export function applySchema(db) {
   for (const statement of SCHEMA_STATEMENTS) db.exec(statement);
+  const sessionColumns = db.prepare('PRAGMA table_info(sessions)').all().map((row) => row.name);
+  if (!sessionColumns.includes('last_activity_at')) db.exec("ALTER TABLE sessions ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT ''");
   const columns = db.prepare('PRAGMA table_info(opportunities)').all().map((row) => row.name);
   const additions = [
     ['number', "TEXT NOT NULL DEFAULT ''"],
@@ -385,10 +396,12 @@ export function applySchema(db) {
   for (const [name, declaration] of additions) {
     if (!columns.includes(name)) db.exec(`ALTER TABLE opportunities ADD COLUMN ${name} ${declaration}`);
   }
+  if (!columns.includes('delivery_type')) db.exec("ALTER TABLE opportunities ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
   const initiativeColumns = db.prepare('PRAGMA table_info(initiatives)').all().map((row) => row.name);
   if (!initiativeColumns.includes('stage')) {
     db.exec("ALTER TABLE initiatives ADD COLUMN stage TEXT NOT NULL DEFAULT 'prospecting'");
   }
+  if (!initiativeColumns.includes('delivery_type')) db.exec("ALTER TABLE initiatives ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
   const towerColumns = db.prepare('PRAGMA table_info(towers)').all().map((row) => row.name);
   if (!towerColumns.includes('responsible_id')) {
     db.exec('ALTER TABLE towers ADD COLUMN responsible_id TEXT REFERENCES people(id)');
@@ -399,6 +412,9 @@ export function applySchema(db) {
   // "Tower principal" of a talent: the tower accountable for its billability. NULL when the
   // talent has no towers; otherwise one of its talent_towers rows (enforced by the API).
   const talentColumns = db.prepare('PRAGMA table_info(talents)').all().map((row) => row.name);
+  for (const name of ['first_name', 'last_name', 'second_last_name']) {
+    if (!talentColumns.includes(name)) db.exec(`ALTER TABLE talents ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+  }
   if (!talentColumns.includes('primary_tower_id')) db.exec('ALTER TABLE talents ADD COLUMN primary_tower_id TEXT REFERENCES towers(id)');
   // Manual display order of "Listado de personas" (drag and drop); backfilled by migrateTalentSortOrder.
   if (!talentColumns.includes('sort_order')) db.exec('ALTER TABLE talents ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
@@ -487,10 +503,13 @@ export function applySchema(db) {
   for (const [name, declaration] of agreementAdditions) {
     if (!agreementColumns.includes(name)) db.exec(`ALTER TABLE framework_agreements ADD COLUMN ${name} ${declaration}`);
   }
+  if (!agreementColumns.includes('delivery_type')) db.exec("ALTER TABLE framework_agreements ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
   // Optional due date of an action; added before runMigrations so the CHECK rebuild copies it.
   const recordActionColumns = db.prepare('PRAGMA table_info(record_actions)').all().map((row) => row.name);
   if (!recordActionColumns.includes('due_date')) db.exec("ALTER TABLE record_actions ADD COLUMN due_date TEXT NOT NULL DEFAULT ''");
+  if (!recordActionColumns.includes('milestone_id')) db.exec('ALTER TABLE record_actions ADD COLUMN milestone_id TEXT REFERENCES opportunity_milestones(id) ON DELETE SET NULL');
   db.exec(RECORD_ACTIONS_INDEX);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_opportunity_milestones_opportunity ON opportunity_milestones(opportunity_id, due_date, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_record_action_comments_action ON record_action_comments(action_id, created_at)');
   for (const statement of [
     'CREATE INDEX IF NOT EXISTS idx_opportunity_towers_tower ON opportunity_towers(tower_id)',
@@ -532,6 +551,23 @@ export function runMigrations(db) {
   migrateTalentProfiles(db);
   migrateTalentSortOrder(db);
   migrateProjectSpanishValues(db);
+  migrateTalentNames(db);
+}
+
+/** Backfills new name components without changing the existing full name used by legacy records. */
+export function migrateTalentNames(db) {
+  if (db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(TALENT_NAMES_MARKER)) return;
+  withTransaction(db, () => {
+    const update = db.prepare('UPDATE talents SET first_name = ?, last_name = ?, second_last_name = ? WHERE id = ?');
+    for (const row of db.prepare('SELECT id, name FROM talents').all()) {
+      const parts = String(row.name ?? '').split(',').map((part) => part.trim()).filter(Boolean);
+      const [lastName, secondLastName, firstName] = parts.length > 1
+        ? [parts[0], parts.length > 2 ? parts[1] : '', parts.at(-1)]
+        : ['', '', String(row.name ?? '')];
+      update.run(firstName, lastName, secondLastName, row.id);
+    }
+    db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(TALENT_NAMES_MARKER, new Date().toISOString());
+  });
 }
 
 function migrateLegacyEvolution(db) {
@@ -686,7 +722,7 @@ export function migrateRecordActionAgreements(db) {
   try {
     withTransaction(db, () => {
       if (needsRebuild) {
-        const columns = 'id, entity_type, entity_id, text, kind, status, user_id, user_name, created_at, completed_at, due_date';
+        const columns = 'id, entity_type, entity_id, text, kind, status, user_id, user_name, created_at, completed_at, due_date, milestone_id';
         db.exec(`CREATE TABLE record_actions_next (${RECORD_ACTION_COLUMNS})`);
         db.exec(`INSERT INTO record_actions_next (rowid, ${columns}) SELECT rowid, ${columns} FROM record_actions`);
         db.exec('DROP TABLE record_actions');

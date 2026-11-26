@@ -4,10 +4,10 @@ const STAGE_LABELS = new Map(stages.map((stage) => [stage.id, stage.label]));
 
 const FIELD_LABELS = {
   title: 'nombre',
-  account: 'cliente',
+  account: 'cuenta',
   amount: 'importe estimado',
   stage: 'etapa',
-  tower: 'tower',
+  tower: 'Tower',
   owner: 'responsable',
   due: 'próximo hito',
   tags: 'etiquetas',
@@ -29,7 +29,9 @@ const FIELD_LABELS = {
   service_type: 'tipo de servicio',
   added_value: 'valor añadido',
   services_added_value: 'VA servicios',
-  client_id: 'cliente',
+  delivery_type: 'tipo de Delivery',
+  deliveryType: 'tipo de Delivery',
+  client_id: 'cuenta',
   opportunity_type: 'tipo',
   number: 'número',
   towers: 'towers',
@@ -84,6 +86,20 @@ export function describeEvent(event) {
   }
 
   if (action === 'updated') {
+    const mutation = detail.action;
+    if (typeof mutation === 'string') {
+      const labels = {
+        action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_completed: 'Completó una acción',
+        action_reopened: 'Reabrió una acción', action_deleted: 'Eliminó una acción', note_created: 'Añadió una nota',
+        note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', milestone_created: 'Añadió un hito',
+        milestone_updated: 'Editó un hito', milestone_deleted: 'Eliminó un hito', comment_created: 'Añadió un comentario',
+        comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', action_comment_added: 'Comentó una acción',
+        action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito',
+        next_action_date_changed: 'Cambió la fecha de próxima acción',
+      };
+      const noun = detail.text || detail.title || detail.to?.text || '';
+      return `${labels[mutation] || 'Actualizó'}${noun ? `: «${noun}»` : ''}`;
+    }
     const fields = Array.isArray(detail.fields) ? detail.fields.map(fieldLabel).filter(Boolean) : [];
     if (fields.length > 0) return `Actualizó: ${fields.join(', ')}`;
     return 'Actualizó la tarjeta';

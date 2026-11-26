@@ -86,7 +86,7 @@ export function PeopleReport({ onUnauthorized }) {
   const today = toLocalIsoDate(new Date());
   const summary = useMemo(() => summarizePeopleReport(talents.records, assignments.records, today), [talents.records, assignments.records, today]);
   const state = loadState([talents, assignments]);
-  return <ReportBlock id="report-people-title" title="People" description="Talentos por tower principal y perfil, disponibilidad de hoy y asignaciones que terminan pronto.">
+  return <ReportBlock id="report-people-title" title="Personas" description="Talentos por Tower principal y perfil, disponibilidad de hoy y asignaciones que terminan pronto.">
     {state || <>
       <Figures items={[['Talentos', summary.total], ['Con disponibilidad', summary.available, 'Al menos 1 % libre hoy'], [`Asignaciones que terminan en ${summary.horizonDays} días`, summary.endingSoon.length]]} />
       <div className="report-columns-2">
@@ -121,13 +121,13 @@ export function ProjectsReport({ onUnauthorized }) {
   const delivery = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const summary = useMemo(() => summarizeProjectReport(portfolio.records, delivery.records), [portfolio.records, delivery.records]);
   const state = loadState([portfolio, delivery]);
-  return <ReportBlock id="report-projects-title" title="Proyectos" description="Portfolio NAQ por tipo de proyecto, NAQ y delivery target; proyectos por estado.">
+  return <ReportBlock id="report-projects-title" title="Proyectos" description="Cartera NAQ por tipo de proyecto, nivel NAQ y objetivo de delivery; proyectos por estado.">
     {state || <>
       <Figures items={[['Aplicaciones NAQ', summary.applications], ['Proyectos', summary.projects], ['Proyectos abiertos', summary.openProjects, 'Sin cerrar']]} />
       <div className="report-columns-2">
         <CountBars title="NAQ por tipo de proyecto" rows={summary.byType} />
         <CountBars title="NAQ por nivel" rows={summary.byNaq} />
-        <CountBars title="NAQ por delivery target" rows={summary.byDeliveryTarget} />
+        <CountBars title="NAQ por objetivo de delivery" rows={summary.byDeliveryTarget} />
         <CountBars title="Proyectos por estado" rows={summary.byProjectStatus} />
       </div>
     </>}

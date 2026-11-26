@@ -37,23 +37,35 @@ test('schema migration preserves existing users and sessions', () => {
     CREATE TABLE towers (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE opportunities (id TEXT PRIMARY KEY, title TEXT NOT NULL, account TEXT NOT NULL, amount TEXT NOT NULL, stage TEXT NOT NULL, tower TEXT NOT NULL, owner TEXT NOT NULL, due TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE initiatives (id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, client_id TEXT, tower_id TEXT, owner_id TEXT, bid_manager_id TEXT, amount TEXT NOT NULL, qa_percent REAL NOT NULL, status TEXT NOT NULL, closure_reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE talents (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     INSERT INTO users VALUES ('u-1','first@example.com','First User','hash','admin','2026-01-01');
     INSERT INTO users VALUES ('u-2','second@example.com','Second User','hash','member','2026-01-01');
     INSERT INTO sessions VALUES ('token-1','u-1','2026-01-01','2027-01-01');
     INSERT INTO towers VALUES ('tower-legacy','Legacy Tower','active','2026-01-01','2026-01-01');
     INSERT INTO initiatives VALUES ('i-1','Legacy initiative','external',NULL,NULL,NULL,NULL,'0',0,'open','', '2026-01-01','2026-01-01');
+    INSERT INTO talents VALUES ('talent-legacy','García, López, Ana','','QA Engineer','Funcional','2026-01-01','2026-01-01');
   `);
   original.close();
+  let db;
   try {
-    const db = openDatabase(dbPath);
+    db = openDatabase(dbPath);
     assert.equal(count(db, 'users'), 2);
     assert.equal(count(db, 'sessions'), 1);
     assert.equal(db.prepare('SELECT name FROM users WHERE id = ?').get('u-1').name, 'First User');
     assert.equal(db.prepare('SELECT stage FROM initiatives WHERE id = ?').get('IN-000001').stage, 'pending');
+    assert.deepEqual({ ...db.prepare('SELECT first_name, last_name, second_last_name, name FROM talents WHERE id = ?').get('talent-legacy') }, {
+      first_name: 'Ana', last_name: 'García', second_last_name: 'López', name: 'García, López, Ana',
+    });
+    assert.ok(db.prepare('PRAGMA table_info(opportunities)').all().some((column) => column.name === 'delivery_type'));
+    assert.ok(db.prepare('PRAGMA table_info(initiatives)').all().some((column) => column.name === 'delivery_type'));
+    assert.ok(db.prepare('PRAGMA table_info(framework_agreements)').all().some((column) => column.name === 'delivery_type'));
     assert.equal(db.prepare('SELECT responsible_id FROM towers WHERE id = ?').get('tower-legacy').responsible_id, null);
     assert.ok(db.prepare('PRAGMA foreign_key_list(towers)').all().some((row) => row.from === 'responsible_id' && row.table === 'people'));
-    closeDatabase(db);
+    db.prepare('UPDATE talents SET first_name = ? WHERE id = ?').run('Ana María', 'talent-legacy');
+    applySchema(db);
+    assert.equal(db.prepare('SELECT first_name FROM talents WHERE id = ?').get('talent-legacy').first_name, 'Ana María');
   } finally {
+    closeDatabase(db);
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

@@ -24,12 +24,10 @@ export function earliestPendingDueDate(actions) {
 }
 
 /**
- * "Fecha próxima acción" of a record: the earliest pending due date of its actions (see
- * `earliestPendingDueDate`), or `currentValue` (the manually entered date) when no pending action
- * has a due date.
+ * "Fecha próxima acción" of a record: the earliest pending due date, or an empty value when none remain.
  */
-export function deriveNextActionDate(actions, currentValue = '') {
-  return earliestPendingDueDate(actions) || (currentValue ?? '');
+export function deriveNextActionDate(actions) {
+  return earliestPendingDueDate(actions);
 }
 
 /** "Acción: <texto truncado>" for calendar labels; `limit` counts characters of the text. */

@@ -2,6 +2,7 @@
 // Formación, Proyectos). Every function takes plain records and returns plain rows, so the page
 // only renders them. Dates are ISO calendar dates ('YYYY-MM-DD').
 import { COMPLETED_INITIATIVE_STAGE, initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses } from './data.js';
+import { initiativeCategoryLabel } from './initiatives.js';
 import {
   CLOSED_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, NAQ_LEVELS, PLAN_STATUS_DEFAULTS, PROJECT_TYPES, TALENT_PROFILES,
   computeAvailability, isAssignmentActive, talentAvailability,
@@ -55,7 +56,7 @@ export function summarizeInitiativeReport(initiatives = []) {
     active: active.length,
     completed: current.length - active.length,
     byStage: countBy(current, (item) => stageLabel[item.stage] || item.stage, { order: initiativeStages.map((stage) => stage.label) }),
-    byCategory: countBy(active, (item) => item.category, { order: initiativeCategories }),
+    byCategory: countBy(active, (item) => (item.category ? initiativeCategoryLabel(item.category) : ''), { order: initiativeCategories.map(initiativeCategoryLabel) }),
     byPriority: countBy(active, (item) => item.priority || 'Media', { order: initiativePriorities }),
     byStatus: countBy(active, (item) => statusLabel[item.operationalStatus || 'active'] || item.operationalStatus, { order: initiativeStatuses.map((status) => status.label) }),
   };

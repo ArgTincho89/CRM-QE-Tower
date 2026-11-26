@@ -6,10 +6,10 @@ import { toLocalIsoDate } from './calendar.js';
 import { PEOPLE_TABS, TRAINING_TABS } from './navigation.js';
 import {
   ACTIVITY_FORM_FIELDS, ASSIGNMENT_FORM_FIELDS, CAREER_LEVELS, COURSE_FORM_FIELDS, DEFAULT_PERFORMANCE_STATUS, PERFORMANCE_FORM_FIELDS, PERFORMANCE_STATUSES,
-  PLAN_FORM_FIELDS, PLAN_STATUS_DEFAULTS, SKILL_FORM_FIELDS, SKILL_LEVELS, TALENT_CATEGORIES, TALENT_CREATE_FORM_FIELDS, TALENT_FORM_FIELDS, TALENT_PROFILES,
+  PLAN_FORM_FIELDS, PLAN_STATUS_DEFAULTS, SKILL_FORM_FIELDS, SKILL_LEVELS, TALENT_CATEGORIES, TALENT_FORM_FIELDS, TALENT_PROFILES,
   buildActivityMatrix, composeTalentName, computeAssignmentTotals, computeAvailability, configuredCareerLevels, filterRecords, isAvailable, mergeOptions,
   overAllocatedTalents, performanceYears, safeExternalUrl, skillLevelLabel, syncPrimaryTower, talentAvailability, validateActivityForm, validateAssignmentForm,
-  validateCourseForm, validatePerformanceCreateForm, validatePerformanceForm, validatePlanForm, validateSkillForm, validateTalentCreateForm, validateTalentForm,
+  validateCourseForm, validatePerformanceCreateForm, validatePerformanceForm, validatePlanForm, validateSkillForm, validateTalentCreateForm,
 } from './people.js';
 import { loadPeopleTab, loadTrainingTab, savePeopleTab, saveTrainingTab } from './preferences.js';
 import { moveColumnTo, orderByIds } from './tableState.js';
@@ -21,13 +21,15 @@ import { formatCurrency } from './money.js';
 import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planYearOptions, validityLabel } from './training.js';
 import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
 
-const EYEBROW = 'PEOPLE';
+const EYEBROW = 'PERSONAS';
+const TALENT_CATEGORY_LABELS = { 'QA Tester': 'Analista de pruebas QA', 'QA Engineer': 'Ingeniero/a QA', 'QA Otros': 'Otros perfiles QA' };
+const talentCategoryLabel = (value) => TALENT_CATEGORY_LABELS[value] || value || '';
 
 /** Create/edit/delete wiring of one People panel (see useRecordActions in OperationsUi). */
 const useRecordActions = (resource, options) => useSharedRecordActions(resource, { eyebrow: EYEBROW, ...options });
 
 /**
- * "People": talents, their skills, the activity catalog by level, assignments, training and
+ * "Personas": talents, competencies, the activity catalog by level, assignments, training and
  * performance reviews. Each tab loads its own data; talents, catalogs and masters feed the selects.
  */
 export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized }) {
@@ -50,7 +52,7 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const reloadActivities = () => { activities.reload(); skills.reload(); };
   const shared = { onNotice, talents: talents.records };
 
-  return <TabStrip tabs={PEOPLE_TABS} active={tab} onSelect={selectTab} label="People">
+  return <TabStrip tabs={PEOPLE_TABS} active={tab} onSelect={selectTab} label="Personas">
     {tab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} {...shared} />}
     {tab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
     {tab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
@@ -93,7 +95,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
   const availability = computeAvailability(assignments, toLocalIsoDate(new Date()));
   const availabilityOf = (row) => talentAvailability(availability, row.id);
   const ordered = manualOrder ? orderByIds(collection.records, manualOrder) : collection.records;
-  const rows = filterRecords(ordered, query, ['name', 'location', 'category', 'profiles', 'lobNames', 'towerNames', 'primaryTowerName'])
+  const rows = filterRecords(ordered, query, ['name', 'firstName', 'lastName', 'secondLastName', 'location', (row) => talentCategoryLabel(row.category), 'profiles', 'lobNames', 'towerNames', 'primaryTowerName'])
     .filter((row) => !onlyAvailable || isAvailable(availabilityOf(row)))
     .filter((row) => !profileFilter || (row.profiles || []).includes(profileFilter));
   const towerById = new Map(towers.map((tower) => [tower.id, tower]));
@@ -121,7 +123,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
   const masterFields = [
     { id: 'profileHeading', label: 'Perfil y ubicación', type: 'heading' },
     { id: 'location', label: 'Ubicación' },
-    { id: 'category', label: 'Categoría', type: 'select', options: TALENT_CATEGORIES, placeholder: 'Sin categoría' },
+    { id: 'category', label: 'Categoría', type: 'select', options: TALENT_CATEGORIES.map((value) => ({ value, label: talentCategoryLabel(value) })), placeholder: 'Sin categoría' },
     { id: 'profiles', label: 'Perfil', type: 'multiselect', options: TALENT_PROFILES.map((profile) => ({ value: profile, label: profile })), hint: 'Puedes marcar varios perfiles.' },
     { id: 'organizationHeading', label: 'Organización', type: 'heading' },
     { id: 'towerIds', label: 'Towers', type: 'multiselect', options: masterOptions(towers, editing?.towerIds, towerLabel), onChange: onTowersChange,
@@ -133,27 +135,25 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
       hint: 'Tower responsable de la cargabilidad del talento; debe ser una de sus towers.' },
   ];
   // Create asks for first name, first surname and second surname; the stored name is composed from them.
-  const nameFields = editing?.id
-    ? [{ id: 'name', label: 'Nombre', required: true, wide: true }]
-    : [
-      { id: 'firstName', label: 'Nombre', required: true, wide: true },
-      { id: 'lastName', label: 'Primer apellido', required: true },
-      { id: 'secondLastName', label: 'Segundo apellido', required: true },
-      { id: 'name', label: 'Nombre completo', type: 'readonly', wide: true, compute: (values) => composeTalentName(values),
-        hint: 'Se guarda como «primer apellido, segundo apellido, nombre».' },
-    ];
+  const nameFields = [
+    { id: 'firstName', label: 'Nombre', required: true },
+    { id: 'lastName', label: 'Primer apellido', required: true },
+    { id: 'secondLastName', label: 'Segundo apellido', required: true },
+  ];
   const initialValues = editing?.id
-    ? { name: editing.name || '', location: editing.location || '', category: editing.category || '', profiles: editing.profiles || [],
+    ? { firstName: editing.firstName || '', lastName: editing.lastName || '', secondLastName: editing.secondLastName || '', location: editing.location || '', category: editing.category || '', profiles: editing.profiles || [],
         lobIds: editing.lobIds || [], towerIds: editing.towerIds || [], primaryTowerId: editing.primaryTowerId || '' }
     : { firstName: '', lastName: '', secondLastName: '', name: '', location: '', category: '', profiles: [],
         lobIds: [], towerIds: [], primaryTowerId: '' };
   return <>
-    <RecordPanel title="Listado de personas" description="Talentos del equipo QE. Arrastra el asa ⠿ (o Alt + flecha arriba/abajo) para cambiar el orden. Un talento con skills, asignaciones, plan de formación, certificaciones o performance review no se puede eliminar." tableId="people-talents"
+    <RecordPanel title="Listado de personas" description="Talentos del equipo QE. Arrastra el asa ⠿ (o Alt + flecha arriba/abajo) para cambiar el orden. Un talento con competencias, asignaciones, plan de formación, certificaciones u objetivos de desempeño no se puede eliminar." tableId="people-talents"
       columns={[
         { id: 'index', label: 'Nº', sortable: false, pinnedFirst: true, value: () => '', render: (_row, index) => index + 1, cellClassName: 'ops-index' },
-        { id: 'name', label: 'Nombre', value: (row) => row.name },
+        { id: 'firstName', label: 'Nombre', value: (row) => row.firstName || row.name },
+        { id: 'lastName', label: 'Primer apellido', value: (row) => row.lastName },
+        { id: 'secondLastName', label: 'Segundo apellido', value: (row) => row.secondLastName },
         { id: 'location', label: 'Ubicación', value: (row) => row.location },
-        { id: 'category', label: 'Categoría', value: (row) => row.category },
+        { id: 'category', label: 'Categoría', value: (row) => talentCategoryLabel(row.category), render: (row) => talentCategoryLabel(row.category) },
         { id: 'profiles', label: 'Perfil', value: (row) => (row.profiles || []).join(', '), render: (row) => listCell(row.profiles), cellClassName: 'ops-wrap' },
         { id: 'availability', label: 'Disponibilidad', type: 'number', value: (row) => availabilityOf(row), render: (row) => <AvailabilityPill value={availabilityOf(row)} /> },
         { id: 'lobNames', label: 'LoBs', value: (row) => (row.lobNames || []).join(', '), render: (row) => listCell(row.lobNames), cellClassName: 'ops-wrap' },
@@ -174,10 +174,10 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar talento' : 'Crear talento'} className="talent-dialog"
       fields={[...nameFields, ...masterFields]}
       initialValues={initialValues}
-      validate={editing.id ? validateTalentForm : validateTalentCreateForm}
-      formFields={editing.id ? TALENT_FORM_FIELDS : TALENT_CREATE_FORM_FIELDS}
+       validate={validateTalentCreateForm}
+       formFields={TALENT_FORM_FIELDS}
       toPayload={(values) => ({
-        name: editing.id ? values.name || '' : composeTalentName(values),
+        name: composeTalentName(values), firstName: values.firstName || '', lastName: values.lastName || '', secondLastName: values.secondLastName || '',
         location: values.location || '', category: values.category || '', profiles: values.profiles || [],
         lobIds: values.lobIds || [], towerIds: values.towerIds || [], primaryTowerId: values.primaryTowerId || '',
       })}
@@ -197,19 +197,21 @@ function TalentDetailsDialog({ talent, skills = [], assignments = [], plan = [],
   const assignedPercentage = computeAssignmentTotals(talentAssignments).get(talent.id) || 0;
   return <DetailsDialog eyebrow={EYEBROW} title={talent.name} onClose={onClose} rows={[
     { label: 'ID', value: talent.id },
-    { label: 'Nombre', value: talent.name },
+    { label: 'Nombre', value: talent.firstName || talent.name },
+    { label: 'Primer apellido', value: talent.lastName },
+    { label: 'Segundo apellido', value: talent.secondLastName },
     { label: 'Ubicación', value: talent.location },
-    { label: 'Categoría', value: talent.category },
+    { label: 'Categoría', value: talentCategoryLabel(talent.category) },
     { label: 'Perfil', value: (talent.profiles || []).join(', ') },
     { label: 'LoBs', value: (talent.lobNames || []).join(', ') },
     { label: 'Towers', value: (talent.towerNames || []).join(', ') },
     { label: 'Tower principal', value: talent.primaryTowerName },
     { label: 'Disponibilidad hoy', value: formatNumber(availability, { suffix: ' %' }) },
-    { label: 'Skills registradas', value: talentSkills.length },
+    { label: 'Competencias registradas', value: talentSkills.length },
     { label: 'Asignaciones', value: talentAssignments.length ? `${talentAssignments.length} · ${formatNumber(assignedPercentage, { suffix: ' %' })}` : 0 },
     { label: 'Plan de formación', value: talentPlan.length },
     { label: 'Certificaciones', value: talentCertifications.length ? talentCertifications.map((item) => `${item.courseName} (${item.status})`).join(', ') : 0 },
-    { label: 'Objetivos de performance review', value: talentReviews.length },
+    { label: 'Objetivos de evaluación de desempeño', value: talentReviews.length },
     { label: 'Creado', value: formatDateTime(talent.createdAt) },
     { label: 'Actualizado', value: formatDateTime(talent.updatedAt) },
   ]} />;
@@ -220,7 +222,7 @@ const levelSortValue = (value) => (value === null || value === undefined ? null 
 
 function SkillsPanel({ collection, activities, talents, onNotice }) {
   const [query, setQuery] = useState('');
-  const actions = useRecordActions('talent-skills', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${row.activityName}`, noun: 'la skill' });
+  const actions = useRecordActions('talent-skills', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${row.activityName}`, noun: 'la competencia' });
   const rows = filterRecords(collection.records, query, ['talentName', 'activityName', 'activityCategory', 'certificate', 'comment', 'careerLevel']);
   const activityById = new Map(activities.map((activity) => [activity.id, activity]));
   const editing = actions.editing;
@@ -232,27 +234,27 @@ function SkillsPanel({ collection, activities, talents, onNotice }) {
     return CAREER_LEVELS.filter((level) => levels.includes(level) || keep.includes(level));
   };
   return <>
-    <RecordPanel title="Skills x talento" description="Nivel actual y objetivo de cada persona en las actividades del catálogo. «Nivel» es el nivel de carrera (L1–L7) de la persona en el catálogo de actividades." tableId="people-skills"
+      <RecordPanel title="Competencias por talento" description="Nivel actual y objetivo de cada persona en las actividades del catálogo. «Nivel» es el nivel de carrera (L1–L7) de la persona en el catálogo de actividades." tableId="people-skills"
       columns={[
         { id: 'talentName', label: 'Persona', value: (row) => row.talentName },
-        { id: 'activityName', label: 'Actividad (Skill)', value: (row) => row.activityName },
-        { id: 'activityCategory', label: 'Skill - Categoría', value: (row) => row.activityCategory },
+        { id: 'activityName', label: 'Actividad (competencia)', value: (row) => row.activityName },
+        { id: 'activityCategory', label: 'Competencia - Categoría', value: (row) => row.activityCategory },
         { id: 'currentLevel', label: 'Nivel actual', type: 'number', value: (row) => levelSortValue(row.currentLevel), render: (row) => skillLevelLabel(row.currentLevel) || '—' },
         { id: 'targetLevel', label: 'Nivel objetivo', type: 'number', value: (row) => levelSortValue(row.targetLevel), render: (row) => skillLevelLabel(row.targetLevel) || '—' },
         { id: 'certificate', label: 'Certificado', value: (row) => row.certificate },
         { id: 'comment', label: 'Comentario', value: (row) => row.comment, cellClassName: 'ops-wrap' },
         { id: 'careerLevel', label: 'Nivel', value: (row) => row.careerLevel },
       ]}
-      rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar skills"
-      createLabel="Nueva skill" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
-      emptyMessage="Todavía no hay skills registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
-    {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar skill' : 'Nueva skill'}
+      rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar competencias"
+      createLabel="Nueva competencia" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
+      emptyMessage="Todavía no hay competencias registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
+    {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar competencia' : 'Nueva competencia'}
       fields={[
         { id: 'talentId', label: 'Persona', type: 'select', required: true, wide: true, placeholder: 'Selecciona una persona', options: talentOptions(talents) },
-        { id: 'activityId', label: 'Actividad (Skill)', type: 'select', required: true, wide: true, placeholder: 'Selecciona una actividad', options: activities.map((activity) => ({ value: activity.id, label: activity.name })),
+        { id: 'activityId', label: 'Actividad (competencia)', type: 'select', required: true, wide: true, placeholder: 'Selecciona una actividad', options: activities.map((activity) => ({ value: activity.id, label: activity.name })),
           // A level the new activity does not configure is cleared.
           onChange: (value, values) => (values.careerLevel && !careerLevelOptions({ ...values, activityId: value }).includes(values.careerLevel) ? { careerLevel: '' } : {}) },
-        { id: 'activityCategory', label: 'Skill - Categoría', type: 'readonly', wide: true, compute: (values) => activityById.get(values.activityId)?.category, hint: 'Se completa desde el catálogo de actividades.' },
+        { id: 'activityCategory', label: 'Competencia - Categoría', type: 'readonly', wide: true, compute: (values) => activityById.get(values.activityId)?.category, hint: 'Se completa desde el catálogo de actividades.' },
         { id: 'currentLevel', label: 'Nivel actual', type: 'select', required: true, options: SKILL_LEVEL_OPTIONS },
         { id: 'targetLevel', label: 'Nivel objetivo', type: 'select', options: SKILL_LEVEL_OPTIONS },
         { id: 'careerLevel', label: 'Nivel', type: 'select', options: careerLevelOptions, placeholder: 'Sin nivel',
@@ -286,7 +288,7 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
   const editing = actions.editing;
   const categories = mergeOptions([], collection.records.map((activity) => activity.category));
   return <section className="secondary-panel">
-    <div className="secondary-panel-heading"><div><h2>Catálogo de actividades por niveles</h2><p>Actividades esperadas en cada nivel de carrera. Una actividad usada en «Skills x talento» no se puede eliminar.</p></div><span className="record-count">{rows.length} actividades</span></div>
+      <div className="secondary-panel-heading"><div><h2>Catálogo de actividades por niveles</h2><p>Actividades esperadas en cada nivel de carrera. Una actividad usada en «Competencias por talento» no se puede eliminar.</p></div><span className="record-count">{rows.length} actividades</span></div>
     <div className="ops-toolbar">
       <SearchBox value={query} onChange={setQuery} label="Buscar actividades" />
       <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva actividad</button>
@@ -304,7 +306,7 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
           ? <div className="board-state"><p>{collection.error}</p><button type="button" className="button button-secondary" onClick={collection.reload}>Reintentar</button></div>
           : <table className="data-table secondary-table ops-matrix">
             <caption className="sr-only">Catálogo de actividades por nivel de carrera L1 a L7</caption>
-            <thead><tr><th scope="col">ID</th><th scope="col">Actividad (Skill)</th><th scope="col">Skill - Categoría</th>{CAREER_LEVELS.map((level) => <th key={level} scope="col" className="ops-matrix-level">{level}</th>)}<th scope="col" className="actions-header">Acciones</th></tr></thead>
+            <thead><tr><th scope="col">ID</th><th scope="col">Actividad (competencia)</th><th scope="col">Competencia - Categoría</th>{CAREER_LEVELS.map((level) => <th key={level} scope="col" className="ops-matrix-level">{level}</th>)}<th scope="col" className="actions-header">Acciones</th></tr></thead>
             <tbody>{rows.map((row) => <tr key={row.id}><td>{row.id}</td><th scope="row">{row.name}</th><td>{row.category || '—'}</td>{row.cells.map((cell) => <td key={cell.level} className="ops-matrix-level"><MatrixCell cell={cell} /></td>)}
               <td className="master-actions"><button type="button" className="button button-secondary" onClick={() => actions.setEditing(byId.get(row.id))} aria-label={`Editar ${row.name}`}>Editar</button><button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(byId.get(row.id))} aria-label={`Eliminar ${row.name}`}>Eliminar</button></td></tr>)}</tbody>
           </table>}
@@ -312,8 +314,8 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
     </div>
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar actividad' : 'Nueva actividad'}
       fields={[
-        { id: 'name', label: 'Actividad (Skill)', required: true, wide: true },
-        { id: 'category', label: 'Skill - Categoría', type: 'combo', wide: true, options: categories },
+        { id: 'name', label: 'Actividad (competencia)', required: true, wide: true },
+        { id: 'category', label: 'Competencia - Categoría', type: 'combo', wide: true, options: categories },
         { id: 'levelsHeading', label: 'Niveles de carrera: ✅ requerido · ⚪ opcional · texto = rol específico · vacío = no aplica', type: 'heading' },
         ...CAREER_LEVELS.map((level) => ({ id: level.toLowerCase(), label: level, type: 'combo', options: MATRIX_SUGGESTIONS })),
       ]}
@@ -385,7 +387,7 @@ function TrainingCatalogPanel({ collection, reloadPlan, onNotice }) {
   const editing = actions.editing;
   const suggestions = (key) => mergeOptions([], collection.records.map((row) => row[key]));
   return <>
-    <RecordPanel title="Catálogo de formación" description="Formaciones y certificaciones disponibles. Pulsa una fila para ver su detalle. No se puede eliminar una formación usada en el plan de formación o en «Certificaciones x talento»." tableId="people-training-catalog"
+      <RecordPanel title="Catálogo de formación" description="Formaciones y certificaciones disponibles. Pulsa una fila para ver su detalle. No se puede eliminar una formación usada en el plan de formación o en «Certificaciones por talento»." tableId="people-training-catalog"
       columns={[
         { id: 'name', label: 'Formación', value: (row) => row.name, cellClassName: 'ops-wrap' },
         ...COURSE_TEXT_FIELDS.map(([key, label]) => ({ id: key, label, value: (row) => row[key] })),
@@ -508,7 +510,7 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice }) {
 const ALL_YEARS_FILTER = 'all';
 const STATUS_TONES = { Pendiente: 'gray', Cumplido: 'green', 'No cumplido': 'orange' };
 
-/** "Performance review": objectives per talent and year, with a quick status change per row. */
+/** Evaluación de desempeño: yearly objectives per talent with a quick status change per row. */
 function PerformanceReviewPanel({ collection, talents, onNotice }) {
   const currentYear = new Date().getFullYear();
   const [query, setQuery] = useState('');
@@ -541,7 +543,7 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
     collection.reload();
   };
   return <>
-    <RecordPanel title="Performance review" description="Objetivos anuales de cada talento y su estado. Cambia el estado directamente desde la tabla." tableId="people-performance-review"
+    <RecordPanel title="Evaluación de desempeño" description="Objetivos anuales de cada talento y su estado. Cambia el estado directamente desde la tabla." tableId="people-performance-review"
       columns={[
         { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
         { id: 'year', label: 'Año', type: 'number', value: (row) => row.year },
@@ -557,8 +559,8 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar objetivos"
       createLabel="Nuevos objetivos" onCreate={() => setCreating(true)} onEdit={actions.setEditing} onDelete={actions.remove}
-      emptyMessage="Todavía no hay objetivos de performance review." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
-      <div className="ops-filters" role="group" aria-label="Filtros de performance review">
+      emptyMessage="Todavía no hay objetivos de evaluación de desempeño." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
+      <div className="ops-filters" role="group" aria-label="Filtros de evaluación de desempeño">
         <label className="filter-select ops-filter-select"><span>Año</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
           {performanceYears(collection.records, currentYear).map((year) => <option key={year} value={String(year)}>{year}</option>)}
           <option value={ALL_YEARS_FILTER}>Todos</option>

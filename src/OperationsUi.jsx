@@ -74,19 +74,23 @@ const optionValue = (option) => (typeof option === 'object' ? String(option.valu
 const optionLabel = (option) => (typeof option === 'object' ? option.label : option);
 
 /** Checkbox group with an "add another value" input (e.g. Testing Scope). */
-function ChecklistField({ legend, options, selected, onChange }) {
+function ChecklistField({ legend, options, selected, onChange, form, field }) {
   const [extra, setExtra] = useState('');
-  const all = [...options, ...selected.filter((value) => !options.some((option) => option.toLowerCase() === value.toLowerCase()))];
+  const optionValueOf = (option) => (typeof option === 'object' ? String(option.value) : String(option));
+  const optionLabelOf = (option) => (typeof option === 'object' ? option.label : option);
+  const all = [...options, ...selected.filter((value) => !options.some((option) => optionValueOf(option).toLowerCase() === value.toLowerCase())).map((value) => ({ value, label: value }))];
   const toggle = (value) => onChange(selected.includes(value) ? selected.filter((item) => item !== value) : [...selected, value]);
   const add = () => {
     const value = extra.trim();
     if (value && !selected.some((item) => item.toLowerCase() === value.toLowerCase())) onChange([...selected, value]);
     setExtra('');
   };
-  return <fieldset className="form-field wide ops-checklist">
+  const invalid = Boolean(form?.errors[field]);
+  return <fieldset className={`form-field wide ops-checklist${invalid ? ' has-error' : ''}`} aria-describedby={invalid ? form.errorId(field) : undefined}>
     <legend>{legend}</legend>
-    <div className="ops-checklist-options">{all.map((value) => <label key={value} className="ops-check"><input type="checkbox" checked={selected.includes(value)} onChange={() => toggle(value)} /> {value}</label>)}</div>
+    <div className="ops-checklist-options">{all.map((option) => { const value = optionValueOf(option); return <label key={value} className="ops-check"><input type="checkbox" checked={selected.includes(value)} aria-invalid={invalid ? 'true' : undefined} onChange={() => toggle(value)} /> {optionLabelOf(option)}</label>; })}</div>
     <span className="ops-checklist-add"><input value={extra} onChange={(event) => setExtra(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} placeholder="Otro valor" aria-label={`Añadir otro valor a ${legend}`} /><button type="button" className="button button-secondary" onClick={add}>Añadir</button></span>
+    {form && <FieldError form={form} field={field} />}
   </fieldset>;
 }
 
@@ -123,13 +127,19 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
   const baseId = useId();
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   const setValue = (field, value) => {
-    fieldErrors.clear(field.id);
+    const requiredMissing = field.required && (field.type === 'checkbox' ? !value : Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '');
+    if (!requiredMissing) fieldErrors.clear(field.id);
     setValues((current) => ({ ...current, [field.id]: value, ...(field.onChange ? field.onChange(value, current) : {}) }));
   };
   const submit = async (event) => {
     event.preventDefault();
     setError('');
-    if (fieldErrors.show(validate ? validate(values) : {})) return;
+    const errors = { ...(validate ? validate(values) : {}) };
+    for (const field of fields.filter((item) => item.required && (!item.visible || item.visible(values)))) {
+      const value = values[field.id];
+      if (field.type === 'checkbox' ? !value : Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '') errors[field.id] = 'Este campo es obligatorio';
+    }
+    if (fieldErrors.show(errors)) return;
     setSaving(true);
     try {
       await onSave(toPayload(values));
@@ -172,10 +182,10 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
       <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="form-grid">
         {fields.filter((field) => !field.visible || field.visible(values)).map((field) => {
-          if (field.type === 'checklist') return <ChecklistField key={field.id} legend={field.label} options={field.options || []} selected={values[field.id] || []} onChange={(next) => setValue(field, next)} />;
+          if (field.type === 'checklist') return <ChecklistField key={field.id} legend={field.label} options={field.options || []} selected={values[field.id] || []} onChange={(next) => setValue(field, next)} form={fieldErrors} field={field.id} />;
           if (field.type === 'links') return <div key={field.id} className="form-field wide"><WorkspaceLinksEditor links={values[field.id] || []} onChange={(next) => setValue(field, next)} disabled={saving} legend={field.label} /></div>;
           if (field.type === 'heading') return <h3 key={field.id} className="form-section-title">{field.label}</h3>;
-          if (field.type === 'checkbox') return <div key={field.id} className={`form-field ops-checkbox-field${field.wide ? ' wide' : ''}`}><label className="ops-check"><input type="checkbox" checked={Boolean(values[field.id])} onChange={(event) => setValue(field, event.target.checked)} disabled={saving} /> {field.label}</label>{field.hint && <span className="field-hint">{field.hint}</span>}</div>;
+          if (field.type === 'checkbox') return <div key={field.id} className={`form-field ops-checkbox-field${field.wide ? ' wide' : ''}${fieldErrors.errors[field.id] ? ' has-error' : ''}`}><label className="ops-check"><input type="checkbox" checked={Boolean(values[field.id])} aria-invalid={fieldErrors.errors[field.id] ? 'true' : undefined} onChange={(event) => setValue(field, event.target.checked)} disabled={saving} /> {field.label}</label>{field.hint && <span className="field-hint">{field.hint}</span>}<FieldError form={fieldErrors} field={field.id} /></div>;
           if (field.type === 'multiselect') {
             return <MultiSelect key={field.id} className={`form-field wide ops-multiselect${field.required ? ' required' : ''}`} legend={field.label} hint={field.hint}
               options={optionsOf(field).map((option) => ({ id: optionValue(option), name: optionLabel(option), active: typeof option === 'object' ? option.active : undefined }))}

@@ -1,5 +1,5 @@
 import { parseAmount } from './money.js';
-import { validateOpportunityClient, validateOpportunityType, validateOriginInitiative } from './opportunities.js';
+import { isClientRequired, validateOpportunityType, validateOriginInitiative } from './opportunities.js';
 import { parseAiScore, validateOpportunityFields } from './opportunityFields.js';
 
 /**
@@ -8,7 +8,7 @@ import { parseAiScore, validateOpportunityFields } from './opportunityFields.js'
  */
 
 export const OPPORTUNITY_FORM_FIELDS = [
-  'title', 'opportunityType', 'registryId', 'clientId', 'initiativeId', 'outcome', 'closureReason',
+  'title', 'opportunityType', 'registryId', 'clientId', 'towerIds', 'ownerId', 'initiativeId', 'outcome', 'closureReason',
   'deliveryDeadline', 'resolutionDate', 'startDate', 'endDate', 'nextActionDate',
   'marketScope', 'contractType', 'serviceType', 'aiScore', 'reusableReason',
   'amount', 'addedValue', 'servicesAddedValue', 'qaPercent', 'probability',
@@ -33,20 +33,24 @@ const hasDigit = (text) => /\d/.test(String(text ?? ''));
  */
 export function validateOpportunityForm(form, { amountText = '', addedValueText = '', servicesAddedValueText = '', original = {} } = {}) {
   const found = {};
-  if (isBlank(form.title)) found.title = 'Completa el nombre de la oportunidad.';
+  if (isBlank(form.title)) found.title = 'Este campo es obligatorio';
   const typeError = validateOpportunityType(form.opportunityType);
   if (typeError) found.opportunityType = typeError;
-  const clientError = validateOpportunityClient(form, original);
-  if (clientError) found.clientId = clientError;
+  const untouchedLegacyClient = Boolean(original.id) && original.opportunityType === form.opportunityType && !original.clientId;
+  if (isBlank(form.clientId) && ((isClientRequired(form.opportunityType) && !untouchedLegacyClient) || isBlank(form.account))) {
+    found.clientId = 'Este campo es obligatorio';
+  }
+  if (!(form.towerIds || []).length && isBlank(form.tower)) found.towerIds = 'Este campo es obligatorio';
+  if (isBlank(form.ownerId) && isBlank(form.owner)) found.ownerId = 'Este campo es obligatorio';
   const originError = validateOriginInitiative(form, original);
   if (originError) found.initiativeId = originError;
   if (form.stage === 'result') {
-    if (!form.outcome) found.outcome = 'Selecciona el resultado (Ganada, Perdida o Descartada).';
-    else if (form.outcome !== 'won' && isBlank(form.closureReason)) found.closureReason = 'Indica el motivo de pérdida o descarte.';
-    if (!form.resolutionDate) found.resolutionDate = 'La etapa Resultado requiere una fecha de resolución.';
+    if (!form.outcome) found.outcome = 'Este campo es obligatorio';
+    else if (form.outcome !== 'won' && isBlank(form.closureReason)) found.closureReason = 'Este campo es obligatorio';
+    if (!form.resolutionDate) found.resolutionDate = 'Este campo es obligatorio';
   }
   const amount = parseAmount(amountText);
-  if (!hasDigit(amountText)) found.amount = 'Indica el importe estimado.';
+  if (!hasDigit(amountText)) found.amount = 'Este campo es obligatorio';
   else if (!(amount >= 0)) found.amount = 'El importe debe ser igual o superior a cero.';
   Object.assign(found, validateOpportunityFields({
     startDate: form.startDate,
@@ -65,25 +69,25 @@ export function validateOpportunityForm(form, { amountText = '', addedValueText 
 }
 
 export function validateInitiativeForm(form) {
-  return isBlank(form.title) ? { title: 'Indica el nombre de la iniciativa.' } : {};
+  return isBlank(form.title) ? { title: 'Este campo es obligatorio' } : {};
 }
 
 export function validateAgreementForm(form) {
-  return isBlank(form.title) ? { title: 'Indica el nombre del acuerdo marco.' } : {};
+  return isBlank(form.title) ? { title: 'Este campo es obligatorio' } : {};
 }
 
 /** Master data dialog (clients, towers, services, LoB, people). */
 export function validateMasterForm(kind, values) {
   const errors = {};
-  if (isBlank(values.name)) errors.name = 'Indica el nombre.';
-  if (kind === 'towers' && isBlank(values.responsibleId)) errors.responsibleId = 'Selecciona un responsable para la tower.';
+  if (isBlank(values.name)) errors.name = 'Este campo es obligatorio';
+  if (kind === 'towers' && isBlank(values.responsibleId)) errors.responsibleId = 'Este campo es obligatorio';
   return errors;
 }
 
 /** "Nuevo ejercicio": the year must be an integer between 2000 and 2100. */
 export function validateServiceYearForm({ year }) {
   const text = String(year ?? '').trim();
-  if (text === '') return { year: 'Indica el año del ejercicio.' };
+  if (text === '') return { year: 'Este campo es obligatorio' };
   const number = Number(text);
   if (!Number.isInteger(number) || number < 2000 || number > 2100) return { year: 'El ejercicio debe ser un año entre 2000 y 2100.' };
   return {};
@@ -104,6 +108,10 @@ export function clearFieldError(errors, field) {
 /** Server column names the API may report, mapped to the form field ids. */
 const SERVER_FIELD_ALIASES = {
   opportunity_type: 'opportunityType',
+  account: 'clientId',
+  tower: 'towerIds',
+  owner: 'ownerId',
+  tower_ids: 'towerIds',
   client_id: 'clientId',
   registry_id: 'registryId',
   next_action_date: 'nextActionDate',

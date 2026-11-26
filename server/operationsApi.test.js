@@ -66,6 +66,25 @@ describe('People and Proyectos API', () => {
     assert.equal((await call('PATCH', `/api/talents/${created.body.record.id}`, { name: 'X' })).status, 404);
   });
 
+  test('talent name parts persist on create and edit while preserving the composed legacy name', async () => {
+    const missingPart = await call('POST', '/api/talents', { name: 'García, López, Ana', firstName: 'Ana', lastName: 'García' });
+    assert.equal(missingPart.status, 400);
+    assert.equal(missingPart.body.error.field, 'secondLastName');
+
+    const created = await call('POST', '/api/talents', {
+      name: 'García, López, Ana', firstName: 'Ana', lastName: 'García', secondLastName: 'López',
+    });
+    assert.equal(created.status, 201);
+    assert.deepEqual([created.body.record.firstName, created.body.record.lastName, created.body.record.secondLastName], ['Ana', 'García', 'López']);
+    assert.equal(created.body.record.name, 'García, López, Ana');
+
+    const edited = await call('PATCH', `/api/talents/${created.body.record.id}`, {
+      name: 'Ruiz, Pérez, María', firstName: 'María', lastName: 'Ruiz', secondLastName: 'Pérez',
+    });
+    assert.equal(edited.status, 200);
+    assert.deepEqual([edited.body.record.name, edited.body.record.firstName, edited.body.record.lastName, edited.body.record.secondLastName], ['Ruiz, Pérez, María', 'María', 'Ruiz', 'Pérez']);
+  });
+
   test('talents belong to several LoBs and towers with one main tower', async () => {
     const person = (await call('POST', '/api/people', { name: 'Responsable Talento' })).body.record;
     const lobA = (await call('POST', '/api/lobs', { name: 'LoB Talento A' })).body.record;
@@ -145,7 +164,7 @@ describe('People and Proyectos API', () => {
 
     const blocked = await call('DELETE', `/api/talents/${talent.id}`);
     assert.equal(blocked.status, 409);
-    assert.match(blocked.body.error.message, /1 skill/);
+    assert.match(blocked.body.error.message, /1 competencia/);
 
     assert.equal((await call('DELETE', `/api/talent-skills/${created.body.record.id}`)).status, 200);
     assert.equal((await call('DELETE', `/api/talents/${talent.id}`)).status, 200);
@@ -448,7 +467,7 @@ describe('People and Proyectos API', () => {
     assert.equal((await call('PATCH', `/api/talent-skills/${skill.body.record.id}`, { careerLevel: 'L1' })).body.error.field, 'careerLevel');
 
     const links = await call('GET', `/api/activity-catalog/${activity.id}/links`);
-    assert.deepEqual(links.body.links.map((link) => link.text), ['1 skill de talento']);
+    assert.deepEqual(links.body.links.map((link) => link.text), ['1 competencia de talento']);
     const blocked = await call('DELETE', `/api/activity-catalog/${activity.id}`);
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.error.message, links.body.message);
@@ -500,10 +519,10 @@ describe('People and Proyectos API', () => {
     const links = await call('GET', `/api/talents/${talent.id}/links`);
     assert.equal(links.status, 200);
     assert.equal(links.body.blocked, true);
-    assert.deepEqual(links.body.links.map((link) => link.text), ['1 asignación', '2 objetivos de performance review']);
+    assert.deepEqual(links.body.links.map((link) => link.text), ['1 asignación', '2 objetivos de evaluación de desempeño']);
     const blocked = await call('DELETE', `/api/talents/${talent.id}`);
     assert.equal(blocked.status, 409);
-    assert.equal(blocked.body.error.message, 'No se puede eliminar el talento «Talento Review»: tiene vínculos con 1 asignación y 2 objetivos de performance review.');
+    assert.equal(blocked.body.error.message, 'No se puede eliminar el talento «Talento Review»: tiene vínculos con 1 asignación y 2 objetivos de evaluación de desempeño.');
     assert.equal((await call('GET', '/api/talents/nope/links')).status, 404);
   });
 });

@@ -3,7 +3,7 @@ import {
   CALENDAR_EVENT_TYPES, CALENDAR_VIEWS, SPANISH_WEEKDAYS, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, filterEventsByType,
   groupEventsByDay, monthGrid, parseIsoDate, periodTitle, shiftAnchor, splitCellEvents, toLocalIsoDate, weekDates,
 } from './calendar.js';
-import { listOperationRecords, listScheduledActions } from './api.js';
+import { listAllMilestones, listOperationRecords, listScheduledActions } from './api.js';
 
 // Below this width the month grid is too cramped, so the calendar opens in the agenda.
 const NARROW_SCREEN_QUERY = '(max-width: 720px)';
@@ -21,7 +21,8 @@ const TYPE_LABELS = Object.fromEntries(CALENDAR_EVENT_TYPES.map((type) => [type.
 function CalendarEvent({ event, onOpen }) {
   const overdue = event.type === 'initiative' && event.urgency === 'due';
   const description = event.description || `${TYPE_LABELS[event.type]}: ${event.label}${overdue ? '. Próxima acción vencida' : ''}`;
-  return <button type="button" className={`calendar-event calendar-event-${event.type}${overdue ? ' calendar-event-overdue' : ''}`} onClick={() => onOpen(event)} title={description} aria-label={description}>
+  const inheritedType = event.type === 'action' && event.entityType ? ` calendar-event-action-${event.entityType}` : '';
+  return <button type="button" className={`calendar-event calendar-event-${event.type}${inheritedType}${event.completed ? ' calendar-event-completed' : ''}${overdue ? ' calendar-event-overdue' : ''}`} onClick={() => onOpen(event)} title={description} aria-label={description}>
     <span className="calendar-event-dot" aria-hidden="true" />
     <span className="calendar-event-label">{event.label}</span>
   </button>;
@@ -29,7 +30,7 @@ function CalendarEvent({ event, onOpen }) {
 
 /**
  * "Calendario": read-only, all-day view of next action dates (initiatives, opportunities and
- * framework agreements), pending actions with a due date, framework agreement end dates and the end
+ * framework agreements), dated actions, opportunity milestones, framework agreement end dates and the end
  * of People assignments, plus the next action and next milestone of open delivery projects, in month,
  * week or agenda views. Clicking an event opens its record (actions open their record; assignments
  * open People > Asignaciones; projects open Proyectos > Proyectos). `actionsVersion` changes whenever an
@@ -40,6 +41,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [view, setView] = useState(initialView);
   const [anchor, setAnchor] = useState(today);
   const [enabledTypes, setEnabledTypes] = useState(() => new Set(CALENDAR_EVENT_TYPES.map((type) => type.id)));
+  const [showCompleted, setShowCompleted] = useState(false);
   // Day opened from a "+N más" link: the agenda scrolls to it and highlights it.
   const [focusDay, setFocusDay] = useState('');
   // Bumped by "Hoy" so the agenda scrolls back to today even when nothing else changed.
@@ -69,9 +71,16 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     return () => { cancelled = true; };
   }, [actionsVersion]);
 
+  const [milestones, setMilestones] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    listAllMilestones().then((payload) => { if (!cancelled) setMilestones(payload?.milestones || []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [opportunities, actionsVersion]);
+
   const allEvents = useMemo(
-    () => buildCalendarEvents({ initiatives, opportunities, agreements, assignments, actions, deliveryProjects }),
-    [initiatives, opportunities, agreements, assignments, actions, deliveryProjects],
+    () => buildCalendarEvents({ initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects }, new Date(), showCompleted),
+    [initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects, showCompleted],
   );
   const events = useMemo(() => filterEventsByType(allEvents, enabledTypes), [allEvents, enabledTypes]);
   const eventsByDay = useMemo(() => groupEventsByDay(events), [events]);
@@ -115,6 +124,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const dayNumber = (date) => parseIsoDate(date).day;
 
   return <section className="calendar-page" aria-label="Calendario">
+    <label className="calendar-completed-toggle"><input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} /> Mostrar completadas</label>
     <div className="calendar-toolbar">
       <div className="calendar-nav">
         <button type="button" className="button button-secondary" onClick={goToday}>Hoy</button>

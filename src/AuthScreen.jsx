@@ -111,7 +111,7 @@ export default function AuthScreen({ onAuthenticated, version = '' }) {
         {mode === 'login' ? (
           <form className="auth-form" onSubmit={submitLogin} noValidate>
             <label className="form-field">
-              Email
+              Correo electrónico
               <input
                 ref={firstFieldRef}
                 type="email"
@@ -155,7 +155,7 @@ export default function AuthScreen({ onAuthenticated, version = '' }) {
               />
             </label>
             <label className="form-field">
-              Email
+              Correo electrónico
               <input
                 type="email"
                 autoComplete="email"

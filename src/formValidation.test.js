@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AGREEMENT_FORM_FIELDS, MASTER_FORM_FIELDS, OPPORTUNITY_FORM_FIELDS, clearFieldError, fieldErrorId, hasFieldErrors, mapServerFieldError, validateAgreementForm, validateInitiativeForm, validateMasterForm, validateOpportunityForm, validateServiceYearForm } from './formValidation.js';
 
 const validOpportunity = {
-  title: 'Modernización', opportunityType: 'offer', clientId: 'c1', stage: 'prospecting', qaPercent: 30, probability: '',
+  title: 'Modernización', account: 'Cuenta Uno', opportunityType: 'offer', clientId: 'c1', towerIds: ['t1'], ownerId: 'p1', stage: 'prospecting', qaPercent: 30, probability: '',
   origin: '', initiativeId: '', outcome: '', resolutionDate: '', closureReason: '',
 };
 
@@ -15,23 +15,17 @@ test('a complete opportunity form has no errors', () => {
 test('opportunity form reports every missing required field at once', () => {
   const errors = validateOpportunityForm({ ...validOpportunity, title: '   ', opportunityType: '' }, { amountText: '' });
   assert.deepEqual(Object.keys(errors), ['title', 'opportunityType', 'amount']);
-  assert.equal(errors.title, 'Completa el nombre de la oportunidad.');
-  assert.match(errors.opportunityType, /tipo de oportunidad/);
-  assert.equal(errors.amount, 'Indica el importe estimado.');
+  assert.equal(errors.title, 'Este campo es obligatorio');
+  assert.equal(errors.opportunityType, 'Este campo es obligatorio');
+  assert.equal(errors.amount, 'Este campo es obligatorio');
 });
 
-test('opportunity form requires a client for Pliego and Oferta but not for Staffing', () => {
-  for (const opportunityType of ['offer', 'tender']) {
-    const errors = validateOpportunityForm({ ...validOpportunity, opportunityType, clientId: '' }, { amountText: '10' });
-    assert.deepEqual(Object.keys(errors), ['clientId']);
-    assert.match(errors.clientId, /cliente/);
-  }
-  assert.deepEqual(validateOpportunityForm({ ...validOpportunity, opportunityType: 'staffing', clientId: '' }, { amountText: '10' }), {});
-  // Untouched legacy records without a client stay editable; switching their type does not.
-  const legacy = { id: 'OP-1', opportunityType: 'offer', clientId: '' };
-  assert.deepEqual(validateOpportunityForm({ ...validOpportunity, clientId: '' }, { amountText: '10', original: legacy }), {});
-  const fromStaffing = { id: 'OP-2', opportunityType: 'staffing', clientId: '' };
-  assert.ok(validateOpportunityForm({ ...validOpportunity, clientId: '' }, { amountText: '10', original: fromStaffing }).clientId);
+test('opportunity requires account, Tower, and Responsable regardless of opportunity type', () => {
+  const errors = validateOpportunityForm({ ...validOpportunity, account: '', clientId: '', towerIds: [], tower: '', ownerId: '', owner: '' }, { amountText: '10' });
+  assert.deepEqual(Object.keys(errors), ['clientId', 'towerIds', 'ownerId']);
+  assert.deepEqual(Object.values(errors), ['Este campo es obligatorio', 'Este campo es obligatorio', 'Este campo es obligatorio']);
+  assert.equal(validateOpportunityForm({ ...validOpportunity, clientId: '' }, { amountText: '10' }).clientId, 'Este campo es obligatorio');
+  assert.deepEqual(validateOpportunityForm({ ...validOpportunity, opportunityType: 'staffing', clientId: '', account: 'Solicitud de dotación' }, { amountText: '10' }), {});
 });
 
 test('opportunity form validates QA and probability ranges', () => {
@@ -53,29 +47,29 @@ test('result stage requires outcome and resolution date, and a reason unless won
   const result = { ...validOpportunity, stage: 'result' };
   assert.deepEqual(Object.keys(validateOpportunityForm(result, { amountText: '10' })), ['outcome', 'resolutionDate']);
   const lost = validateOpportunityForm({ ...result, outcome: 'lost', resolutionDate: '2026-01-31' }, { amountText: '10' });
-  assert.deepEqual(lost, { closureReason: 'Indica el motivo de pérdida o descarte.' });
+  assert.deepEqual(lost, { closureReason: 'Este campo es obligatorio' });
   assert.deepEqual(validateOpportunityForm({ ...result, outcome: 'won', resolutionDate: '2026-01-31' }, { amountText: '10' }), {});
   assert.deepEqual(validateOpportunityForm({ ...result, outcome: 'discarded', resolutionDate: '2026-01-31', closureReason: 'Sin presupuesto' }, { amountText: '10' }), {});
 });
 
 test('initiative and agreement forms require a name', () => {
-  assert.deepEqual(validateInitiativeForm({ title: ' ' }), { title: 'Indica el nombre de la iniciativa.' });
+  assert.deepEqual(validateInitiativeForm({ title: ' ' }), { title: 'Este campo es obligatorio' });
   assert.deepEqual(validateInitiativeForm({ title: 'Iniciativa' }), {});
-  assert.deepEqual(validateAgreementForm({ title: '' }), { title: 'Indica el nombre del acuerdo marco.' });
+  assert.deepEqual(validateAgreementForm({ title: '' }), { title: 'Este campo es obligatorio' });
   assert.deepEqual(validateAgreementForm({ title: 'Acuerdo' }), {});
 });
 
 test('master forms require a name; towers also need a responsible', () => {
   for (const kind of ['clients', 'services', 'lobs', 'people']) {
-    assert.deepEqual(validateMasterForm(kind, { name: '' }), { name: 'Indica el nombre.' });
+    assert.deepEqual(validateMasterForm(kind, { name: '' }), { name: 'Este campo es obligatorio' });
     assert.deepEqual(validateMasterForm(kind, { name: 'Registro', responsibleId: '' }), {});
   }
-  assert.deepEqual(validateMasterForm('towers', { name: '', responsibleId: '' }), { name: 'Indica el nombre.', responsibleId: 'Selecciona un responsable para la tower.' });
+  assert.deepEqual(validateMasterForm('towers', { name: '', responsibleId: '' }), { name: 'Este campo es obligatorio', responsibleId: 'Este campo es obligatorio' });
   assert.deepEqual(validateMasterForm('towers', { name: 'Tower', responsibleId: 'p1' }), {});
 });
 
 test('service year form accepts integers between 2000 and 2100', () => {
-  assert.deepEqual(validateServiceYearForm({ year: '' }), { year: 'Indica el año del ejercicio.' });
+  assert.deepEqual(validateServiceYearForm({ year: '' }), { year: 'Este campo es obligatorio' });
   for (const year of ['1999', '2101', '2026.5', 'abc']) assert.ok(validateServiceYearForm({ year }).year, year);
   assert.deepEqual(validateServiceYearForm({ year: '2026' }), {});
   assert.deepEqual(validateServiceYearForm({ year: 2000 }), {});

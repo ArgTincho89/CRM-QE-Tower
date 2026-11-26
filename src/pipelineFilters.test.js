@@ -170,3 +170,15 @@ describe('classification and reuse filters', () => {
     assert.equal(matchesReusable({ reusable: true }, 'all'), true);
   });
 });
+
+test('delivery type combines with other opportunity filters and supports an all state', () => {
+  const opportunities = [
+    { id: 'OP-LOB', deliveryType: 'LOB', amount: '100', owner: 'Ana' },
+    { id: 'OP-OWN', deliveryType: 'Propio', amount: '200', owner: 'Ana' },
+    { id: 'OP-OTHER', deliveryType: 'Otra LOB', amount: '300', owner: 'Luis' },
+  ];
+  const filter = (deliveryType, extra = {}) => filterPipelineCards(opportunities, { ...createDefaultAdvancedFilters(), deliveryType, ...extra }).map(({ id }) => id);
+  assert.deepEqual(filter('all'), ['OP-LOB', 'OP-OWN', 'OP-OTHER']);
+  assert.deepEqual(filter('Propio', { owner: 'Ana', minAmount: '150' }), ['OP-OWN']);
+  assert.deepEqual(filter(MISSING_OPTION_FILTER), []);
+});

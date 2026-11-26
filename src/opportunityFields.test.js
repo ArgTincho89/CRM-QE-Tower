@@ -85,9 +85,9 @@ describe('validateOpportunityFields', () => {
 });
 
 test('option labels resolve ids of the data.js enumerations', () => {
-  assert.equal(marketScopeLabel('midmarket'), 'MidMarket');
+  assert.equal(marketScopeLabel('midmarket'), 'Mediana empresa');
   assert.equal(contractTypeLabel('am_sda_based'), 'Contrato Basado de AM/SDA');
-  assert.equal(serviceTypeLabel('hardware_reselling'), 'Hardware reselling');
+  assert.equal(serviceTypeLabel('hardware_reselling'), 'Reventa de hardware');
   assert.equal(marketScopeLabel(''), '');
   assert.equal(contractTypeLabel('unknown'), '');
 });

@@ -9,11 +9,11 @@ export const NAV_GROUPS = [
       { id: 'home', label: 'Inicio', icon: 'home' },
       { id: 'initiatives', label: 'Iniciativas', icon: 'share' },
       { id: 'pipeline', label: 'Oportunidades', icon: 'briefcase' },
-      { id: 'crossSelling', label: 'Cross-Selling', icon: 'share' },
+      { id: 'crossSelling', label: 'Venta cruzada', icon: 'share' },
       { id: 'agreements', label: 'Acuerdos Marco', icon: 'layers' },
       { id: 'calendar', label: 'Calendario', icon: 'calendar' },
       // "People" uses the `talents` id: `people` is the former "Responsables" page (a Datos Maestros tab).
-      { id: 'talents', label: 'People', icon: 'users' },
+      { id: 'talents', label: 'Personas', icon: 'users' },
       { id: 'projects', label: 'Proyectos', icon: 'layers' },
       { id: 'analytics', label: 'Informes', icon: 'chart' },
       { id: 'proposals', label: 'Propuestas / Estimaciones', icon: 'file' },
@@ -84,11 +84,11 @@ export function isMasterDataTab(tabId) {
 /** Tabs of the "People" page, in display order. */
 export const PEOPLE_TABS = [
   { id: 'talentList', label: 'Listado de personas' },
-  { id: 'talentSkills', label: 'Skills x talento' },
+  { id: 'talentSkills', label: 'Competencias por talento' },
   { id: 'activityCatalog', label: 'Catálogo de actividades por niveles' },
   { id: 'assignments', label: 'Asignaciones' },
   { id: 'training', label: 'Formación' },
-  { id: 'performanceReview', label: 'Performance review' },
+  { id: 'performanceReview', label: 'Evaluación de desempeño' },
 ];
 export const DEFAULT_PEOPLE_TAB = PEOPLE_TABS[0].id;
 
@@ -96,7 +96,7 @@ export const DEFAULT_PEOPLE_TAB = PEOPLE_TABS[0].id;
 export const TRAINING_TABS = [
   { id: 'trainingCatalog', label: 'Catálogo de formación' },
   { id: 'trainingPlan', label: 'Plan de formación' },
-  { id: 'talentCertifications', label: 'Certificaciones x talento' },
+  { id: 'talentCertifications', label: 'Certificaciones por talento' },
   { id: 'trainingStrategy', label: 'Estrategia de formación' },
 ];
 export const DEFAULT_TRAINING_TAB = TRAINING_TABS[0].id;
@@ -111,7 +111,7 @@ export function isTrainingTab(tabId) {
 
 /** Tabs of the "Proyectos" page, in display order. */
 export const PROJECT_TABS = [
-  { id: 'naqPortfolio', label: 'QE - NAQ Application Portfolio' },
+  { id: 'naqPortfolio', label: 'Cartera de aplicaciones QE - NAQ' },
   { id: 'deliveryProjects', label: 'Proyectos' },
 ];
 export const DEFAULT_PROJECT_TAB = PROJECT_TABS[0].id;
@@ -127,7 +127,7 @@ export const REPORT_TABS = [
   { id: 'monthlyReport', label: 'Informe mensual' },
   { id: 'initiatives', label: 'Iniciativas' },
   { id: 'agreements', label: 'Acuerdos Marco' },
-  { id: 'people', label: 'People' },
+  { id: 'people', label: 'Personas' },
   { id: 'training', label: 'Formación' },
   { id: 'projects', label: 'Proyectos' },
 ];

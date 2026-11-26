@@ -176,7 +176,7 @@ describe('People and Proyectos pages', () => {
   test('People and Proyectos follow Calendario in the operational group', () => {
     const ids = operations.items.map((item) => item.id);
     assert.deepEqual(ids.slice(ids.indexOf('calendar'), ids.indexOf('calendar') + 3), ['calendar', 'talents', 'projects']);
-    assert.equal(operations.items.find((item) => item.id === 'talents').label, 'People');
+    assert.equal(operations.items.find((item) => item.id === 'talents').label, 'Personas');
     assert.equal(operations.items.find((item) => item.id === 'projects').label, 'Proyectos');
   });
 
@@ -186,7 +186,7 @@ describe('People and Proyectos pages', () => {
   });
 
   test('People tabs and Formación sub-tabs keep their order', () => {
-    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Listado de personas', 'Skills x talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Performance review']);
-    assert.deepEqual(TRAINING_TABS.map((tab) => tab.label), ['Catálogo de formación', 'Plan de formación', 'Certificaciones x talento', 'Estrategia de formación']);
+    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Listado de personas', 'Competencias por talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Evaluación de desempeño']);
+    assert.deepEqual(TRAINING_TABS.map((tab) => tab.label), ['Catálogo de formación', 'Plan de formación', 'Certificaciones por talento', 'Estrategia de formación']);
   });
 });
