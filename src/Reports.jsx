@@ -104,11 +104,11 @@ function MonthlyReportView({ entry }) {
     </section>
 
     <section className="report-section">
-      <h3>Cartera abierta al cierre del mes</h3>
+      <h3>Pipeline abierto al cierre del mes</h3>
       <div className="report-figures">
         <div><span>Oportunidades abiertas</span><strong>{report.pipeline.count}</strong></div>
-        <div><span>Cartera abierta</span><strong>{formatCurrency(report.pipeline.qeAmount)}</strong></div>
-        <div><span>Cartera ponderada</span><strong>{report.pipeline.weightedAmount === null ? '—' : formatCurrency(report.pipeline.weightedAmount)}</strong></div>
+        <div><span>Pipeline abierto</span><strong>{formatCurrency(report.pipeline.qeAmount)}</strong></div>
+        <div><span>Pipeline ponderado</span><strong>{report.pipeline.weightedAmount === null ? '—' : formatCurrency(report.pipeline.weightedAmount)}</strong></div>
       </div>
     </section>
 
@@ -199,7 +199,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
         <MetricButton label="Oportunidades perdidas" value={outcomes.lost} tone="gray" onClick={pipeline({ outcome: 'lost' })} />
         <MetricButton label="Oportunidades descartadas" value={outcomes.discarded} tone="gray" onClick={pipeline({ outcome: 'discarded' })} />
         <MetricButton label="En propuesta" value={activeOpportunities.filter((item) => item.stage === 'proposal').length} tone="amber" detail="Etapa Propuesta / Pliego" onClick={pipeline({ stage: 'proposal' })} />
-        <MetricButton label="Cartera abierta" value={formatCurrency(computePipelineQe(activeOpportunities.filter((item) => !item.outcome)))} tone="green" detail="Oportunidades abiertas" onClick={pipeline({ outcome: OPEN_OUTCOME_FILTER })} />
+        <MetricButton label="Pipeline abierto" value={formatCurrency(computePipelineQe(activeOpportunities.filter((item) => !item.outcome)))} tone="green" detail="Oportunidades abiertas" onClick={pipeline({ outcome: OPEN_OUTCOME_FILTER })} />
         <MetricButton label="Iniciativas activas" value={initiatives.filter(isActiveInitiative).length} tone="teal" detail="Sin completadas ni archivadas" onClick={() => onNavigate('initiatives')} />
         <MetricButton label="Acuerdos Marco activos" value={agreements.filter((item) => item.status === 'active').length} tone="violet" onClick={() => onNavigate('agreements')} />
       </div>
@@ -228,7 +228,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
       {aggregates.data && <div className="report-table-wrap">
         <table className="report-table report-monthly-table">
           <caption className="sr-only">Indicadores por mes de {year}</caption>
-          <thead><tr><th scope="col">Mes</th><th scope="col">Iniciativas trabajadas</th><th scope="col">Oportunidades generadas</th>{TYPE_COLUMNS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}{reportOutcomeColumns.map(([, label]) => <th scope="col" key={label}>{label}</th>)}<th scope="col">Cartera abierta generada</th></tr></thead>
+          <thead><tr><th scope="col">Mes</th><th scope="col">Iniciativas trabajadas</th><th scope="col">Oportunidades generadas</th>{TYPE_COLUMNS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}{reportOutcomeColumns.map(([, label]) => <th scope="col" key={label}>{label}</th>)}<th scope="col">Pipeline abierto generada</th></tr></thead>
           <tbody>
             {shownMonths.map((month) => {
               const range = monthFilterRange(month.period);
@@ -238,7 +238,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
                 <td><div className="report-bar-cell"><CellLink value={month.opportunities.total} label={`Oportunidades generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to })} /><span className="report-inline-bar" aria-hidden="true"><i style={{ width: `${(month.opportunities.total / maxMonthTotal) * 100}%` }} /></span></div></td>
                 {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={month.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to, opportunityType: typeFilterValue(id) })} /></td>)}
                 {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={month[outcome].count} label={`${label} en ${month.label}`} onClick={pipeline({ outcome, resolutionFrom: range.from, resolutionTo: range.to })} />{month[outcome].count > 0 && <small className="report-cell-amount">{formatCurrency(month[outcome].amount)}</small>}</td>)}
-                <td><CellLink value={formatCurrency(month.pipelineQeGenerated)} label={`Cartera abierta generada en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to })} /></td>
+                <td><CellLink value={formatCurrency(month.pipelineQeGenerated)} label={`Pipeline abierto generada en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to })} /></td>
               </tr>;
             })}
           </tbody>
@@ -248,7 +248,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
             <td><CellLink value={totals.opportunities.total} label={`Oportunidades generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31` })} /></td>
             {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={totals.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31`, opportunityType: typeFilterValue(id) })} /></td>)}
             {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={totals[outcome].count} label={`${label} en ${year}`} onClick={pipeline({ outcome, resolutionFrom: `${year}-01-01`, resolutionTo: `${year}-12-31` })} /></td>)}
-            <td><CellLink value={formatCurrency(totals.pipelineQeGenerated)} label={`Cartera abierta generada en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31` })} /></td>
+            <td><CellLink value={formatCurrency(totals.pipelineQeGenerated)} label={`Pipeline abierto generada en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31` })} /></td>
           </tr></tfoot>}
         </table>
       </div>}

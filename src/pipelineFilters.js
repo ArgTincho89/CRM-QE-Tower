@@ -68,6 +68,15 @@ export function matchesOptionFilter(value, filter = 'all') {
   return value === filter;
 }
 
+/**
+ * Delivery-type filter shared by opportunity cards and every CRM QE KPI collection
+ * (opportunities, initiatives, agreements, clients and proposals). Records without a
+ * delivery type only match 'all', exactly as in the card filter.
+ */
+export function matchesDeliveryType(item, deliveryType = 'all') {
+  return matchesOptionFilter(item?.deliveryType, deliveryType);
+}
+
 /** "Reutilizable" filter values besides 'all'. */
 export const REUSABLE_FILTER = 'yes';
 export const NOT_REUSABLE_FILTER = 'no';
@@ -135,7 +144,7 @@ export function filterPipelineToolbar(records, { query = '', stage = 'all', towe
 export function filterPipelineCards(cards, filters, { currentUserId = '' } = {}) {
   return cards.filter((record) => {
     if (!matchesOpportunityType(record.opportunityType, filters.opportunityType)) return false;
-    if (!matchesOptionFilter(record.deliveryType, filters.deliveryType)) return false;
+    if (!matchesDeliveryType(record, filters.deliveryType)) return false;
     if (!hasRelation(record.services, filters.serviceId)) return false;
     if (!hasRelation(record.lobs, filters.lobId)) return false;
     if (!hasRelation(record.towers, filters.towerId)) return false;

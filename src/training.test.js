@@ -132,9 +132,12 @@ test('investment amounts multiply unit price by vouchers; plan year summary coun
 });
 
 test('certification and strategy forms validate required fields, years and numbers', async () => {
-  const { validateCertificationForm, validateStrategyForm } = await import('./training.js');
+  const { CERTIFICATION_FORM_FIELDS, validateCertificationForm, validateStrategyForm } = await import('./training.js');
+  assert.ok(CERTIFICATION_FORM_FIELDS.includes('renewalDate'));
   assert.deepEqual(Object.keys(validateCertificationForm({ talentId: '', courseId: '', obtainedYear: '1999' })), ['talentId', 'courseId', 'obtainedYear']);
   assert.deepEqual(validateCertificationForm({ talentId: 't', courseId: 'c', obtainedYear: '' }), {});
+  assert.equal(validateCertificationForm({ talentId: 't', courseId: 'c', renewalDate: '2026-11-30' }).renewalDate, undefined);
+  assert.equal(validateCertificationForm({ talentId: 't', courseId: 'c', renewalDate: '2026-02-30' }).renewalDate, 'La fecha de renovación debe ser válida (AAAA-MM-DD).');
   assert.equal(validateStrategyForm({ year: '2026' }, { usedYears: [2026] }).year, 'Ya existe una estrategia para ese año.');
   assert.deepEqual(Object.keys(validateStrategyForm({
     year: '2027',

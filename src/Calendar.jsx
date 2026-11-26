@@ -19,8 +19,8 @@ function initialView() {
 const TYPE_LABELS = Object.fromEntries(CALENDAR_EVENT_TYPES.map((type) => [type.id, type.label]));
 
 function CalendarEvent({ event, onOpen }) {
-  const overdue = event.type === 'initiative' && event.urgency === 'due';
-  const description = event.description || `${TYPE_LABELS[event.type]}: ${event.label}${overdue ? '. Próxima acción vencida' : ''}`;
+  const overdue = event.overdue;
+  const description = event.description || `${TYPE_LABELS[event.type]}: ${event.label}${overdue ? '. Evento vencido' : ''}`;
   const inheritedType = event.type === 'action' && event.entityType ? ` calendar-event-action-${event.entityType}` : '';
   return <button type="button" className={`calendar-event calendar-event-${event.type}${inheritedType}${event.completed ? ' calendar-event-completed' : ''}${overdue ? ' calendar-event-overdue' : ''}`} onClick={() => onOpen(event)} title={description} aria-label={description}>
     <span className="calendar-event-dot" aria-hidden="true" />
@@ -63,6 +63,14 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     return () => { cancelled = true; };
   }, []);
 
+  // Talent certifications (People > Formación); their renewal dates are calendar events.
+  const [certifications, setCertifications] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    listOperationRecords('talent-certifications').then((payload) => { if (!cancelled) setCertifications(payload?.records || []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   // Pending actions with a due date; like assignments, simply omitted on failure.
   const [actions, setActions] = useState([]);
   useEffect(() => {
@@ -79,8 +87,8 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   }, [opportunities, actionsVersion]);
 
   const allEvents = useMemo(
-    () => buildCalendarEvents({ initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects }, new Date(), showCompleted),
-    [initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects, showCompleted],
+    () => buildCalendarEvents({ initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects, certifications }, new Date(), showCompleted),
+    [initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects, certifications, showCompleted],
   );
   const events = useMemo(() => filterEventsByType(allEvents, enabledTypes), [allEvents, enabledTypes]);
   const eventsByDay = useMemo(() => groupEventsByDay(events), [events]);
@@ -144,7 +152,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
         <input type="checkbox" checked={enabledTypes.has(type.id)} onChange={() => toggleType(type.id)} />
         <span className="calendar-event-dot" aria-hidden="true" />{type.label}
       </label>)}
-      <span className="calendar-legend-note"><span className="calendar-overdue-sample" aria-hidden="true" /> Iniciativa con próxima acción vencida</span>
+      <span className="calendar-legend-note"><span className="calendar-overdue-sample" aria-hidden="true" /> Evento vencido</span>
     </fieldset>
 
     {view === 'month' && <div className="calendar-month" role="grid" aria-label={periodTitle(view, anchor)}>

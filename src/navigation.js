@@ -83,7 +83,7 @@ export function isMasterDataTab(tabId) {
 
 /** Tabs of the "People" page, in display order. */
 export const PEOPLE_TABS = [
-  { id: 'talentList', label: 'Listado de personas' },
+  { id: 'talentList', label: 'Personas' },
   { id: 'talentSkills', label: 'Competencias por talento' },
   { id: 'activityCatalog', label: 'Catálogo de actividades por niveles' },
   { id: 'assignments', label: 'Asignaciones' },
@@ -109,10 +109,10 @@ export function isTrainingTab(tabId) {
   return TRAINING_TABS.some((tab) => tab.id === tabId);
 }
 
-/** Tabs of the "Proyectos" page, in display order. */
+/** Tabs of the "Proyectos" page, in display order. Delivery projects are the landing tab. */
 export const PROJECT_TABS = [
-  { id: 'naqPortfolio', label: 'Cartera de aplicaciones QE - NAQ' },
   { id: 'deliveryProjects', label: 'Proyectos' },
+  { id: 'naqPortfolio', label: 'Asignar NAQ' },
 ];
 export const DEFAULT_PROJECT_TAB = PROJECT_TABS[0].id;
 

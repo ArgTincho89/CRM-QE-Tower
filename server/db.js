@@ -260,14 +260,15 @@ const SCHEMA_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS idx_training_plan_talent ON training_plan(talent_id)',
   'CREATE INDEX IF NOT EXISTS idx_training_plan_course ON training_plan(course_id)',
   // "Certificaciones x talento": catalog certifications a talent holds or is pursuing. status is
-  // validated by the API (Obtenida / Pendiente); obtained_date is an optional ISO date and
-  // obtained_year the year when only that is known. The expiry derives from the catalog validity.
+  // validated by the API (Obtenida / Pendiente); obtained_date and renewal_date are optional ISO
+  // dates and obtained_year the year when only that is known. The expiry derives from the catalog
+  // validity, while renewal_date is the date shown in the calendar.
   `CREATE TABLE IF NOT EXISTS talent_certifications (
       id TEXT PRIMARY KEY,
       talent_id TEXT NOT NULL REFERENCES talents(id),
       course_id TEXT NOT NULL REFERENCES training_catalog(id),
       status TEXT NOT NULL DEFAULT 'Obtenida',
-      obtained_date TEXT NOT NULL DEFAULT '', obtained_year INTEGER,
+      obtained_date TEXT NOT NULL DEFAULT '', renewal_date TEXT NOT NULL DEFAULT '', obtained_year INTEGER,
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
@@ -296,6 +297,7 @@ const SCHEMA_STATEMENTS = [
       objective TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'Pendiente',
       link_title TEXT NOT NULL DEFAULT '', link_url TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+      result_comment TEXT NOT NULL DEFAULT '', result_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
   'CREATE INDEX IF NOT EXISTS idx_performance_reviews_talent ON performance_reviews(talent_id)',
@@ -431,6 +433,15 @@ export function applySchema(db) {
   const catalogColumns = db.prepare('PRAGMA table_info(training_catalog)').all().map((row) => row.name);
   for (const [name, declaration] of [['description', "TEXT NOT NULL DEFAULT ''"], ['approx_price', 'REAL'], ['no_expiry', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!catalogColumns.includes(name)) db.exec(`ALTER TABLE training_catalog ADD COLUMN ${name} ${declaration}`);
+  }
+  // Optional "Fecha de renovación" of a talent certification, used by the calendar.
+  const certificationColumns = db.prepare('PRAGMA table_info(talent_certifications)').all().map((row) => row.name);
+  if (!certificationColumns.includes('renewal_date')) db.exec("ALTER TABLE talent_certifications ADD COLUMN renewal_date TEXT NOT NULL DEFAULT ''");
+  // Performance reviews: optional explanation of a "No cumplido" result and the ISO date on which
+  // that result was set. Existing rows keep empty values until the status actually changes.
+  const performanceColumns = db.prepare('PRAGMA table_info(performance_reviews)').all().map((row) => row.name);
+  for (const [name, declaration] of [['result_comment', "TEXT NOT NULL DEFAULT ''"], ['result_date', "TEXT NOT NULL DEFAULT ''"]]) {
+    if (!performanceColumns.includes(name)) db.exec(`ALTER TABLE performance_reviews ADD COLUMN ${name} ${declaration}`);
   }
   // NAQ portfolio "Project URL" is a hyperlink: URL plus an optional display text.
   const projectColumns = db.prepare('PRAGMA table_info(projects)').all().map((row) => row.name);

@@ -96,7 +96,7 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .kpi-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 9px; }
 .kpi-year-select span { color: #54749a; font-size: 13px; font-weight: 600; }
 .kpi-toolbar-hint { color: #97a1af; font-size: 12px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; gap: 9px; margin-bottom: 15px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: start; gap: 9px; margin-bottom: 15px; }
 .kpi-card { min-width: 0; min-height: 84px; display: flex; flex-direction: column; border: 1px solid #e2e9f2; border-radius: 7px; background: #fff; box-shadow: 0 2px 5px #192d4b07; overflow: hidden; }
 .kpi-card-main { width: 100%; min-width: 0; min-height: 84px; display: flex; flex: 1 0 auto; gap: 10px; align-items: flex-start; padding: 12px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 button.kpi-card-main { cursor: pointer; }
@@ -314,10 +314,19 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .opportunity-dialog { position: fixed; inset: 0; width: min(calc(100% - 36px), 560px); max-height: min(92vh, 720px); margin: auto; overflow: auto; padding: 0; border: 0; border-radius: 11px; background: white; box-shadow: 0 20px 65px #1727403b; }
 .opportunity-dialog::backdrop { background: rgba(25, 39, 59, .42); backdrop-filter: blur(2px); }
 .opportunity-dialog form { padding: 24px; }
+/* Mouse-resizable dialogs: content scrolls inside so the edge handle stays visible. */
+.resizable-dialog { overflow: hidden; }
+.resizable-dialog > form, .resizable-dialog > .dialog-body { margin-right: 12px; max-height: min(92vh, 720px); overflow-y: auto; }
+.dialog-resize-handle { position: absolute; top: 0; right: 0; z-index: 2; width: 12px; height: 100%; cursor: ew-resize; touch-action: none; }
+.dialog-resize-handle::after { position: absolute; top: 22%; bottom: 22%; right: 4px; width: 2px; border-radius: 2px; background: #d7dfeb; content: ''; opacity: .75; }
+.dialog-resize-handle:hover::after, .dialog-resize-handle:focus-visible::after { background: #1268d5; opacity: 1; }
+.dialog-resize-handle:focus-visible { outline: 2px solid #1268d5; outline-offset: -2px; }
+body.dialog-resizing, body.dialog-resizing * { cursor: ew-resize !important; -webkit-user-select: none !important; user-select: none !important; }
 .dialog-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
 .dialog-heading h2 { margin: 7px 0 4px; color: #25344a; font: 700 19px 'Manrope', sans-serif; }
-.dialog-heading p { max-width: 425px; margin: 0; color: #8a95a4; font-size: 13px; line-height: 1.5; }
+.dialog-heading p { max-width: min(100%, 62ch); margin: 0; color: #8a95a4; font-size: 13px; line-height: 1.5; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+.opportunity-dialog .form-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 /* align-content: start keeps paired inputs on one line when only one of them has a hint below. */
 .form-field { display: grid; align-content: start; gap: 6px; color: #59677c; font-size: 13px; font-weight: 600; }
 .form-field.wide { grid-column: 1 / -1; }
@@ -407,6 +416,7 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
   .bar-row { grid-template-columns: 92px 1fr 20px; gap: 7px; font-size: 12px; }
   .opportunity-dialog form { padding: 18px; }
   .form-grid { grid-template-columns: 1fr; }
+  .opportunity-dialog .form-grid { grid-template-columns: 1fr; }
   .form-field.wide { grid-column: auto; }
   .dialog-actions .button { flex: 1; }
   .toast { right: 12px; bottom: 12px; left: 12px; justify-content: center; }
@@ -672,7 +682,7 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .calendar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 0 0 10px; padding: 0; border: 0; color: #54627a; font-size: 13px; }
 .calendar-legend-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .calendar-legend-note { display: inline-flex; align-items: center; gap: 6px; color: #8390a1; font-size: 12px; }
-.calendar-overdue-sample { width: 14px; height: 10px; border-radius: 3px; background: #fdecec; box-shadow: inset 3px 0 0 #c43c3c; }
+.calendar-overdue-sample { width: 14px; height: 10px; border: 1px solid #c43c3c; border-radius: 3px; background: #fdecec; }
 .calendar-event-dot { width: 9px; height: 9px; flex: 0 0 auto; border-radius: 50%; background: var(--cal-dot, #1268d5); }
 .calendar-event-initiative { --cal-dot: var(--cal-initiative); --cal-bg: var(--cal-initiative-bg); }
 .calendar-event-opportunity { --cal-dot: var(--cal-opportunity); --cal-bg: var(--cal-opportunity-bg); }
@@ -686,7 +696,7 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .calendar-event-completed .calendar-event-label { text-decoration: line-through; opacity: .72; }
 .calendar-completed-toggle { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 12px; color: #526176; font-size: 13px; font-weight: 600; }
 .calendar-completed-toggle input { width: 16px; height: 16px; accent-color: #176ccf; }
-.calendar-event-overdue { background: #fdecec; border-left-color: #c43c3c; color: #9b1c1c; }
+.calendar-event-overdue { border: 1px solid #c43c3c; outline: 1px solid #c43c3c; outline-offset: -1px; background: #fdecec; color: #9b1c1c; }
 .calendar-month { border: 1px solid #e3e9f1; border-radius: 6px; overflow: hidden; }
 .calendar-weekdays, .calendar-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .calendar-weekdays div { padding: 6px; border-bottom: 1px solid #e3e9f1; background: #f6f9fc; color: #6f7d91; font-size: 12px; font-weight: 600; text-align: center; }
@@ -874,7 +884,7 @@ a.button { text-decoration: none; }
 .details-dialog { width: min(calc(100% - 36px), 620px); }
 .details-dialog .dialog-body { padding: 24px; }
 .detail-list { margin: 0; }
-.detail-list > div { display: grid; grid-template-columns: 150px 1fr; gap: 4px 14px; padding: 8px 0; border-bottom: 1px solid #edf0f4; }
+.detail-list > div { display: grid; grid-template-columns: minmax(120px, 150px) minmax(0, 1fr); gap: 4px 14px; padding: 8px 0; border-bottom: 1px solid #edf0f4; }
 .detail-list > div:last-child { border-bottom: 0; }
 .detail-list dt { color: #74829a; font-size: 12px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
 .detail-list dd { margin: 0; color: #1c2738; font-size: 14px; overflow-wrap: anywhere; }
@@ -907,7 +917,14 @@ a.button { text-decoration: none; }
 .data-table tr.row-drop-target td { box-shadow: inset 0 2px 0 #1268d5; }
 .ops-status-cell { display: inline-flex; align-items: center; gap: 8px; }
 .ops-status-select { height: 28px; padding: 0 6px; border: 1px solid #dbe3ed; border-radius: 5px; background: #fff; color: #354258; font-size: 12px; }
-.delete-dialog .dialog-body p { color: #4b586c; font-size: 14px; line-height: 1.5; }
+/* The 12px right margin belongs to the resize handle; padding it separately keeps the
+   confirmation text centered between the dialog edges instead of hugging the left border. */
+.delete-dialog .dialog-body { padding: 24px 12px 24px 24px; }
+.delete-dialog .dialog-body p { margin: 0 0 12px; color: #4b586c; font-size: 14px; line-height: 1.5; }
+.delete-dialog .dialog-body p:last-of-type { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .delete-dialog .dialog-body { padding: 18px 12px 18px 18px; }
+}
 .delete-links { margin: 6px 0 10px; padding-left: 20px; color: #a63a45; font-size: 14px; font-weight: 600; }
 .button.button-danger-solid { border-color: #b8404b; background: #c34450; color: #fff; }
 .button.button-danger-solid:hover:not(:disabled) { background: #a63a45; }
@@ -918,14 +935,14 @@ a.button { text-decoration: none; }
 .performance-objective-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; color: #334157; font-size: 13px; }
 .calendar-page { --cal-assignment: #c2416b; --cal-assignment-bg: #fdebf1; }
 .calendar-event-assignment { --cal-dot: var(--cal-assignment); --cal-bg: var(--cal-assignment-bg); }
-.calendar-page { --cal-action: #2f6fd1; --cal-action-bg: #e8f0fc; --cal-agreement-end: #8a6a3a; --cal-agreement-end-bg: #f4eee5; }
+.calendar-page { --cal-action: #2f6fd1; --cal-action-bg: #e8f0fc; }
 .calendar-event-action { --cal-dot: var(--cal-action); --cal-bg: var(--cal-action-bg); }
 .calendar-event-action-opportunity { --cal-dot: var(--cal-opportunity); --cal-bg: var(--cal-opportunity-bg); }
 .calendar-event-action-initiative { --cal-dot: var(--cal-initiative); --cal-bg: var(--cal-initiative-bg); }
 .calendar-event-action-agreement { --cal-dot: var(--cal-agreement); --cal-bg: var(--cal-agreement-bg); }
-.calendar-event-agreementEnd { --cal-dot: var(--cal-agreement); --cal-bg: var(--cal-agreement-bg); }
-.calendar-page { --cal-project: #2f8f5b; --cal-project-bg: #e7f6ee; }
+.calendar-page { --cal-project: #b08016; --cal-project-bg: #fff8dc; --cal-certification: #5046a8; --cal-certification-bg: #f0eefb; }
 .calendar-event-project { --cal-dot: var(--cal-project); --cal-bg: var(--cal-project-bg); }
+.calendar-event-certification { --cal-dot: var(--cal-certification); --cal-bg: var(--cal-certification-bg); }
 .report-tabs .master-data-panel { display: grid; gap: 14px; }
 .report-columns-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
 .report-columns-2 h3 { margin: 0 0 4px; color: #2b3a52; font-size: 15px; }

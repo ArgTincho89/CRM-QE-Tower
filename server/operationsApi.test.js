@@ -268,12 +268,16 @@ describe('People and Proyectos API', () => {
     const missing = await call('POST', '/api/talent-certifications', { talentId: talent.id });
     assert.equal(missing.status, 400);
     assert.equal(missing.body.error.field, 'courseId');
-    const created = await call('POST', '/api/talent-certifications', { talentId: talent.id, courseId: course.id, obtainedDate: '2025-03-10', obtainedYear: '2020' });
+    const created = await call('POST', '/api/talent-certifications', { talentId: talent.id, courseId: course.id, obtainedDate: '2025-03-10', obtainedYear: '2020', renewalDate: '2026-12-31' });
     assert.equal(created.status, 201);
     assert.equal(created.body.record.status, 'Obtenida');
     assert.equal(created.body.record.obtainedYear, 2025, 'the date year wins');
+    assert.equal(created.body.record.renewalDate, '2026-12-31');
     assert.equal(created.body.record.courseName, 'Cert Ficticia CT');
     assert.equal(created.body.record.validityMonths, 12);
+    const badRenewal = await call('PATCH', `/api/talent-certifications/${created.body.record.id}`, { renewalDate: '2026-02-30' });
+    assert.equal(badRenewal.status, 400);
+    assert.equal(badRenewal.body.error.field, 'renewalDate');
     const duplicate = await call('POST', '/api/talent-certifications', { talentId: talent.id, courseId: course.id, status: 'Pendiente' });
     assert.equal(duplicate.status, 409);
     const badStatus = await call('PATCH', `/api/talent-certifications/${created.body.record.id}`, { status: 'Caducada' });
@@ -515,6 +519,22 @@ describe('People and Proyectos API', () => {
     assert.equal(done.body.record.status, 'Cumplido');
     assert.equal((await call('PATCH', `/api/performance-reviews/${created.body.records[0].id}`, { status: 'Quizá' })).body.error.field, 'status');
 
+    const today = new Date().toISOString().slice(0, 10);
+    const objectiveId = created.body.records[0].id;
+    const failed = await call('PATCH', `/api/performance-reviews/${objectiveId}`, {
+      status: 'No cumplido', resultComment: '  Sin certificación  ', resultDate: '1999-01-01',
+    });
+    assert.equal(failed.status, 200);
+    assert.equal(failed.body.record.status, 'No cumplido');
+    assert.equal(failed.body.record.resultComment, 'Sin certificación');
+    assert.equal(failed.body.record.resultDate, today);
+    const kept = await call('PATCH', `/api/performance-reviews/${objectiveId}`, { resultComment: 'Motivo ampliado', resultDate: '1999-01-01' });
+    assert.equal(kept.body.record.resultComment, 'Motivo ampliado');
+    assert.equal(kept.body.record.resultDate, today);
+    const cleared = await call('PATCH', `/api/performance-reviews/${objectiveId}`, { status: 'Cumplido' });
+    assert.equal(cleared.body.record.resultDate, today);
+    assert.equal((await call('PATCH', `/api/performance-reviews/${objectiveId}`, { resultComment: 'x'.repeat(2001) })).body.error.field, 'resultComment');
+
     await call('POST', '/api/assignments', { talentId: talent.id, percentage: 10 });
     const links = await call('GET', `/api/talents/${talent.id}/links`);
     assert.equal(links.status, 200);
@@ -524,5 +544,13 @@ describe('People and Proyectos API', () => {
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.error.message, 'No se puede eliminar el talento «Talento Review»: tiene vínculos con 1 asignación y 2 objetivos de evaluación de desempeño.');
     assert.equal((await call('GET', '/api/talents/nope/links')).status, 404);
+
+    const batchFailed = await call('POST', '/api/performance-reviews', {
+      talentId: talent.id, year: 2026,
+      objectives: [{ objective: 'Fuera de plazo', status: 'No cumplido', resultComment: 'Sin disponibilidad', resultDate: '1999-01-01' }],
+    });
+    assert.equal(batchFailed.status, 201);
+    assert.equal(batchFailed.body.records[0].resultComment, 'Sin disponibilidad');
+    assert.equal(batchFailed.body.records[0].resultDate, today);
   });
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  AGENDA_TITLE, addDays, agendaDays, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, daysInMonth, eventsInRange, filterEventsByType, groupEventsByDay,
+  AGENDA_TITLE, CALENDAR_EVENT_TYPES, addDays, agendaDays, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, daysInMonth, eventsInRange, filterEventsByType, groupEventsByDay,
   monthGrid, monthTitle, parseIsoDate, periodTitle, shiftAnchor, splitCellEvents, startOfWeek, toLocalIsoDate,
   visibleRange, weekDates, weekdayIndex,
 } from './calendar.js';
@@ -119,6 +119,13 @@ describe('calendar navigation', () => {
 
 describe('calendar events', () => {
   const today = new Date(2026, 10, 15, 12);
+
+  test('legend has the agreed seven types in order, with certification last', () => {
+    assert.deepEqual(CALENDAR_EVENT_TYPES.map((type) => [type.id, type.label]), [
+      ['initiative', 'Iniciativa'], ['opportunity', 'Oportunidad'], ['agreement', 'Acuerdo Marco'],
+      ['action', 'Acción'], ['project', 'Proyecto'], ['assignment', 'Fin de asignación'], ['certification', 'Certificación'],
+    ]);
+  });
   const data = {
     initiatives: [
       { id: 'IN-000001', title: 'Vencida', stage: 'pending', nextActionDate: '2026-11-10' },
@@ -142,21 +149,26 @@ describe('calendar events', () => {
 
   test('builds one event per open record with a valid date, labelled "ID · Título"', () => {
     const events = buildCalendarEvents(data, today);
-    assert.deepEqual(events.map((event) => event.key), ['opportunity:OP-000001', 'initiative:IN-000001', 'agreementEnd:AM-000001', 'initiative:IN-000005']);
+    assert.deepEqual(events.map((event) => event.key), ['opportunity:OP-000001', 'initiative:IN-000001', 'agreement:end:AM-000001', 'initiative:IN-000005']);
     assert.equal(events[0].label, 'OP-000001 · Abierta');
     assert.equal(events[0].recordId, 'OP-000001');
   });
 
-  test('framework agreements show on their next action date, plus a separate "Fin de acuerdo"', () => {
+  test('framework agreements show one checkbox for the next action and the end of validity', () => {
     const events = buildCalendarEvents({ agreements: [
       { id: 'AM-1', title: 'Marco', status: 'active', nextActionDate: '2026-11-20', endDate: '2026-12-31' },
       { id: 'AM-2', title: 'Inactivo', status: 'inactive', nextActionDate: '2026-11-20', endDate: '2026-12-31' },
     ] }, today);
-    assert.deepEqual(events.map((event) => [event.key, event.date]), [['agreement:AM-1', '2026-11-20'], ['agreementEnd:AM-1', '2026-12-31']]);
-    assert.equal(events[1].label, 'Fin de acuerdo: AM-1 · Marco');
+    assert.deepEqual(events.map((event) => [event.key, event.date, event.type]), [['agreement:AM-1', '2026-11-20', 'agreement'], ['agreement:end:AM-1', '2026-12-31', 'agreement']]);
+    assert.equal(events[1].label, 'Fin de vigencia: AM-1 · Marco');
+    assert.equal(events.some((event) => event.label.includes('Fin de acuerdo')), false);
     // The end event opens the agreement it belongs to.
     assert.equal(events[1].entityType, 'agreement');
     assert.equal(events[1].recordId, 'AM-1');
+    // A pending action on the end date does not hide the end-of-validity event.
+    const withAction = buildCalendarEvents({ agreements: [{ id: 'AM-1', title: 'Marco', status: 'active', endDate: '2026-12-31' }],
+      actions: [{ id: 'a1', text: 'Renovar', dueDate: '2026-12-31', entityType: 'agreement', entityId: 'AM-1' }] }, today);
+    assert.deepEqual(withAction.map((event) => event.key), ['agreement:end:AM-1', 'action:a1']);
   });
 
   test('pending dated actions show as "Acción: <texto> — <registro>" and replace the record event of that day', () => {
@@ -220,7 +232,7 @@ describe('calendar events', () => {
       { id: 'AS-4', talentName: 'Sin fin', clientName: 'Cliente Uno', endDate: '' },
       { id: 'AS-5', talentName: 'Fecha mala', endDate: '2026-02-30' },
     ], agreements: [{ id: 'AM-1', title: 'Marco', status: 'active', endDate: '2026-03-10' }] }, today);
-    assert.deepEqual(events.map((event) => event.key), ['agreementEnd:AM-1', 'assignment:AS-1', 'assignment:AS-2', 'assignment:AS-3']);
+    assert.deepEqual(events.map((event) => event.key), ['agreement:end:AM-1', 'assignment:AS-1', 'assignment:AS-2', 'assignment:AS-3']);
     const first = events[1];
     assert.equal(first.type, 'assignment');
     assert.equal(first.date, '2026-03-10');
@@ -231,11 +243,40 @@ describe('calendar events', () => {
     assert.deepEqual(filterEventsByType(events, ['assignment']).map((event) => event.recordId), ['AS-1', 'AS-2', 'AS-3']);
   });
 
-  test('overdue initiatives carry the due urgency', () => {
-    const events = buildCalendarEvents(data, today);
-    assert.equal(events.find((event) => event.recordId === 'IN-000001').urgency, 'due');
-    assert.equal(events.find((event) => event.recordId === 'IN-000005').urgency, 'none');
-    assert.equal(events.find((event) => event.recordId === 'OP-000001').urgency, 'none');
+  test('every overdue event, whatever its type, carries the overdue flag', () => {
+    const events = buildCalendarEvents({
+      ...data,
+      agreements: [...data.agreements, { id: 'AM-000004', title: 'Vencido', status: 'active', endDate: '2026-11-14' }],
+      certifications: [
+        { id: 'TC-1', talentName: 'Ana Pérez', courseName: 'ISTQB Foundation', renewalDate: '2026-10-31' },
+        { id: 'TC-2', talentName: 'Leo Ruiz', courseName: 'CTAL-TA', renewalDate: '2026-12-31' },
+        { id: 'TC-3', talentName: 'Eva Gil', courseName: 'Sin fecha', renewalDate: '' },
+      ],
+      actions: [{ id: 'a1', text: 'Vencida', dueDate: '2026-11-12', status: 'pending', entityType: 'opportunity', entityId: 'OP-000001' },
+        { id: 'a2', text: 'Hecha', dueDate: '2026-11-11', status: 'completed', entityType: 'opportunity', entityId: 'OP-000001' }],
+    }, today, true);
+    const byKey = new Map(events.map((event) => [event.key, event]));
+    assert.equal(byKey.get('initiative:IN-000001').urgency, 'due');
+    assert.equal(byKey.get('initiative:IN-000001').overdue, true);
+    assert.equal(byKey.get('initiative:IN-000005').overdue, false);
+    assert.equal(byKey.get('opportunity:OP-000001').overdue, true);
+    assert.equal(byKey.get('agreement:end:AM-000004').overdue, true);
+    assert.equal(byKey.get('certification:TC-1').overdue, true);
+    assert.equal(byKey.get('certification:TC-2').overdue, false);
+    assert.equal(byKey.get('action:a1').overdue, true);
+    assert.equal(byKey.get('action:a2').overdue, false);
+    assert.equal(byKey.has('certification:TC-3'), false);
+  });
+
+  test('certification renewals appear as their own type with the talent and course', () => {
+    const events = buildCalendarEvents({ certifications: [
+      { id: 'TC-1', talentName: 'Ana Pérez', courseName: 'ISTQB Foundation', renewalDate: '2026-11-20' },
+      { id: 'TC-2', talentName: 'Leo Ruiz', courseName: 'CTAL-TA', renewalDate: '2026-02-30' },
+    ] }, today);
+    assert.deepEqual(events.map((event) => [event.key, event.type, event.date]), [['certification:TC-1', 'certification', '2026-11-20']]);
+    assert.equal(events[0].label, 'Renovación: ISTQB Foundation — Ana Pérez');
+    assert.equal(events[0].recordId, 'TC-1');
+    assert.deepEqual(filterEventsByType(events, ['certification']).map((event) => event.recordId), ['TC-1']);
   });
 
   test('events on the first and last day of a month land in that month', () => {
@@ -285,8 +326,8 @@ describe('calendar events', () => {
 
   test('type filters and day grouping', () => {
     const events = buildCalendarEvents(data, today);
-    assert.deepEqual(filterEventsByType(events, ['agreementEnd']).map((event) => event.recordId), ['AM-000001']);
-    assert.deepEqual(filterEventsByType(events, ['agreement']).map((event) => event.recordId), []);
+    assert.deepEqual(filterEventsByType(events, ['agreementEnd']).map((event) => event.recordId), []);
+    assert.deepEqual(filterEventsByType(events, ['agreement']).map((event) => event.recordId), ['AM-000001']);
     assert.deepEqual(filterEventsByType(events, new Set()), []);
     const grouped = groupEventsByDay([...events, { ...events[0], key: 'x', recordId: 'OP-9' }]);
     assert.equal(grouped.get('2026-11-01').length, 2);

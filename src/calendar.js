@@ -16,9 +16,9 @@ export const CALENDAR_EVENT_TYPES = [
   { id: 'opportunity', label: 'Oportunidad', tone: 'violet' },
   { id: 'agreement', label: 'Acuerdo Marco', tone: 'amber' },
   { id: 'action', label: 'Acción', tone: 'blue' },
-  { id: 'agreementEnd', label: 'Fin de acuerdo', tone: 'amber' },
+  { id: 'project', label: 'Proyecto', tone: 'yellow' },
   { id: 'assignment', label: 'Fin de asignación', tone: 'rose' },
-  { id: 'project', label: 'Proyecto', tone: 'green' },
+  { id: 'certification', label: 'Certificación', tone: 'indigo' },
 ];
 
 /** Event types that place a record on its "Fecha próxima acción". */
@@ -190,7 +190,8 @@ function isClosedOpportunity(item) {
  *   acción" (`nextActionDate`). Archived records, completed initiatives, closed opportunities
  *   (Resultado with an outcome) and inactive agreements never show, nor do invalid dates.
  *   Initiative events carry their urgency ('due' / 'soon' / 'none').
- * - Active agreements also show their end date ("Fin de vigencia") as a separate "Fin de acuerdo".
+ * - Active agreements also show their end date ("Fin de vigencia") as another event of the
+ *   "Acuerdo Marco" type, so one legend checkbox controls both dates.
  * - Dated actions (`actions`: `{ id, text, dueDate, status, entityType, entityId }`) as
  *   "Acción: <texto truncado> — <título del registro>", only when their record shows (see above).
  *   Completed actions appear only when `showCompleted` is enabled.
@@ -200,8 +201,13 @@ function isClosedOpportunity(item) {
  *   <cliente / tower / LoB>".
  * - Delivery projects that are not closed (`deliveryProjects`), as "Proyecto" events: one on their
  *   "Fecha próxima acción" and one on their "Fecha próximo hito" with the milestone text.
+ * - Talent certifications (`certifications`) on their "Fecha de renovación", named after the
+ *   catalog certification.
+ *
+ * Every event carries an `overdue` flag (date before today and not completed), used for the
+ * red outline regardless of its type.
  */
-export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], milestones = [], deliveryProjects = [] } = {}, today = new Date(), showCompleted = false) {
+export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], milestones = [], deliveryProjects = [], certifications = [] } = {}, today = new Date(), showCompleted = false) {
   const events = [];
   const push = (type, record, date, extra = {}) => {
     if (!parseIsoDate(date)) return;
@@ -233,8 +239,8 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     if (!item || item.archivedAt || (item.status && item.status !== 'active')) continue;
     visibleRecords.set(`agreement:${item.id}`, item);
     push('agreement', item, item.nextActionDate);
-    const endLabel = `Fin de acuerdo: ${item.id} · ${item.title || ''}`;
-    push('agreementEnd', item, item.endDate, { entityType: 'agreement', label: endLabel, description: endLabel });
+    const endLabel = `Fin de vigencia: ${item.id} · ${item.title || ''}`;
+    push('agreement', item, item.endDate, { key: `agreement:end:${item.id}`, entityType: 'agreement', title: endLabel, label: endLabel, description: endLabel });
   }
   const actionDays = new Set();
   for (const action of actions || []) {
@@ -269,9 +275,22 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     const milestoneLabel = `Hito: ${milestone || 'sin descripción'} — ${name}`;
     push('project', item, item.nextMilestoneDate, { key: `project:${item.id}:milestone`, title: name, label: milestoneLabel, description: `Proyecto ${name}: próximo hito${milestone ? ` «${milestone}»` : ''}` });
   }
+  for (const item of certifications || []) {
+    if (!item) continue;
+    const certification = item.courseName || item.courseId || 'Certificación';
+    const talent = item.talentName || 'talento';
+    const label = `Renovación: ${certification} — ${talent}`;
+    push('certification', item, item.renewalDate, { title: certification, label, description: `Certificación ${certification} de ${talent}: fecha de renovación` });
+  }
   const typeOrder = CALENDAR_EVENT_TYPES.map((type) => type.id);
+  const todayIso = toLocalIsoDate(today);
   return events
-     .filter((event) => !(NEXT_ACTION_TYPES.includes(event.type) && !event.isMilestone && actionDays.has(`${event.type}:${event.recordId}:${event.date}`)))
+    // Only the record's "Fecha próxima acción" is replaced by an action on the same day; its other
+    // dates (milestones, agreement end) remain visible.
+    .filter((event) => !(NEXT_ACTION_TYPES.includes(event.type)
+      && event.key === `${event.type}:${event.recordId}`
+      && actionDays.has(`${event.type}:${event.recordId}:${event.date}`)))
+    .map((event) => ({ ...event, overdue: Boolean(event.date < todayIso && !event.completed) }))
     .sort((a, b) => a.date.localeCompare(b.date)
       || typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type)
       || a.recordId.localeCompare(b.recordId)

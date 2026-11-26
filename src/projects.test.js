@@ -61,7 +61,8 @@ function memoryStorage() {
 }
 
 test('Proyectos and Informes remember their last tab and ignore unknown ones', () => {
-  assert.deepEqual(PROJECT_TABS.map((tab) => tab.label), ['Cartera de aplicaciones QE - NAQ', 'Proyectos']);
+  assert.deepEqual(PROJECT_TABS.map((tab) => [tab.id, tab.label]), [['deliveryProjects', 'Proyectos'], ['naqPortfolio', 'Asignar NAQ']]);
+  assert.equal(DEFAULT_PROJECT_TAB, 'deliveryProjects');
   assert.deepEqual(REPORT_TABS.slice(0, 3).map((tab) => tab.label), ['Resumen actual', 'Evolución mensual', 'Informe mensual']);
   assert.ok(isProjectTab('deliveryProjects'));
   assert.ok(!isReportTab('nope'));

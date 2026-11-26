@@ -3,6 +3,7 @@ import DataTable from './DataTable.jsx';
 import { WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import MultiSelect from './MultiSelect.jsx';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
+import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
 import { createOperationRecord, deleteOperationRecord, getOperationRecordLinks, updateOperationRecord } from './api.js';
 
@@ -46,9 +47,9 @@ export function SearchBox({ value, onChange, label, placeholder = 'Buscar…' })
  * Table panel: title, description, record count, search box, optional create button, notices and
  * the sortable/draggable DataTable with "Editar" / "Eliminar" actions.
  */
-export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate, onEdit, onDelete, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder = null, children }) {
-  const actions = onEdit || onDelete
-    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>Editar</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
+export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate, onEdit, onDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder = null, children }) {
+  const actions = onEdit || onDelete || onDetails
+    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>Editar</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
     : null;
   return <section className="secondary-panel">
     <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><span className="record-count">{rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`}</span></div>
@@ -177,7 +178,7 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
     if (field.type === 'url') return <input type="url" inputMode="url" placeholder="https://" {...common} />;
     return <input {...common} />;
   };
-  return <dialog ref={dialogRef} className={`opportunity-dialog compact-dialog${className ? ` ${className}` : ''}`} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <ResizableDialog kind="record-form" ref={dialogRef} className={`opportunity-dialog compact-dialog${className ? ` ${className}` : ''}`} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="form-grid">
@@ -200,7 +201,7 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{submitLabel}</button></div>
     </form>
-  </dialog>;
+  </ResizableDialog>;
 }
 
 /**
@@ -210,13 +211,13 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
 export function DetailsDialog({ eyebrow, title, rows = [], onClose }) {
   const dialogRef = useRef(null);
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
-  return <dialog ref={dialogRef} className="opportunity-dialog details-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <ResizableDialog kind="details" ref={dialogRef} className="opportunity-dialog details-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="dialog-body">
       <div className="dialog-heading"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <dl className="detail-list">{rows.map((row, index) => <div key={`${row.label}-${index}`}><dt>{row.label}</dt><dd>{row.value === null || row.value === undefined || row.value === '' ? '—' : row.value}</dd></div>)}</dl>
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cerrar</button></div>
     </div>
-  </dialog>;
+  </ResizableDialog>;
 }
 
 /**
@@ -230,7 +231,7 @@ export function DeleteRecordDialog({ eyebrow, noun, name, state, onConfirm, onCl
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   const { status, links = [], error = '' } = state;
   const blocked = status === 'blocked';
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog delete-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (status !== 'deleting') onClose(); }}>
+  return <ResizableDialog kind="delete" ref={dialogRef} className="opportunity-dialog compact-dialog delete-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); if (status !== 'deleting') onClose(); }}>
     <div className="dialog-body">
       <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2 id={titleId}>{blocked ? `No se puede eliminar ${noun}` : `Eliminar ${noun}`}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={status === 'deleting'}>×</button></div>
       {status === 'loading' && <p role="status">Comprobando los vínculos de «{name}»…</p>}
@@ -247,7 +248,7 @@ export function DeleteRecordDialog({ eyebrow, noun, name, state, onConfirm, onCl
           : <><button type="button" className="button button-secondary" onClick={onClose} disabled={status === 'deleting'}>Cancelar</button><button type="button" className="button button-primary button-danger-solid" onClick={onConfirm} disabled={status === 'deleting'}>{status === 'deleting' ? 'Eliminando…' : 'Eliminar'}</button></>}
       </div>
     </div>
-  </dialog>;
+  </ResizableDialog>;
 }
 
 /** "de el proyecto" → "del proyecto". */

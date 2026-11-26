@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesAssignee, matchesOptionFilter, matchesOutcome, matchesReusable,
+  ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesAssignee, matchesDeliveryType, matchesOptionFilter, matchesOutcome, matchesReusable,
 } from './pipelineFilters.js';
 
 const records = [
@@ -62,6 +62,26 @@ describe('pipeline advanced filters', () => {
     assert.deepEqual(ids({ opportunityType: 'staffing' }), ['OP-0002']);
     assert.deepEqual(ids({ opportunityType: 'offer' }), []);
     assert.deepEqual(ids({ opportunityType: MISSING_OPPORTUNITY_TYPE_FILTER }), ['OP-0003']);
+  });
+
+  test('delivery filter is shared by cards and KPI collections and excludes missing types', () => {
+    const tagged = [
+      { id: 'LOB', deliveryType: 'LOB' },
+      { id: 'OTRA', deliveryType: 'Otra LOB' },
+      { id: 'PROPIO', deliveryType: 'Propio' },
+      { id: 'SIN', deliveryType: '' },
+      {},
+    ];
+    assert.equal(createDefaultAdvancedFilters().deliveryType, 'all');
+    assert.deepEqual(tagged.filter((item) => matchesDeliveryType(item)).map((item) => item.id), ['LOB', 'OTRA', 'PROPIO', 'SIN', undefined]);
+    assert.deepEqual(tagged.filter((item) => matchesDeliveryType(item, 'LOB')).map((item) => item.id), ['LOB']);
+    assert.deepEqual(tagged.filter((item) => matchesDeliveryType(item, 'Otra LOB')).map((item) => item.id), ['OTRA']);
+    assert.deepEqual(tagged.filter((item) => matchesDeliveryType(item, 'Propio')).map((item) => item.id), ['PROPIO']);
+    assert.deepEqual(tagged.filter((item) => matchesDeliveryType(item, MISSING_OPTION_FILTER)).map((item) => item.id), ['SIN', undefined]);
+    const cards = tagged.map((item) => ({ ...item, title: item.id || '' }));
+    for (const type of ['LOB', 'Otra LOB', 'Propio']) {
+      assert.deepEqual(filterPipelineCards(cards, { ...createDefaultAdvancedFilters(), deliveryType: type }).map((item) => item.id), [type === 'LOB' ? 'LOB' : type === 'Otra LOB' ? 'OTRA' : 'PROPIO']);
+    }
   });
 
   test('assignee filter matches all, unassigned, a concrete user, or the current user', () => {

@@ -10,6 +10,8 @@ export const LEGACY_BOTH_PROFILE = 'Ambos';
 /** Status of a performance review objective. */
 export const PERFORMANCE_STATUSES = ['Pendiente', 'Cumplido', 'No cumplido'];
 export const DEFAULT_PERFORMANCE_STATUS = PERFORMANCE_STATUSES[0];
+/** Max length shared by the objective form and the API for "Comentario del resultado". */
+export const PERFORMANCE_RESULT_COMMENT_MAX = 2000;
 
 /** Skill proficiency ("Nivel actual" / "Nivel objetivo"), stored as 1..4. */
 export const SKILL_LEVELS = [
@@ -274,7 +276,7 @@ export const TALENT_FORM_FIELDS = TALENT_CREATE_FORM_FIELDS;
 export const SKILL_FORM_FIELDS = ['talentId', 'activityId', 'currentLevel', 'targetLevel', 'careerLevel', 'certificate', 'comment'];
 export const ASSIGNMENT_FORM_FIELDS = ['talentId', 'towerId', 'lobId', 'clientId', 'percentage', 'startDate', 'endDate'];
 export const ACTIVITY_FORM_FIELDS = ['name', 'category', ...CAREER_LEVELS.map((level) => level.toLowerCase())];
-export const PERFORMANCE_FORM_FIELDS = ['talentId', 'year', 'objective', 'status', 'linkTitle', 'linkUrl', 'notes'];
+export const PERFORMANCE_FORM_FIELDS = ['talentId', 'year', 'objective', 'status', 'resultComment', 'resultDate', 'linkTitle', 'linkUrl', 'notes'];
 export const PERFORMANCE_MAX_OBJECTIVES = 50;
 export const COURSE_FORM_FIELDS = ['name', 'family', 'istqbCategory', 'types', 'provider', 'level', 'estimatedHours', 'url', 'validityMonths', 'noExpiry', 'approxPrice', 'description'];
 export const PLAN_FORM_FIELDS = ['talentId', 'task', 'courseId', 'courseName', 'family', 'estimatedHours', 'dedicatedHours', 'progress', 'status', 'startDate', 'plannedEndDate', 'actualEndDate', 'evidence', 'nextStep', 'expiryDate'];
@@ -364,6 +366,9 @@ export function validatePerformanceForm(form) {
   const year = yearError(form.year);
   if (year) errors.year = year;
   if (isBlank(form.objective)) errors.objective = 'Indica el objetivo.';
+  if (!isBlank(form.resultComment) && String(form.resultComment).trim().length > PERFORMANCE_RESULT_COMMENT_MAX) {
+    errors.resultComment = `El comentario del resultado no puede superar los ${PERFORMANCE_RESULT_COMMENT_MAX} caracteres.`;
+  }
   if (!isBlank(form.linkUrl) && !safeExternalUrl(form.linkUrl)) errors.linkUrl = 'El enlace debe empezar por http:// o https://.';
   return errors;
 }

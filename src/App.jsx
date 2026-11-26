@@ -12,9 +12,9 @@ import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import { filterAgreements } from './agreements.js';
 import { computeWeightedAmount } from './pipelineSummary.js';
 import { ALL_YEARS, availableYears, computePipelineKpis } from './pipelineMetrics.js';
-import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, savePeopleTab, savePipelineYear, saveProjectTab, saveViewMode } from './preferences.js';
+import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, savePeopleTab, savePipelineYear, saveProjectTab, saveTrainingTab, saveViewMode } from './preferences.js';
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
-import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar } from './pipelineFilters.js';
+import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
 import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
@@ -32,6 +32,7 @@ import { fieldLabel } from './history.js';
 import DataTable from './DataTable.jsx';
 import MultiSelect from './MultiSelect.jsx';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
+import ResizableDialog from './ResizableDialog.jsx';
 import { DetailsDialog, formatDateTime } from './OperationsUi.jsx';
 import { AGREEMENT_FORM_FIELDS, INITIATIVE_FORM_FIELDS, MASTER_FORM_FIELDS, OPPORTUNITY_FORM_FIELDS, SERVICE_YEAR_FORM_FIELDS, mapServerFieldError, validateAgreementForm, validateInitiativeForm, validateMasterForm, validateOpportunityForm, validateServiceYearForm } from './formValidation.js';
 
@@ -838,6 +839,13 @@ function App() {
       navigate('projects');
       return;
     }
+    // Certification renewals open People on the Certificaciones por talento tab.
+    if (event.type === 'certification') {
+      savePeopleTab('training');
+      saveTrainingTab('talentCertifications');
+      navigate('talents');
+      return;
+    }
     // Action and agreement end events open the record they belong to.
     openRecord(event.entityType || event.type, event.recordId, { stay: true });
   };
@@ -892,8 +900,17 @@ function App() {
   // The master data kind (former page id) whose "Nuevo …" button the heading shows.
   const masterKind = page === 'masterData' ? masterTab : null;
   const resourcePage = RESOURCE_PAGES[page] || null;
-  const kpiYears = availableYears([opportunities, initiatives, agreements, clients], serviceYears.currentYear, kpiYear);
-  const kpis = computePipelineKpis({ opportunities, initiatives, agreements, clients }, kpiYear);
+  // The Delivery-type selector feeds every KPI collection, not just the cards: records
+  // without a delivery type follow the same rule as the advanced card filter.
+  const kpiDeliveryType = advancedFilters.deliveryType;
+  const kpiRecords = (records) => (records || []).filter((item) => matchesDeliveryType(item, kpiDeliveryType));
+  const kpiOpportunities = kpiRecords(opportunities);
+  const kpiInitiatives = kpiRecords(initiatives);
+  const kpiAgreements = kpiRecords(agreements);
+  const kpiClients = kpiRecords(clients);
+  const kpiProposals = kpiRecords(proposals);
+  const kpiYears = availableYears([kpiOpportunities, kpiInitiatives, kpiAgreements, kpiClients], serviceYears.currentYear, kpiYear);
+  const kpis = computePipelineKpis({ opportunities: kpiOpportunities, initiatives: kpiInitiatives, agreements: kpiAgreements, clients: kpiClients, proposals: kpiProposals }, kpiYear);
   // Sidebar badges: active records only (completed initiatives, closed opportunities and archived ones excluded).
   const navCounts = { initiatives: initiatives.filter(isActiveInitiative).length, pipeline: opportunities.filter(isActiveOpportunity).length };
   const showingArchivedOpportunities = view === 'table' && archivedView;
@@ -961,8 +978,9 @@ function App() {
                 {opportunityBreakdownOpen && <ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo">{kpis.opportunityTypes.map((item) => <li key={item.id}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></li>)}</ul>}
               </Kpi>
               <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigate('agreements')} actionLabel="Ver acuerdos marco" />
-              <Kpi icon="arrow" color="orange" label="Propuestas / estimaciones" value={String(proposals.filter((item) => item.type === 'Externa').length)} detail="Datos de referencia" onClick={() => navigate('proposals')} actionLabel="Ver propuestas" />
+              <Kpi icon="arrow" color="orange" label="Propuestas / estimaciones" value={String(kpis.externalProposals)} detail="Datos de referencia" onClick={() => navigate('proposals')} actionLabel="Ver propuestas" />
               <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} />
+              <Kpi icon="check" color="green" label="Importe ganado €" value={formatCurrency(kpis.won.amount)} detail={`${kpis.won.count} Ganadas`} />
             </section>
             <div className="pipeline-toolbar">
               <div className="toolbar-title"><h2>Cartera comercial</h2><span className="live-pill"><span /> Actualizado ahora</span></div>
@@ -1091,11 +1109,11 @@ function PipelineQeKpi({ pipelineQe, weightedPipeline, openCount }) {
   const hasWeighted = weightedPipeline !== null && weightedPipeline !== undefined;
   const weightedValue = hasWeighted ? formatCurrency(weightedPipeline) : '—';
   const weightedDetail = hasWeighted ? 'Importe QE × probabilidad' : 'Sin probabilidad registrada';
-  return <article className="kpi-card kpi-card-split" aria-label={`Cartera abierta: ${pipelineValue}. Cartera ponderada: ${weightedValue}`}>
+  return <article className="kpi-card kpi-card-split" aria-label={`Pipeline abierto: ${pipelineValue}. Pipeline ponderado: ${weightedValue}`}>
     <div className="kpi-card-main">
       <span className="kpi-icon green"><Icon name="chart" size={18} /></span>
       <span className="kpi-content">
-        <span className="kpi-label" title="Cartera abierta">Cartera abierta</span>
+        <span className="kpi-label" title="Pipeline abierto">Pipeline abierto</span>
         <span className="kpi-value-row"><strong title={pipelineValue}>{pipelineValue}</strong></span>
         <small>{openCount} Abiertas</small>
         <small title="Importe × participación QA">Importe × participación QA</small>
@@ -1104,7 +1122,7 @@ function PipelineQeKpi({ pipelineQe, weightedPipeline, openCount }) {
     <div className="kpi-split-divider" aria-hidden="true" />
     <div className="kpi-card-main kpi-split-bottom">
       <span className="kpi-content">
-        <span className="kpi-label" title="Cartera ponderada">Cartera ponderada</span>
+        <span className="kpi-label" title="Pipeline ponderado">Pipeline ponderado</span>
         <span className="kpi-value-row"><strong title={weightedValue}>{weightedValue}</strong></span>
         <small title={weightedDetail}>{weightedDetail}</small>
       </span>
@@ -1668,7 +1686,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
     }
   };
 
-  return <dialog ref={dialogRef} className="opportunity-dialog" aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
+  return <ResizableDialog kind="opportunity" ref={dialogRef} className="opportunity-dialog" aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">CRM QE · OPORTUNIDAD</span><h2 id="dialog-title">{isEditing ? 'Editar oportunidad' : 'Nueva oportunidad'}</h2><p>Registra el seguimiento QE. No reemplaza la oportunidad del CRM corporativo.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
       <div className="form-grid">
@@ -1707,7 +1725,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <FormField form={fieldErrors} field="amount" label="Importe estimado" required><MoneyInput value={amountText} onChange={moneyChange('amount', setAmountText)} placeholder="125.000,00" required disabled={saving} inputProps={fieldErrors.fieldProps('amount')} /><span className="field-hint">Importe estimado de la oportunidad en euros sin IVA.</span></FormField>
         <FormField form={fieldErrors} field="addedValue" label="Valor añadido"><MoneyInput value={addedValueText} onChange={moneyChange('addedValue', setAddedValueText)} placeholder="Sin valor añadido" disabled={saving} inputProps={fieldErrors.fieldProps('addedValue')} /><span className="field-hint">Valor aportado por SEIDOR: servicios profesionales más el margen de hardware, software y licencias. Nunca superior al importe.</span></FormField>
         <FormField form={fieldErrors} field="servicesAddedValue" label="VA Servicios"><MoneyInput value={servicesAddedValueText} onChange={moneyChange('servicesAddedValue', setServicesAddedValueText)} placeholder="Sin VA Servicios" disabled={saving} inputProps={fieldErrors.fieldProps('servicesAddedValue')} /><span className="field-hint">Parte del valor aportado que corresponde a servicios profesionales excluido el coste de servicios subcontratados.</span></FormField>
-         <FormField form={fieldErrors} field="qaPercent" label="Participación del equipo QA (%)"><input type="number" min="0" max="100" value={form.qaPercent} onChange={(event) => update('qaPercent', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('qaPercent')} /><span className="field-hint">Alimenta el KPI Cartera abierta.</span></FormField>
+         <FormField form={fieldErrors} field="qaPercent" label="Participación del equipo QA (%)"><input type="number" min="0" max="100" value={form.qaPercent} onChange={(event) => update('qaPercent', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('qaPercent')} /><span className="field-hint">Alimenta el KPI Pipeline abierto.</span></FormField>
         <FormField form={fieldErrors} field="probability" label="Probabilidad (%)"><input type="number" min="0" max="100" step="1" value={form.probability} onChange={(event) => update('probability', event.target.value)} placeholder="Sin probabilidad" disabled={saving} {...fieldErrors.fieldProps('probability')} /><span className="field-hint">{weightedPreview === null ? 'Sin probabilidad no se calcula el importe ponderado.' : `Importe ponderado (importe QE × probabilidad): ${formatCurrency(weightedPreview)}.`}</span></FormField>
       </div>
       <MultiSelect legend="LoB" hint="Las LoB se asignan de forma manual, sin inferencia desde las towers." options={lobs} selected={form.lobIds} onChange={(ids) => update('lobIds', ids)} disabled={saving} />
@@ -1721,7 +1739,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : (isEditing ? 'Guardar cambios' : 'Crear oportunidad')}</button></div>
     </form>
-  </dialog>;
+  </ResizableDialog>;
 }
 
 function MasterPanel({ title, records, kind, headers, onEdit, onDeactivate, onDelete }) {
@@ -1800,7 +1818,7 @@ function ServiceYearDialog({ years, currentYear, onClose, onSave }) {
     }
     finally { setSaving(false); }
   };
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
+  return <ResizableDialog kind="service-year" ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
     <div className="dialog-heading"><div><span className="eyebrow">DATOS MAESTROS</span><h2>Nuevo ejercicio</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div>
     <div className="form-grid">
       <FormField form={fieldErrors} field="year" label="Año" required className="wide"><input type="number" required min="2000" max="2100" step="1" value={year} onChange={(event) => { if (event.target.value.trim()) fieldErrors.clear('year'); setYear(event.target.value); }} {...fieldErrors.fieldProps('year')} /></FormField>
@@ -1810,7 +1828,7 @@ function ServiceYearDialog({ years, currentYear, onClose, onSave }) {
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>Crear ejercicio</button></div>
-  </form></dialog>;
+  </form></ResizableDialog>;
 }
 
 function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) {
@@ -1843,7 +1861,7 @@ function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) 
   };
   const fields = [];
   for (let index = 0; index < labels[2].length; index += 2) fields.push([labels[2][index], labels[2][index + 1]]);
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS MAESTROS</span><h2>{record.id ? `Editar ${labels[1].toLowerCase()}` : labels[0]}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid">{fields.map(([field, label]) => <FormField form={fieldErrors} field={field} label={label} required={field === 'name'} className="wide" key={field}><input required={field === 'name'} value={values[field]} onChange={(event) => setValue(field, event.target.value)} {...fieldErrors.fieldProps(field)} />{field === 'description' && <span className="field-hint">Opcional</span>}{field === 'name' && kind === 'services' && values.year && <span className="field-hint">Ejercicio {values.year}</span>}{field === 'email' && <span className="field-hint">Opcional</span>}</FormField>)}{kind === 'towers' && <FormField form={fieldErrors} field="responsibleId" label="Responsable" required className="wide"><select required value={values.responsibleId} onChange={(event) => setValue('responsibleId', event.target.value)} {...fieldErrors.fieldProps('responsibleId')}><option value="">Selecciona un responsable</option>{people.filter((person) => person.active).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></FormField>}{kind === 'towers' && <label className="form-field wide">LoB<select value={values.lobId} onChange={(event) => setValues((current) => ({ ...current, lobId: event.target.value }))}><option value="">Sin LoB</option>{lobs.filter((lob) => lob.active || lob.id === values.lobId).map((lob) => <option key={lob.id} value={lob.id}>{lob.name}</option>)}</select><span className="field-hint">Una tower pertenece a una sola LoB como máximo.</span></label>}{record.id && kind !== 'towers' && <label className="form-field wide">Estado<select value={values.active ? 'active' : 'inactive'} onChange={(event) => setValues((current) => ({ ...current, active: event.target.value === 'active' }))}><option value="active">Activo</option><option value="inactive">Inactivo</option></select></label>}</div>{kind === 'services' && <WorkspaceLinksEditor links={values.links} onChange={(links) => setValues((current) => ({ ...current, links }))} disabled={false} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit">Guardar</button></div></form></dialog>;
+  return <ResizableDialog kind="master" ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS MAESTROS</span><h2>{record.id ? `Editar ${labels[1].toLowerCase()}` : labels[0]}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid">{fields.map(([field, label]) => <FormField form={fieldErrors} field={field} label={label} required={field === 'name'} className="wide" key={field}><input required={field === 'name'} value={values[field]} onChange={(event) => setValue(field, event.target.value)} {...fieldErrors.fieldProps(field)} />{field === 'description' && <span className="field-hint">Opcional</span>}{field === 'name' && kind === 'services' && values.year && <span className="field-hint">Ejercicio {values.year}</span>}{field === 'email' && <span className="field-hint">Opcional</span>}</FormField>)}{kind === 'towers' && <FormField form={fieldErrors} field="responsibleId" label="Responsable" required className="wide"><select required value={values.responsibleId} onChange={(event) => setValue('responsibleId', event.target.value)} {...fieldErrors.fieldProps('responsibleId')}><option value="">Selecciona un responsable</option>{people.filter((person) => person.active).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></FormField>}{kind === 'towers' && <label className="form-field wide">LoB<select value={values.lobId} onChange={(event) => setValues((current) => ({ ...current, lobId: event.target.value }))}><option value="">Sin LoB</option>{lobs.filter((lob) => lob.active || lob.id === values.lobId).map((lob) => <option key={lob.id} value={lob.id}>{lob.name}</option>)}</select><span className="field-hint">Una tower pertenece a una sola LoB como máximo.</span></label>}{record.id && kind !== 'towers' && <label className="form-field wide">Estado<select value={values.active ? 'active' : 'inactive'} onChange={(event) => setValues((current) => ({ ...current, active: event.target.value === 'active' }))}><option value="active">Activo</option><option value="inactive">Inactivo</option></select></label>}</div>{kind === 'services' && <WorkspaceLinksEditor links={values.links} onChange={(links) => setValues((current) => ({ ...current, links }))} disabled={false} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit">Guardar</button></div></form></ResizableDialog>;
 }
 
 function InitiativeDialog({ record, users = [], clients, services, lobs = [], towers = [], currentServiceYear, onQuickCreate, onClose, onSave, onCreateOpportunity, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
@@ -1905,7 +1923,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
     if (!onCreateOpportunity) return undefined;
     return persist(onCreateOpportunity, 'No se pudo guardar la iniciativa antes de crear la oportunidad.');
   };
-  return <dialog ref={dialogRef} className="opportunity-dialog" aria-labelledby="initiative-dialog-title" onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
+  return <ResizableDialog kind="initiative" ref={dialogRef} className="opportunity-dialog" aria-labelledby="initiative-dialog-title" onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
     <form onSubmit={save} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">CRM QE · INICIATIVA</span><h2 id="initiative-dialog-title">{record.id ? 'Editar iniciativa' : 'Nueva iniciativa'}</h2><p>Registro independiente de las oportunidades, con su propio ciclo de vida.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
       <div className="form-grid">
@@ -1937,7 +1955,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar iniciativa'}</button></div>
     </form>
-  </dialog>;
+  </ResizableDialog>;
 }
 
 function AgreementPanel({ agreements, query = '', clients, people, onEdit, onDelete }) {
@@ -1957,10 +1975,10 @@ function AgreementPanel({ agreements, query = '', clients, people, onEdit, onDel
     { id: 'assignedUserName', label: 'Asignado a', value: (item) => item.assignedUserName },
     { id: 'links', label: 'Enlaces', value: (item) => (item.links || []).map((link) => link.title).join(', '), render: (item) => <WorkspaceLinkList links={item.links} /> },
     { id: 'status', label: 'Estado', value: (item) => (item.status === 'active' ? 'Vigente' : 'Inactivo'), render: (item) => <span className={`status-pill ${item.status === 'active' ? 'green' : 'violet'}`}>{item.status === 'active' ? 'Vigente' : 'Inactivo'}</span> },
-  ]} onRowClick={setDetail} rowAriaLabel={(item) => `Ver detalle de ${item.title}`} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />{records.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div></section>{detail && <AgreementDetailsDialog agreement={detail} clients={clients} people={people} onClose={() => setDetail(null)} />}</>;
+  ]} onRowClick={onEdit} rowAriaLabel={(item) => `Editar ${item.title}`} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <><button className="button button-secondary" onClick={() => setDetail(item)}>Detalles</button><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />{records.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div></section>{detail && <AgreementDetailsDialog agreement={detail} clients={clients} people={people} onClose={() => setDetail(null)} />}</>;
 }
 
-/** Read-only detail of a framework agreement, opened by clicking its table row. */
+/** Read-only detail of a framework agreement, opened from its "Detalles" row action. */
 function AgreementDetailsDialog({ agreement, clients = [], people = [], onClose }) {
   const clientName = clients.find((x) => x.id === agreement.clientId)?.name;
   const ownerName = people.find((x) => x.id === agreement.ownerId)?.name;
@@ -2001,7 +2019,7 @@ function AgreementDialog({ agreement = {}, users = [], clients, people, onQuickC
       else setError(err?.message || 'No se pudo guardar el acuerdo.');
     }
   };
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS COMERCIALES</span><h2>{isEditing ? 'Editar acuerdo marco' : 'Nuevo acuerdo marco'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid"><FormField form={fieldErrors} field="title" label="Nombre del acuerdo" required className="wide"><input required value={form.title} onChange={(event) => { if (event.target.value.trim()) fieldErrors.clear('title'); setForm({ ...form, title: event.target.value }); }} {...fieldErrors.fieldProps('title')} /></FormField><label className="form-field wide">ID registro<input value={form.registryId} onChange={(event) => setForm({ ...form, registryId: event.target.value })} placeholder="Portal del cliente, pliego o ERP" maxLength="120" /><span className="field-hint">Opcional. Referencia externa del registro.</span></label><label className="form-field">Cliente<select value={form.clientId} onChange={(event) => setForm({ ...form, clientId: event.target.value })}><option value="">Sin cliente</option>{clients.filter((x) => x.active || x.id === form.clientId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => setForm((current) => ({ ...current, clientId: id })))}>+ Crear cliente</button></label><label className="form-field">Responsable<select value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}><option value="">Sin responsable</option>{people.filter((x) => x.active || x.id === form.ownerId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => setForm((current) => ({ ...current, ownerId: id })))}>+ Crear responsable</button></label><AssigneeField value={form.assignedUserId} users={users} onChange={(value) => setForm((current) => ({ ...current, assignedUserId: value }))} /><FormField form={fieldErrors} field="amount" label="Importe"><span className="amount-field"><input value={amountText} onChange={(event) => { fieldErrors.clear('amount'); setAmountText(formatAmountInput(event.target.value)); }} onBlur={() => setAmountText(formatAmountInput(amountText.replace(/,+$/, '')))} inputMode="decimal" autoComplete="off" placeholder="0,00" {...fieldErrors.fieldProps('amount')} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span><span className="field-hint">Déjalo vacío o en 0 si no aplica.</span></FormField><label className="form-field">Fin de vigencia<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></label><FormField form={fieldErrors} field="nextActionDate" label="Fecha próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => { fieldErrors.clear('nextActionDate'); setForm({ ...form, nextActionDate: event.target.value }); }} disabled={nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField><label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => setForm((current) => ({ ...current, deliveryType: event.target.value }))}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="form-field wide">Notas<textarea rows="3" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength="2000" /></label></div><WorkspaceLinksEditor links={form.links} onChange={(links) => setForm((current) => ({ ...current, links }))} disabled={false} />{isEditing && <RecordActions type="agreements" id={agreement.id} onScheduledChange={setNextActionDerived} onMutation={onHistoryChange} onNextActionDateChange={(date) => { setForm((current) => ({ ...current, nextActionDate: date })); onNextActionDateSynced?.(agreement.id, date); }} />}<RecordComments kind="agreements" id={agreement.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />{isEditing && <AgreementHistory id={agreement.id} refreshKey={historyRefresh} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary">{isEditing ? 'Guardar cambios' : 'Crear acuerdo'}</button></div></form></dialog>;
+  return <ResizableDialog kind="agreement" ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS COMERCIALES</span><h2>{isEditing ? 'Editar acuerdo marco' : 'Nuevo acuerdo marco'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid"><FormField form={fieldErrors} field="title" label="Nombre del acuerdo" required className="wide"><input required value={form.title} onChange={(event) => { if (event.target.value.trim()) fieldErrors.clear('title'); setForm({ ...form, title: event.target.value }); }} {...fieldErrors.fieldProps('title')} /></FormField><label className="form-field wide">ID registro<input value={form.registryId} onChange={(event) => setForm({ ...form, registryId: event.target.value })} placeholder="Portal del cliente, pliego o ERP" maxLength="120" /><span className="field-hint">Opcional. Referencia externa del registro.</span></label><label className="form-field">Cliente<select value={form.clientId} onChange={(event) => setForm({ ...form, clientId: event.target.value })}><option value="">Sin cliente</option>{clients.filter((x) => x.active || x.id === form.clientId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => setForm((current) => ({ ...current, clientId: id })))}>+ Crear cliente</button></label><label className="form-field">Responsable<select value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}><option value="">Sin responsable</option>{people.filter((x) => x.active || x.id === form.ownerId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => setForm((current) => ({ ...current, ownerId: id })))}>+ Crear responsable</button></label><AssigneeField value={form.assignedUserId} users={users} onChange={(value) => setForm((current) => ({ ...current, assignedUserId: value }))} /><FormField form={fieldErrors} field="amount" label="Importe"><span className="amount-field"><input value={amountText} onChange={(event) => { fieldErrors.clear('amount'); setAmountText(formatAmountInput(event.target.value)); }} onBlur={() => setAmountText(formatAmountInput(amountText.replace(/,+$/, '')))} inputMode="decimal" autoComplete="off" placeholder="0,00" {...fieldErrors.fieldProps('amount')} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span><span className="field-hint">Déjalo vacío o en 0 si no aplica.</span></FormField><label className="form-field">Fin de vigencia<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></label><FormField form={fieldErrors} field="nextActionDate" label="Fecha próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => { fieldErrors.clear('nextActionDate'); setForm({ ...form, nextActionDate: event.target.value }); }} disabled={nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField><label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => setForm((current) => ({ ...current, deliveryType: event.target.value }))}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label className="form-field wide">Notas<textarea rows="3" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} maxLength="2000" /></label></div><WorkspaceLinksEditor links={form.links} onChange={(links) => setForm((current) => ({ ...current, links }))} disabled={false} />{isEditing && <RecordActions type="agreements" id={agreement.id} onScheduledChange={setNextActionDerived} onMutation={onHistoryChange} onNextActionDateChange={(date) => { setForm((current) => ({ ...current, nextActionDate: date })); onNextActionDateSynced?.(agreement.id, date); }} />}<RecordComments kind="agreements" id={agreement.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />{isEditing && <AgreementHistory id={agreement.id} refreshKey={historyRefresh} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary">{isEditing ? 'Guardar cambios' : 'Crear acuerdo'}</button></div></form></ResizableDialog>;
 }
 
 const NEXT_ACTION_DERIVED_HINT = 'Se calcula con la acción pendiente con fecha más próxima (las vencidas primero). Edita la fecha en Notas y acciones.';

@@ -314,18 +314,29 @@ export function planYearSummary(planRows = [], year) {
 // ---------------------------------------------------------------------------
 
 const blank = (value) => String(value ?? '').trim() === '';
+
+/** Strict ISO calendar date check, including impossible dates such as 2026-02-30. */
+function isIsoDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? '').trim());
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+}
+
 const toNumber = (value) => {
   if (blank(value)) return null;
   const normalized = String(value).trim().replace(/\./g, '').replace(',', '.');
   return /^-?\d+(\.\d+)?$/.test(normalized) ? Number(normalized) : NaN;
 };
 
-export const CERTIFICATION_FORM_FIELDS = ['talentId', 'courseId', 'status', 'obtainedDate', 'obtainedYear', 'notes'];
+export const CERTIFICATION_FORM_FIELDS = ['talentId', 'courseId', 'status', 'obtainedDate', 'renewalDate', 'obtainedYear', 'notes'];
 
 export function validateCertificationForm(form) {
   const errors = {};
   if (blank(form.talentId)) errors.talentId = 'Selecciona el talento.';
   if (blank(form.courseId)) errors.courseId = 'Selecciona la certificación del catálogo.';
+  if (!blank(form.renewalDate) && !isIsoDate(form.renewalDate)) errors.renewalDate = 'La fecha de renovación debe ser válida (AAAA-MM-DD).';
   const year = toNumber(form.obtainedYear);
   if (year !== null && (!Number.isInteger(year) || year < 2000 || year > 2100)) errors.obtainedYear = 'El año debe ser un número entero entre 2000 y 2100.';
   return errors;

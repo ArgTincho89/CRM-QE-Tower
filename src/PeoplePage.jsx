@@ -17,6 +17,7 @@ import {
   DetailsDialog, RecordDialog, RecordPanel, SearchBox, TabStrip, formatDateTime, formatNumber, numberToInput, useCollection, useRecordActions as useSharedRecordActions,
 } from './OperationsUi.jsx';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
+import ResizableDialog from './ResizableDialog.jsx';
 import { formatCurrency } from './money.js';
 import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planYearOptions, validityLabel } from './training.js';
 import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
@@ -146,7 +147,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
     : { firstName: '', lastName: '', secondLastName: '', name: '', location: '', category: '', profiles: [],
         lobIds: [], towerIds: [], primaryTowerId: '' };
   return <>
-    <RecordPanel title="Listado de personas" description="Talentos del equipo QE. Arrastra el asa ⠿ (o Alt + flecha arriba/abajo) para cambiar el orden. Un talento con competencias, asignaciones, plan de formación, certificaciones u objetivos de desempeño no se puede eliminar." tableId="people-talents"
+    <RecordPanel title="Personas" description="Talentos del equipo QE. Pulsa una fila para editar su ficha. Arrastra el asa ⠿ (o Alt + flecha arriba/abajo) para cambiar el orden. Un talento con competencias, asignaciones, plan de formación, certificaciones u objetivos de desempeño no se puede eliminar." tableId="people-talents"
       columns={[
         { id: 'index', label: 'Nº', sortable: false, pinnedFirst: true, value: () => '', render: (_row, index) => index + 1, cellClassName: 'ops-index' },
         { id: 'firstName', label: 'Nombre', value: (row) => row.firstName || row.name },
@@ -161,8 +162,8 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
         { id: 'primaryTowerName', label: 'Tower principal', value: (row) => row.primaryTowerName },
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar talentos"
-      createLabel="Crear talento" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
-      onRowClick={setDetail} rowAriaLabel={(row) => `Ver detalle de ${row.name}`}
+      createLabel="Crear talento" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar ${row.name}`}
       rowReorder={{ onMove: moveRow, label: (row) => row.name }}
       emptyMessage="Todavía no hay talentos." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
       <div className="ops-filters" role="group" aria-label="Filtros del listado">
@@ -187,7 +188,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
   </>;
 }
 
-/** Read-only "Listado de personas" detail: the talent plus what hangs from it in the other tabs. */
+/** Read-only "Personas" detail: the talent plus what hangs from it in the other tabs. */
 function TalentDetailsDialog({ talent, skills = [], assignments = [], plan = [], reviews = [], certifications = [], availability, onClose }) {
   const talentCertifications = certifications.filter((item) => item.talentId === talent.id);
   const talentSkills = skills.filter((item) => item.talentId === talent.id);
@@ -519,7 +520,7 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
   const [creating, setCreating] = useState(false);
   const [updatingId, setUpdatingId] = useState('');
   const actions = useRecordActions('performance-reviews', { reload: collection.reload, onNotice, describe: (row) => row.objective, noun: 'el objetivo' });
-  const rows = filterRecords(collection.records, query, ['talentName', 'objective', 'status', 'linkTitle', 'notes'])
+  const rows = filterRecords(collection.records, query, ['talentName', 'objective', 'status', 'resultComment', 'resultDate', 'linkTitle', 'notes'])
     .filter((row) => yearFilter === ALL_YEARS_FILTER || String(row.year) === yearFilter)
     .filter((row) => !talentFilter || row.talentId === talentFilter);
   const editing = actions.editing;
@@ -554,6 +555,8 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
             {PERFORMANCE_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
         </span> },
+        { id: 'resultComment', label: 'Comentario del resultado', value: (row) => row.resultComment, cellClassName: 'ops-wrap' },
+        { id: 'resultDate', label: 'Fecha del resultado', type: 'date', value: (row) => row.resultDate },
         { id: 'link', label: 'Enlace', value: (row) => row.linkTitle || row.linkUrl, render: (row) => (row.linkUrl ? <ExternalLink url={row.linkUrl} label={row.linkTitle || 'Abrir'} /> : '—') },
         { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
       ]}
@@ -577,11 +580,15 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
         { id: 'year', label: 'Año', type: 'number', required: true },
         { id: 'status', label: 'Estado', type: 'select', options: PERFORMANCE_STATUSES, placeholder: DEFAULT_PERFORMANCE_STATUS },
         { id: 'objective', label: 'Objetivo', type: 'textarea', required: true, wide: true },
+        { id: 'resultComment', label: 'Comentario del resultado', type: 'textarea', wide: true,
+          visible: (values) => values.status === 'No cumplido', hint: 'Opcional. Explica por qué no se cumplió el objetivo.' },
+        { id: 'resultDate', label: 'Fecha del resultado', type: 'readonly', compute: (values) => values.resultDate || '',
+          visible: (values) => Boolean(values.resultDate), hint: 'Se registra automáticamente al marcar «No cumplido».' },
         { id: 'linkTitle', label: 'Título del enlace' },
         { id: 'linkUrl', label: 'Enlace', type: 'url' },
         { id: 'notes', label: 'Notas', type: 'textarea', wide: true },
       ]}
-      initialValues={{ talentId: editing.talentId || '', year: editing.year ? String(editing.year) : '', status: editing.status || '', objective: editing.objective || '', linkTitle: editing.linkTitle || '', linkUrl: editing.linkUrl || '', notes: editing.notes || '' }}
+      initialValues={{ talentId: editing.talentId || '', year: editing.year ? String(editing.year) : '', status: editing.status || '', objective: editing.objective || '', resultComment: editing.resultComment || '', resultDate: editing.resultDate || '', linkTitle: editing.linkTitle || '', linkUrl: editing.linkUrl || '', notes: editing.notes || '' }}
       validate={validatePerformanceForm} formFields={PERFORMANCE_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {actions.deleteDialog}
   </>;
@@ -625,7 +632,7 @@ function PerformanceCreateDialog({ talents, defaultTalentId = '', defaultYear, o
     }
   };
   const objectiveField = (index, field, label, control) => <FormField form={fieldErrors} field={`objectives.${index}.${field}`} label={label} required={field === 'objective'} className={field === 'objective' || field === 'notes' ? 'wide' : ''}>{control}</FormField>;
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog performance-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <ResizableDialog kind="performance-create" ref={dialogRef} className="opportunity-dialog compact-dialog performance-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">{EYEBROW}</span><h2>Nuevos objetivos</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="form-grid">
@@ -653,5 +660,5 @@ function PerformanceCreateDialog({ talents, defaultTalentId = '', defaultYear, o
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{values.objectives.length === 1 ? 'Crear objetivo' : `Crear ${values.objectives.length} objetivos`}</button></div>
     </form>
-  </dialog>;
+  </ResizableDialog>;
 }

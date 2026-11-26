@@ -212,6 +212,13 @@ describe('performance review', () => {
     assert.deepEqual(validatePerformanceForm({ talentId: 't', year: '2026', objective: 'Certificarse', linkUrl: 'https://example.com' }), {});
   });
 
+  test('allows an optional result comment and limits its length', () => {
+    const base = { talentId: 't', year: '2026', objective: 'Certificarse', status: 'No cumplido' };
+    assert.deepEqual(validatePerformanceForm({ ...base, resultComment: 'Faltó disponibilidad' }), {});
+    const errors = validatePerformanceForm({ ...base, resultComment: 'x'.repeat(2001) });
+    assert.match(errors.resultComment, /2000 caracteres/);
+  });
+
   test('validates the create form with several objectives', () => {
     assert.deepEqual(validatePerformanceCreateForm({ talentId: 't', year: '2026', objectives: [] }), { objectives: 'Añade al menos un objetivo.' });
     assert.deepEqual(Object.keys(validatePerformanceCreateForm({ talentId: 't', year: '2026', objectives: [{ objective: 'Uno' }, { objective: '', linkUrl: 'ftp://x' }] })),

@@ -696,6 +696,32 @@ test('opportunity next_action_date and the initiative LoB and Tower join tables 
   }
 });
 
+test('talent certification renewal_date is added idempotently to legacy databases', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'crm-cert-renewal-'));
+  const dbPath = path.join(dir, 'app.db');
+  const original = new DatabaseSync(dbPath);
+  original.exec(`
+    CREATE TABLE talent_certifications (id TEXT PRIMARY KEY, talent_id TEXT NOT NULL, course_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Obtenida', obtained_date TEXT NOT NULL DEFAULT '', obtained_year INTEGER, notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    INSERT INTO talent_certifications VALUES ('TC-1','t-1','c-1','Obtenida','2025-03-10',2025,'','x','x');
+  `);
+  original.close();
+  try {
+    const db = openDatabase(dbPath);
+    applySchema(db);
+    const columns = db.prepare('PRAGMA table_info(talent_certifications)').all().filter((row) => row.name === 'renewal_date');
+    assert.equal(columns.length, 1);
+    assert.equal(columns[0].notnull, 1);
+    assert.equal(db.prepare("SELECT renewal_date FROM talent_certifications WHERE id = 'TC-1'").get().renewal_date, '');
+    closeDatabase(db);
+    const reopened = openDatabase(dbPath);
+    applySchema(reopened);
+    assert.equal(reopened.prepare('PRAGMA table_info(talent_certifications)').all().filter((row) => row.name === 'renewal_date').length, 1);
+    closeDatabase(reopened);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test('the entity_comments table and its index are created idempotently', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'crm-entity-comments-'));
   const dbPath = path.join(dir, 'app.db');
@@ -972,6 +998,35 @@ test('the schema adds assignment dates, talent order and the performance reviews
     assert.ok(columns('talents').includes('sort_order'));
     assert.ok(columns('activity_catalog').includes('updated_at'));
     assert.ok(columns('performance_reviews').includes('link_url'));
+    assert.ok(columns('performance_reviews').includes('result_comment'));
+    assert.ok(columns('performance_reviews').includes('result_date'));
+  } finally {
+    temp.cleanup();
+  }
+});
+
+test('performance review result columns are added to legacy databases idempotently', () => {
+  const temp = createTempDatabase();
+  try {
+    const now = new Date().toISOString();
+    temp.db.prepare('INSERT INTO talents (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run('talent-legacy', 'Legacy Talent', now, now);
+    temp.db.prepare(`INSERT INTO performance_reviews
+      (id, talent_id, year, objective, status, link_title, link_url, notes, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, '', '', '', ?, ?)`).run('review-legacy', 'talent-legacy', 2026, 'Legacy objective', 'Pendiente', now, now);
+    temp.db.exec('ALTER TABLE performance_reviews DROP COLUMN result_comment');
+    temp.db.exec('ALTER TABLE performance_reviews DROP COLUMN result_date');
+
+    applySchema(temp.db);
+    applySchema(temp.db);
+
+    const columns = temp.db.prepare('PRAGMA table_info(performance_reviews)').all();
+    for (const name of ['result_comment', 'result_date']) {
+      assert.equal(columns.filter((column) => column.name === name).length, 1, name);
+      assert.equal(columns.find((column) => column.name === name).notnull, 1, name);
+    }
+    assert.deepEqual({ ...temp.db.prepare('SELECT objective, status, result_comment, result_date FROM performance_reviews WHERE id = ?').get('review-legacy') }, {
+      objective: 'Legacy objective', status: 'Pendiente', result_comment: '', result_date: '',
+    });
   } finally {
     temp.cleanup();
   }

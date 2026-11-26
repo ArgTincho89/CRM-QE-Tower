@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createOperationRecord, updateOperationRecord } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
 import { FormField, useFieldErrors } from './FormField.jsx';
+import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
 import { formatCurrency } from './money.js';
 import { filterRecords } from './people.js';
@@ -39,6 +40,7 @@ function certificationTitle(cell, columnName) {
   if (record.obtainedDate) parts.push(`obtenida el ${record.obtainedDate}`);
   else if (record.obtainedYear) parts.push(`año ${record.obtainedYear}`);
   if (expiryLabel(expiry)) parts.push(expiry.kind === 'never' ? 'no expira' : `caduca el ${expiry.date}`);
+  if (record.renewalDate) parts.push(`renovación el ${record.renewalDate}`);
   return parts.join(' · ');
 }
 
@@ -66,6 +68,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           { id: 'category', label: 'Categoría', value: (row) => certificationCategory(byId.get(row.courseId) || { istqbCategory: row.courseCategory }) },
           { id: 'status', label: 'Estado', value: statusOf, render: (row) => <span className={`status-pill ${STATUS_PILLS[statusOf(row)] || 'gray'}`}>{statusOf(row)}</span> },
           { id: 'obtainedDate', label: 'Fecha de obtención', type: 'date', value: (row) => row.obtainedDate },
+          { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: (row) => row.renewalDate },
           { id: 'obtainedYear', label: 'Año', type: 'number', value: (row) => row.obtainedYear },
           { id: 'expiry', label: 'Caducidad', value: (row) => expiryLabel(expiryOf(row)), render: (row) => expiryLabel(expiryOf(row)) || '—' },
           { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
@@ -136,13 +139,14 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
         { id: 'courseId', label: 'Certificación del catálogo', type: 'select', required: true, wide: true, placeholder: 'Selecciona una certificación', options: certificationOptions(courses) },
         { id: 'status', label: 'Estado', type: 'select', options: CERTIFICATION_STATUSES, placeholder: DEFAULT_CERTIFICATION_STATUS },
         { id: 'obtainedDate', label: 'Fecha de obtención', type: 'date', hint: 'Opcional. Con ella se calcula la caducidad.' },
+        { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', hint: 'Opcional. Se muestra en el calendario.' },
         { id: 'obtainedYear', label: 'Año', type: 'number', hint: 'Opcional, si solo se conoce el año. La fecha manda.' },
         { id: 'expiry', label: 'Caducidad', type: 'readonly',
           compute: (values) => expiryLabel(certificationExpiry({ status: values.status || DEFAULT_CERTIFICATION_STATUS, obtainedDate: values.obtainedDate }, byId.get(values.courseId))),
           hint: 'Fecha de obtención + vigencia del catálogo («No expira» si el catálogo lo indica).' },
         { id: 'notes', label: 'Notas', type: 'textarea', wide: true },
       ]}
-      initialValues={{ talentId: editing.talentId || '', courseId: editing.courseId || '', status: editing.status || '', obtainedDate: editing.obtainedDate || '', obtainedYear: editing.obtainedYear ? String(editing.obtainedYear) : '', notes: editing.notes || '' }}
+      initialValues={{ talentId: editing.talentId || '', courseId: editing.courseId || '', status: editing.status || '', obtainedDate: editing.obtainedDate || '', renewalDate: editing.renewalDate || '', obtainedYear: editing.obtainedYear ? String(editing.obtainedYear) : '', notes: editing.notes || '' }}
       validate={validateCertificationForm} formFields={CERTIFICATION_FORM_FIELDS}
       toPayload={({ expiry: _expiry, ...values }) => values}
       onSave={actions.save} onClose={() => actions.setEditing(null)} />}
@@ -335,7 +339,7 @@ function StrategyDialog({ eyebrow, strategy, usedYears, defaultYear, onSave, onC
       setSaving(false);
     }
   };
-  return <dialog ref={dialogRef} className="opportunity-dialog compact-dialog strategy-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <ResizableDialog kind="strategy" ref={dialogRef} className="opportunity-dialog compact-dialog strategy-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{isEdit ? `Editar estrategia ${strategy.year}` : 'Nueva estrategia'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="form-grid">
@@ -373,5 +377,5 @@ function StrategyDialog({ eyebrow, strategy, usedYears, defaultYear, onSave, onC
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>Guardar</button></div>
     </form>
-  </dialog>;
+  </ResizableDialog>;
 }

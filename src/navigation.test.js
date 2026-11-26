@@ -186,7 +186,7 @@ describe('People and Proyectos pages', () => {
   });
 
   test('People tabs and Formación sub-tabs keep their order', () => {
-    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Listado de personas', 'Competencias por talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Evaluación de desempeño']);
+    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Personas', 'Competencias por talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Evaluación de desempeño']);
     assert.deepEqual(TRAINING_TABS.map((tab) => tab.label), ['Catálogo de formación', 'Plan de formación', 'Certificaciones por talento', 'Estrategia de formación']);
   });
 });

@@ -59,7 +59,7 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
 
   return <>
-    <RecordPanel title="Cartera de aplicaciones QE - NAQ" description="Cartera de aplicaciones con servicio QA. Pulsa una fila para ver su detalle." tableId="projects-portfolio"
+    <RecordPanel title="Asignar NAQ" description="Cartera de aplicaciones con servicio QA. Pulsa una fila para editar su ficha." tableId="projects-portfolio"
       columns={[
         textColumn('code', 'ID'), textColumn('applicationName', 'Aplicación'), textColumn('version', 'Versión'), textColumn('client', 'Cliente'), textColumn('naq', 'NAQ'),
         textColumn('projectType', 'Tipo de proyecto'), { id: 'deliveryTarget', label: 'Objetivo de delivery', value: (row) => row.deliveryTarget, render: (row) => projectOptionLabel(row.deliveryTarget) },
@@ -74,8 +74,8 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
         textColumn('attachments', 'Adjuntos'),
       ]}
       rows={rows} totalCount={records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar en el portfolio NAQ"
-      createLabel="Nuevo NAQ" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
-      onRowClick={setDetail} rowAriaLabel={(row) => `Ver detalle de ${row.applicationName}`}
+      createLabel="Nuevo NAQ" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar NAQ de ${row.applicationName}`}
       emptyMessage="Todavía no hay aplicaciones en el portfolio." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar NAQ' : 'Nuevo NAQ'}
       fields={[

@@ -96,6 +96,38 @@ describe('CRM QE KPIs per year', () => {
     assert.deepEqual(kpis.opportunityTypes.map(({ label, count }) => [label, count]), [['Pliego', 0], ['Oferta', 1], ['Dotación de personal', 0], ['Sin tipo', 1]]);
   });
 
+  test('lost and discarded opportunities leave every open KPI and add to the won KPI only when won', () => {
+    const closed = [
+      { id: 'OP-5', createdAt: '2026-09-01T10:00:00.000Z', amount: '8.000 €', qaPercent: 100, probability: 100, outcome: 'lost' },
+      { id: 'OP-6', createdAt: '2026-09-01T10:00:00.000Z', amount: '7.000 €', qaPercent: 100, probability: 100, outcome: 'discarded' },
+      { id: 'OP-7', createdAt: '2026-09-01T10:00:00.000Z', amount: '6.000 €', qaPercent: 100, probability: 100, outcome: 'won' },
+    ];
+    const kpis = computePipelineKpis({ opportunities: [...opportunities, ...closed] }, 2026);
+    assert.equal(kpis.activeOpportunities, 2);
+    assert.equal(kpis.pipelineQe, 2000 * 0.25 + 4000);
+    assert.equal(kpis.weightedPipeline, 2000);
+    assert.deepEqual(kpis.won, { amount: 6000, count: 1 });
+  });
+
+  test('pre-filtered collections drive every card, including proposals and won deals', () => {
+    const collections = { opportunities, initiatives, agreements, clients, proposals: [{ id: 'P-1', type: 'Externa' }] };
+    const all = computePipelineKpis(collections, 2026);
+    const lob = computePipelineKpis({
+      opportunities: opportunities.filter((item) => item.deliveryType === 'LOB'),
+      initiatives: initiatives.filter((item) => item.deliveryType === 'LOB'),
+      agreements: agreements.filter((item) => item.deliveryType === 'LOB'),
+      clients: clients.filter((item) => item.deliveryType === 'LOB'),
+      proposals: [],
+    }, 2026);
+    assert.equal(all.externalProposals, 1);
+    assert.equal(lob.externalProposals, 0);
+    for (const key of ['activeClients', 'activeInitiatives', 'activeOpportunities', 'activeAgreements', 'pipelineQe']) {
+      assert.equal(lob[key], 0, `${key} must follow the delivery-type filter`);
+    }
+    assert.equal(lob.weightedPipeline, null, 'no filtered opportunity has a probability');
+    assert.deepEqual(lob.won, { amount: 0, count: 0 });
+  });
+
   test('opportunityTypeBreakdown counts unknown and missing types as "Sin tipo"', () => {
     const breakdown = opportunityTypeBreakdown([{ opportunityType: 'tender' }, { opportunityType: 'legacy' }, {}]);
     assert.deepEqual(breakdown.map(({ id, count }) => [id, count]), [['tender', 1], ['offer', 0], ['staffing', 0], ['none', 2]]);

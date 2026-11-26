@@ -4,7 +4,7 @@ import { parseSpanishNumber } from './csv.js';
 import { withTransaction } from './db.js';
 import { HttpError, readJson, sendJson } from './http.js';
 import {
-  CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES,
+  CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, PERFORMANCE_RESULT_COMMENT_MAX, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES,
   normalizeDeliveryTarget, normalizeNaq, parseTalentProfiles, parseTestingScope,
 } from '../src/people.js';
 import { CERTIFICATION_STATUSES, DEFAULT_CERTIFICATION_STATUS } from '../src/training.js';
@@ -19,6 +19,12 @@ import { deleteWorkspaceLinks, loadWorkspaceLinks, loadWorkspaceLinksByEntity, p
 
 function validationError(message, field) {
   return new HttpError(400, 'validation_error', message, field);
+}
+
+/** ISO calendar date of a server timestamp. Result dates never come from the request body. */
+function serverDate(now) {
+  const parsed = new Date(now);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
 }
 
 function requireUser(ctx, req) {
@@ -454,12 +460,26 @@ const RESOURCES = {
       ['year', number('year', 'Año', { min: 2000, max: 2100, required: true, integer: true })],
       ['objective', text('objective', 'Objetivo', { max: 1000, required: true })],
       ['status', oneOf('status', 'Estado', PERFORMANCE_STATUSES)],
+      ['result_comment', text('resultComment', 'Comentario del resultado', { max: PERFORMANCE_RESULT_COMMENT_MAX })],
+      // Parsed and exposed through the API, but every write is derived from the status transition.
+      ['result_date', date('resultDate', 'Fecha del resultado')],
       ['link_title', text('linkTitle', 'Título del enlace', { max: 200 })],
       ['link_url', url('linkUrl', 'Enlace')],
       ['notes', text('notes', 'Notas', { max: 2000 })],
     ],
-    validate(db, values) {
+    /**
+     * Stamps the result date on the transition into "No cumplido" (also on create) and keeps it
+     * otherwise. The client cannot set it: a submitted resultDate is overwritten here.
+     */
+    validate(db, values, id, _relations, _body, now) {
       if (!values.status) values.status = DEFAULT_PERFORMANCE_STATUS;
+      if (id) {
+        const stored = db.prepare('SELECT status, result_date FROM performance_reviews WHERE id = ?').get(id);
+        values.result_date = stored?.result_date ?? '';
+        if (values.status === 'No cumplido' && stored?.status !== 'No cumplido') values.result_date = serverDate(now);
+      } else {
+        values.result_date = values.status === 'No cumplido' ? serverDate(now) : '';
+      }
     },
     // A create body may carry `objectives: [{ objective, status?, linkTitle?, linkUrl?, notes? }]`
     // with the shared talentId/year: each item becomes one row, all in one transaction.
@@ -517,6 +537,7 @@ const RESOURCES = {
       ['course_id', reference('courseId', 'Certificación', 'training_catalog', { required: true })],
       ['status', oneOf('status', 'Estado', CERTIFICATION_STATUSES)],
       ['obtained_date', date('obtainedDate', 'Fecha de obtención')],
+      ['renewal_date', date('renewalDate', 'Fecha de renovación')],
       ['obtained_year', number('obtainedYear', 'Año', { min: 2000, max: 2100, integer: true })],
       ['notes', text('notes', 'Notas', { max: 2000 })],
     ],
@@ -718,7 +739,7 @@ function insertRecord(db, resource, body, { user, now }) {
   for (const [column, parser] of resource.fields) values[column] = parser.parse(body[parser.key], db);
   const relations = Object.fromEntries((resource.relations || []).map((rel) => [rel.key, rel.parse(body[rel.key], db)]));
   const links = resource.linkEntityType ? parseWorkspaceLinks(body.links) : [];
-  resource.validate?.(db, values, null, relations, body);
+  resource.validate?.(db, values, null, relations, body, now);
   Object.assign(values, resource.insertDefaults?.(db) || {});
   const columns = ['id', ...Object.keys(values), 'created_at', 'updated_at'];
   db.prepare(`INSERT INTO ${resource.table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
@@ -786,7 +807,7 @@ async function updateResource(ctx, req, res, resource, rawId) {
     // Links missing from the body are kept; present ones replace the stored list when they differ.
     const nextLinks = resource.linkEntityType && Object.hasOwn(body, 'links') ? parseWorkspaceLinks(body.links) : null;
     const linksChanged = nextLinks !== null && !sameWorkspaceLinks(nextLinks, loadWorkspaceLinks(ctx.db, resource.linkEntityType, id));
-    resource.validate?.(ctx.db, merged, id, relations, body);
+    resource.validate?.(ctx.db, merged, id, relations, body, now);
     const changed = resource.fields.map(([column]) => column).filter((column) => merged[column] !== existing[column]);
     if (changed.length === 0 && changedRelations.length === 0 && !linksChanged) return;
     ctx.db.prepare(`UPDATE ${resource.table} SET ${changed.map((column) => `${column} = ?, `).join('')}updated_at = ? WHERE id = ?`)

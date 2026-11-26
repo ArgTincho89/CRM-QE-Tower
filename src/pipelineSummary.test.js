@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { computePipelineQe, computeQeAmount, computeWeightedAmount, computeWeightedPipeline } from './pipelineSummary.js';
+import { computePipelineQe, computeQeAmount, computeWeightedAmount, computeWeightedPipeline, computeWonPipeline, isOpenPipelineOpportunity } from './pipelineSummary.js';
 
 const opportunities = [
   { id: 'OP-1', amount: '1.000 €', qaPercent: 50, probability: 80 },
@@ -47,5 +47,31 @@ describe('pipeline summary', () => {
   test('weighted pipeline is separate, skips archived and missing probabilities', () => {
     assert.equal(computeWeightedPipeline(opportunities), 400);
     assert.equal(computeWeightedPipeline([opportunities[1]]), null);
+  });
+
+  test('won, lost and discarded outcomes never contribute to the open or weighted pipeline', () => {
+    const closed = [
+      { id: 'LOST', amount: '9.000 €', qaPercent: 100, probability: 100, outcome: 'lost' },
+      { id: 'DISCARDED', amount: '8.000 €', qaPercent: 100, probability: 100, outcome: 'discarded' },
+      { id: 'WON', amount: '7.000 €', qaPercent: 100, probability: 100, outcome: 'won' },
+    ];
+    const all = [...opportunities, ...closed];
+    assert.equal(computePipelineQe(all), computePipelineQe(opportunities));
+    assert.equal(computeWeightedPipeline(all), computeWeightedPipeline(opportunities));
+    assert.equal(isOpenPipelineOpportunity(closed[0]), false);
+    assert.equal(isOpenPipelineOpportunity(closed[1]), false);
+    assert.equal(isOpenPipelineOpportunity({ outcome: 'won' }), false);
+  });
+
+  test('won pipeline returns the estimated amount and count of won opportunities', () => {
+    const won = [
+      { id: 'W1', amount: '1.500 €', outcome: 'won' },
+      { id: 'W2', amount: '2.000 €', outcome: 'won' },
+      { id: 'W3', amount: '7.000 €', outcome: 'won', archivedAt: '2026-01-01' },
+      { id: 'W4', amount: '500 €', outcome: 'lost' },
+      { id: 'W5', amount: '100 €' },
+    ];
+    assert.deepEqual(computeWonPipeline(won), { amount: 3500, count: 2 });
+    assert.deepEqual(computeWonPipeline(undefined), { amount: 0, count: 0 });
   });
 });
