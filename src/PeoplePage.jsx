@@ -5,9 +5,9 @@ import {
 import { toLocalIsoDate } from './calendar.js';
 import { PEOPLE_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, TRAINING_TABS, VACATIONS_URL } from './navigation.js';
 import {
-  ACTIVITY_FORM_FIELDS, ASSIGNMENT_FORM_FIELDS, CAREER_LEVELS, COURSE_FORM_FIELDS, DEFAULT_PERFORMANCE_STATUS, PERFORMANCE_FORM_FIELDS, PERFORMANCE_STATUSES,
+  ACTIVITY_FORM_FIELDS, ASSIGNMENT_FORM_FIELDS, CAREER_LEVELS, COURSE_FORM_FIELDS, DEFAULT_PERFORMANCE_STATUS, PERFORMANCE_FORM_FIELDS, PERFORMANCE_STATUSES, TALENT_LEVEL_CATEGORIES, TALENT_ROLES,
   PLAN_FORM_FIELDS, PLAN_STATUS_DEFAULTS, SKILL_FORM_FIELDS, SKILL_LEVELS, TALENT_CATEGORIES, TALENT_FORM_FIELDS, TALENT_PROFILES,
-  buildActivityMatrix, composeTalentName, computeAssignmentTotals, computeAvailability, configuredCareerLevels, filterRecords, groupPerformanceReviews, isAvailable, mergeOptions,
+  assignmentPeakTotals, buildActivityMatrix, composeTalentName, computeAvailability, configuredCareerLevels, filterRecords, groupPerformanceReviews, isAvailable, mergeOptions,
   overAllocatedTalents, performanceYears, safeExternalUrl, skillLevelLabel, syncPrimaryTower, talentAvailability, validateActivityForm, validateAssignmentForm,
   validateCourseForm, validatePerformanceCreateForm, validatePerformanceForm, validatePlanForm, validateSkillForm, validateTalentCreateForm,
 } from './people.js';
@@ -22,6 +22,7 @@ import { formatCurrency } from './money.js';
 import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planYearOptions, validityLabel } from './training.js';
 import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
 import RecordActions from './RecordActions.jsx';
+import { findAssignmentNavigationTarget } from './peopleNavigation.js';
 
 const EYEBROW = 'PERSONAS';
 const TALENT_CATEGORY_LABELS = { 'QA Tester': 'Analista de pruebas QA', 'QA Engineer': 'Ingeniero/a QA', 'QA Otros': 'Otros perfiles QA' };
@@ -34,7 +35,7 @@ const useRecordActions = (resource, options) => useSharedRecordActions(resource,
  * "Personas": talents, competencies, the activity catalog by level, assignments, training and
  * performance reviews. Each tab loads its own data; talents, catalogs and masters feed the selects.
  */
-export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, peopleNavigation = null, onOpenCertifications, onOpenTrainingSection }) {
+export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, peopleNavigation = null, onTabChange, onTrainingTabChange, onOpenCertifications, onOpenTrainingSection }) {
   const [tab, setTab] = useState(() => loadPeopleTab());
   const [trainingTab, setTrainingTab] = useState(() => loadTrainingTab());
   const [certificationFilter, setCertificationFilter] = useState(null);
@@ -42,6 +43,8 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const [catalogFilter, setCatalogFilter] = useState(null);
   const [talentListFilter, setTalentListFilter] = useState(null);
   const [assignmentFilter, setAssignmentFilter] = useState(null);
+  const [assignmentTarget, setAssignmentTarget] = useState(null);
+  const handledAssignmentTargets = useRef(new Set());
   const options = { onUnauthorized };
   const talents = useCollection(() => listOperationRecords('talents'), options);
   const activities = useCollection(listActivityCatalog, options);
@@ -52,8 +55,8 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const reviews = useCollection(() => listOperationRecords('performance-reviews'), options);
   const certifications = useCollection(() => listOperationRecords('talent-certifications'), options);
   const strategies = useCollection(() => listOperationRecords('training-strategies'), options);
-  const selectTab = (id) => { setTab(id); savePeopleTab(id); };
-  const selectTrainingTab = (id) => { setTrainingTab(id); saveTrainingTab(id); };
+  const selectTab = (id) => { setTab(id); savePeopleTab(id); onTabChange?.(id); };
+  const selectTrainingTab = (id) => { setTrainingTab(id); saveTrainingTab(id); onTrainingTabChange?.(id); };
   // Strategy metrics navigate inside Formación with a ready-made filter.
   useEffect(() => {
     const target = trainingNavigation?.tab;
@@ -80,6 +83,15 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
       if (subtab === 'trainingPlan') setPlanFilter(peopleNavigation.filter || {});
     }
   }, [peopleNavigation]);
+  useEffect(() => {
+    const targetId = peopleNavigation?.assignmentTargetId;
+    if (!targetId || assignments.loading || assignments.error) return;
+    const key = `${peopleNavigation.seq ?? ''}:${targetId}`;
+    if (handledAssignmentTargets.current.has(key)) return;
+    handledAssignmentTargets.current.add(key);
+    const record = findAssignmentNavigationTarget(assignments.records, targetId);
+    if (record) setAssignmentTarget({ key, record });
+  }, [peopleNavigation, assignments.records, assignments.loading, assignments.error]);
   // Talent names appear in every other table, so a talent change reloads them too.
   const reloadTalents = () => { talents.reload(); skills.reload(); assignments.reload(); plan.reload(); reviews.reload(); certifications.reload(); };
   const reloadActivities = () => { activities.reload(); skills.reload(); };
@@ -89,7 +101,7 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
     {tab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} {...shared} />}
     {tab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
     {tab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
-    {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} {...shared} />}
+    {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} assignmentTarget={assignmentTarget} onAssignmentTargetHandled={(key) => setAssignmentTarget((current) => current?.key === key ? null : current)} {...shared} />}
     {tab === 'training' && <TabStrip tabs={TRAINING_TABS} active={trainingTab} onSelect={selectTrainingTab} label="Formación" className="ops-subtabs">
       {trainingTab === 'trainingCatalog' && <TrainingCatalogPanel collection={courses} reloadPlan={() => { plan.reload(); certifications.reload(); }} onNotice={onNotice} filter={catalogFilter} />}
       {trainingTab === 'trainingPlan' && <TrainingPlanPanel collection={plan} courses={courses.records} filter={planFilter} {...shared} />}
@@ -138,7 +150,8 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
   const availability = computeAvailability(assignments, toLocalIsoDate(new Date()));
   const availabilityOf = (row) => talentAvailability(availability, row.id);
   const ordered = manualOrder ? orderByIds(collection.records, manualOrder) : collection.records;
-  const rows = filterRecords(ordered, query, ['name', 'firstName', 'lastName', 'secondLastName', 'location', (row) => talentCategoryLabel(row.category), 'profiles', 'lobNames', 'towerNames', 'primaryTowerName'])
+  const towerById = new Map(towers.map((tower) => [tower.id, tower]));
+  const rows = filterRecords(ordered, query, ['name', 'firstName', 'lastName', 'secondLastName', 'location', (row) => talentCategoryLabel(row.category), 'profiles', 'levelCategory', 'role', 'lobNames', (row) => (row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : id).join(' '), (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName])
     .filter((row) => !onlyAvailable || isAvailable(availabilityOf(row)))
     .filter((row) => !profileFilter || (profileFilter === 'none' ? !(row.profiles || []).length : (row.profiles || []).includes(profileFilter)))
     .filter((row) => !towerFilter || (towerFilter === 'none' ? !(row.primaryTowerName || row.towerNames?.[0]) : row.primaryTowerName === towerFilter || (!row.primaryTowerName && row.towerNames?.[0] === towerFilter)))
@@ -146,7 +159,6 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
       : availabilityFilter === 'low' ? availabilityOf(row) >= 1 && availabilityOf(row) < 50
         : availabilityFilter === 'medium' ? availabilityOf(row) >= 50 && availabilityOf(row) < 100
           : availabilityFilter === 'full' ? availabilityOf(row) >= 100 : true));
-  const towerById = new Map(towers.map((tower) => [tower.id, tower]));
   const editing = actions.editing;
 
   const moveRow = async (sourceId, targetId) => {
@@ -174,6 +186,8 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
     { id: 'location', label: 'Ubicación' },
     { id: 'category', label: 'Categoría', type: 'select', options: TALENT_CATEGORIES.map((value) => ({ value, label: talentCategoryLabel(value) })), placeholder: 'Sin categoría' },
     { id: 'profiles', label: 'Perfil', type: 'multiselect', options: TALENT_PROFILES.map((profile) => ({ value: profile, label: profile })), hint: 'Puedes marcar varios perfiles.' },
+    { id: 'levelCategory', label: 'Nivel - Categoria', type: 'select', options: TALENT_LEVEL_CATEGORIES, placeholder: 'Sin nivel - categoría' },
+    { id: 'role', label: 'Rol', type: 'select', options: TALENT_ROLES, placeholder: 'Sin rol' },
     { id: 'organizationHeading', label: 'Organización', type: 'heading' },
     { id: 'towerIds', label: 'Towers', type: 'multiselect', options: masterOptions(towers, editing?.towerIds, towerLabel), onChange: onTowersChange,
       hint: 'Tower - Responsable. Al añadir una tower se añade también su LoB.' },
@@ -187,13 +201,13 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
   const nameFields = [
     { id: 'firstName', label: 'Nombre', required: true },
     { id: 'lastName', label: 'Primer apellido', required: true },
-    { id: 'secondLastName', label: 'Segundo apellido', required: true },
+    { id: 'secondLastName', label: 'Segundo apellido' },
   ];
   const initialValues = editing?.id
     ? { firstName: editing.firstName || '', lastName: editing.lastName || '', secondLastName: editing.secondLastName || '', location: editing.location || '', category: editing.category || '', profiles: editing.profiles || [],
-        lobIds: editing.lobIds || [], towerIds: editing.towerIds || [], primaryTowerId: editing.primaryTowerId || '' }
+        levelCategory: editing.levelCategory || '', role: editing.role || '', lobIds: editing.lobIds || [], towerIds: editing.towerIds || [], primaryTowerId: editing.primaryTowerId || '' }
     : { firstName: '', lastName: '', secondLastName: '', name: '', location: '', category: '', profiles: [],
-        lobIds: [], towerIds: [], primaryTowerId: '' };
+        levelCategory: '', role: '', lobIds: [], towerIds: [], primaryTowerId: '' };
   return <>
     <RecordPanel title="Personas" description="Talentos del equipo QE. Pulsa una fila para editar su ficha. Arrastra el asa ⠿ (o Alt + flecha arriba/abajo) para cambiar el orden. Un talento con competencias, asignaciones, plan de formación, certificaciones u objetivos de desempeño no se puede eliminar." tableId="people-talents"
       columns={[
@@ -204,10 +218,12 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
         { id: 'location', label: 'Ubicación', value: (row) => row.location },
         { id: 'category', label: 'Categoría', value: (row) => talentCategoryLabel(row.category), render: (row) => talentCategoryLabel(row.category) },
         { id: 'profiles', label: 'Perfil', value: (row) => (row.profiles || []).join(', '), render: (row) => listCell(row.profiles), cellClassName: 'ops-wrap' },
+        { id: 'levelCategory', label: 'Nivel - Categoria', value: (row) => row.levelCategory },
+        { id: 'role', label: 'Rol', value: (row) => row.role },
         { id: 'availability', label: 'Disponibilidad', type: 'number', value: (row) => availabilityOf(row), render: (row) => <AvailabilityPill value={availabilityOf(row)} /> },
         { id: 'lobNames', label: 'LoBs', value: (row) => (row.lobNames || []).join(', '), render: (row) => listCell(row.lobNames), cellClassName: 'ops-wrap' },
-        { id: 'towerNames', label: 'Towers', value: (row) => (row.towerNames || []).join(', '), render: (row) => listCell(row.towerNames), cellClassName: 'ops-wrap' },
-        { id: 'primaryTowerName', label: 'Tower principal', value: (row) => row.primaryTowerName },
+        { id: 'towerNames', label: 'Towers', value: (row) => (row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : (row.towerNames || []).find((name) => name === id) || id).join(', '), render: (row) => listCell((row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : (row.towerNames || []).find((name) => name === id) || id)), cellClassName: 'ops-wrap' },
+        { id: 'primaryTowerName', label: 'Tower principal', value: (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName, render: (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName },
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar talentos"
       createLabel="Crear talento" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
@@ -226,8 +242,8 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
        validate={validateTalentCreateForm}
        formFields={TALENT_FORM_FIELDS}
       toPayload={(values) => ({
-        name: composeTalentName(values), firstName: values.firstName || '', lastName: values.lastName || '', secondLastName: values.secondLastName || '',
-        location: values.location || '', category: values.category || '', profiles: values.profiles || [],
+         name: composeTalentName(values), firstName: values.firstName || '', lastName: values.lastName || '', secondLastName: values.secondLastName || '',
+         location: values.location || '', category: values.category || '', profiles: values.profiles || [], levelCategory: values.levelCategory || '', role: values.role || '',
         lobIds: values.lobIds || [], towerIds: values.towerIds || [], primaryTowerId: values.primaryTowerId || '',
       })}
       onSave={actions.save} onClose={() => actions.setEditing(null)} />}
@@ -243,7 +259,7 @@ function TalentDetailsDialog({ talent, skills = [], assignments = [], plan = [],
   const talentAssignments = assignments.filter((item) => item.talentId === talent.id);
   const talentPlan = plan.filter((item) => item.talentId === talent.id);
   const talentReviews = reviews.filter((item) => item.talentId === talent.id);
-  const assignedPercentage = computeAssignmentTotals(talentAssignments).get(talent.id) || 0;
+  const assignedPercentage = assignmentPeakTotals(talentAssignments).get(talent.id) || 0;
   return <DetailsDialog eyebrow={EYEBROW} title={talent.name} onClose={onClose} rows={[
     { label: 'ID', value: talent.id },
     { label: 'Nombre', value: talent.firstName || talent.name },
@@ -252,6 +268,8 @@ function TalentDetailsDialog({ talent, skills = [], assignments = [], plan = [],
     { label: 'Ubicación', value: talent.location },
     { label: 'Categoría', value: talentCategoryLabel(talent.category) },
     { label: 'Perfil', value: (talent.profiles || []).join(', ') },
+    { label: 'Nivel - Categoria', value: talent.levelCategory },
+    { label: 'Rol', value: talent.role },
     { label: 'LoBs', value: (talent.lobNames || []).join(', ') },
     { label: 'Towers', value: (talent.towerNames || []).join(', ') },
     { label: 'Tower principal', value: talent.primaryTowerName },
@@ -380,15 +398,20 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
   </section>;
 }
 
-function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFilter = null, onNotice }) {
+function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFilter = null, assignmentTarget = null, onAssignmentTargetHandled, onNotice }) {
   const [query, setQuery] = useState('');
   const actions = useRecordActions('assignments', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${formatNumber(row.percentage, { suffix: ' %' })}`, noun: 'la asignación' });
-  const totals = computeAssignmentTotals(collection.records);
+  const totals = assignmentPeakTotals(collection.records);
   const overAllocated = overAllocatedTalents(collection.records);
   const rows = filterRecords(collection.records, query, ['talentName', 'towerName', 'lobName', 'clientName', 'startDate', 'endDate'])
     .filter((row) => !Array.isArray(reportFilter?.recordIds) || reportFilter.recordIds.includes(row.id));
   const editing = actions.editing;
   const today = toLocalIsoDate(new Date());
+  useEffect(() => {
+    if (!assignmentTarget) return;
+    actions.setEditing(assignmentTarget.record);
+    onAssignmentTargetHandled?.(assignmentTarget.key);
+  }, [assignmentTarget]);
   // "Finalizar asignacion" is only offered once the end date has been reached; reopening clears the marker.
   const toggleCompletion = async (row) => {
     const finishing = !row.completedDate;
@@ -405,7 +428,7 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFi
     }
   };
   return <>
-    <RecordPanel title="Asignaciones" description="Dedicación de cada talento por tower, LoB y cliente, con fechas opcionales de inicio y fin. Pulsa una fila para editarla. Se avisa cuando el total de un talento supera el 100 %." tableId="people-assignments"
+    <RecordPanel title="Asignaciones" description="Dedicación de cada talento por tower, LoB y cliente, con fechas opcionales de inicio y fin. Pulsa una fila para editarla. Se avisa cuando la dedicación simultánea supera el 100 %." tableId="people-assignments"
       columns={[
         { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
         { id: 'towerName', label: 'Tower', value: (row) => row.towerName },
@@ -418,13 +441,13 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFi
           render: (row) => (row.endDate && row.endDate <= today
             ? <button type="button" className={row.completedDate ? 'button button-secondary' : 'button button-primary'} onClick={() => void toggleCompletion(row)}>{row.completedDate ? 'Reabrir asignacion' : 'Finalizar asignacion'}</button>
             : (row.completedDate || '—')) },
-        { id: 'total', label: 'Total del talento', type: 'number', value: (row) => totals.get(row.talentId), render: (row) => { const total = totals.get(row.talentId) || 0; return <span className={total > 100 ? 'status-pill orange' : 'status-pill green'}>{formatNumber(total, { suffix: ' %' })}{total > 100 ? ' · supera el 100 %' : ''}</span>; } },
+        { id: 'total', label: 'Pico simultáneo del talento', type: 'number', value: (row) => totals.get(row.talentId), render: (row) => { const total = totals.get(row.talentId) || 0; return <span className={total > 100 ? 'status-pill orange' : 'status-pill green'}>{formatNumber(total, { suffix: ' %' })}{total > 100 ? ' · supera el 100 %' : ''}</span>; } },
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar asignaciones"
       createLabel="Nueva asignación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
       onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar asignación de ${row.talentName}`}
       emptyMessage="Todavía no hay asignaciones." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
-      {overAllocated.length > 0 && <p className="ops-warning" role="status">Aviso: {overAllocated.map((item) => `${item.talentName} (${formatNumber(item.total, { suffix: ' %' })})`).join(', ')} {overAllocated.length === 1 ? 'supera' : 'superan'} el 100 % de asignación.</p>}
+      {overAllocated.length > 0 && <p className="ops-warning" role="status">Aviso: {overAllocated.map((item) => `${item.talentName} (${formatNumber(item.total, { suffix: ' %' })})`).join(', ')} {overAllocated.length === 1 ? 'supera' : 'superan'} el 100 % de dedicación simultánea.</p>}
     </RecordPanel>
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar asignación' : 'Nueva asignación'}
       fields={[
@@ -438,7 +461,7 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFi
         { id: 'completedDate', label: 'Fecha de finalización', type: 'date', hint: 'Opcional. Se marca también desde el botón «Finalizar asignacion» de la tabla.' },
       ]}
       initialValues={{ talentId: editing.talentId || '', towerId: editing.towerId || '', lobId: editing.lobId || '', clientId: editing.clientId || '', percentage: numberToInput(editing.percentage), startDate: editing.startDate || '', endDate: editing.endDate || '', completedDate: editing.completedDate || '' }}
-      validate={validateAssignmentForm} formFields={ASSIGNMENT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
+      validate={(values) => validateAssignmentForm({ ...values, assignments: collection.records, excludeId: editing.id })} formFields={ASSIGNMENT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {actions.deleteDialog}
   </>;
 }
@@ -653,7 +676,7 @@ function PerformanceGroupDialog({ group, reviewActions, collection, updatingId, 
       {group.objectives.map((objective) => <li key={objective.id} className="performance-objective">
         <div className="performance-objective-heading">
           <strong>{objective.objective}</strong>
-          <span className="performance-objective-controls">
+          <span className="performance-objective-controls action-button-group">
             <button type="button" className="inline-link" onClick={() => reviewActions.setEditing(objective)}>Editar</button>
             <button type="button" className="inline-link comment-delete" onClick={() => reviewActions.remove(objective)}>Eliminar</button>
           </span>

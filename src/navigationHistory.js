@@ -1,4 +1,4 @@
-import { PAGE_ITEMS, isMasterDataTab, resolveNavigationTarget } from './navigation.js';
+import { DEFAULT_MASTER_DATA_TAB, DEFAULT_PEOPLE_TAB, DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, DEFAULT_TRAINING_TAB, PAGE_ITEMS, isMasterDataTab, isPeopleTab, isProjectTab, isReportTab, isTrainingTab, resolveNavigationTarget } from './navigation.js';
 import { VIEW_MODES } from './preferences.js';
 
 // Browser history integration. Every in-app navigation becomes one entry of `window.history`
@@ -8,7 +8,7 @@ import { VIEW_MODES } from './preferences.js';
 
 /** Key of the navigation payload inside `window.history.state`. */
 export const NAVIGATION_STATE_KEY = 'crmNavigation';
-export const DEFAULT_NAVIGATION_PAGE = 'pipeline';
+export const DEFAULT_NAVIGATION_PAGE = 'home';
 const PAGE_IDS = new Set(PAGE_ITEMS.map((item) => item.id));
 
 /** True when the id opens an in-app page (sidebar page, master data or an internal document). */
@@ -39,14 +39,22 @@ export function parseNavigationHash(hash) {
  * `view`, `filters` and `query` only make sense on the pipeline, `tab` only on Datos Maestros;
  * retired page ids resolve to their new home (and the tab it opens).
  */
-export function createNavigationEntry({ page, view = null, tab = null, filters = null, query = '', depth = 0 } = {}) {
+export function createNavigationEntry({ page, view = null, tab = null, subtab = null, context = null, filters = null, query = '', depth = 0 } = {}) {
   const target = resolveNavigationTarget(page);
   const entryPage = target.page;
-  const resolvedTab = entryPage === 'masterData' ? (isMasterDataTab(tab) ? tab : target.tab) : null;
+  const validTab = entryPage === 'masterData' ? isMasterDataTab(tab)
+    : entryPage === 'talents' ? isPeopleTab(tab)
+      : entryPage === 'projects' ? isProjectTab(tab)
+        : entryPage === 'analytics' ? isReportTab(tab) : false;
+  const defaultTab = { masterData: DEFAULT_MASTER_DATA_TAB, talents: DEFAULT_PEOPLE_TAB, projects: DEFAULT_PROJECT_TAB, analytics: DEFAULT_REPORT_TAB }[entryPage] || null;
+  const resolvedTab = validTab ? tab : (target.tab || defaultTab);
+  const resolvedSubtab = entryPage === 'talents' && resolvedTab === 'training' && isTrainingTab(subtab) ? subtab : (entryPage === 'talents' && resolvedTab === 'training' ? DEFAULT_TRAINING_TAB : null);
   return {
     page: entryPage,
     view: entryPage === 'pipeline' && VIEW_MODES.includes(view) ? view : (entryPage === 'pipeline' ? target.view : null),
     tab: resolvedTab || null,
+    subtab: resolvedSubtab,
+    context: context && typeof context === 'object' && !Array.isArray(context) ? context : null,
     filters: entryPage === 'pipeline' && filters && typeof filters === 'object' && !Array.isArray(filters) ? filters : null,
     query: entryPage === 'pipeline' && typeof query === 'string' ? query : '',
     depth: Number.isInteger(depth) && depth > 0 ? depth : 0,
@@ -63,7 +71,7 @@ export function parseNavigationState(state) {
   if (!state || typeof state !== 'object') return null;
   const raw = state[NAVIGATION_STATE_KEY];
   if (!raw || typeof raw !== 'object' || !isKnownPage(raw.page)) return null;
-  return createNavigationEntry({ page: raw.page, view: raw.view, tab: raw.tab, filters: raw.filters, query: raw.query, depth: raw.depth });
+  return createNavigationEntry({ page: raw.page, view: raw.view, tab: raw.tab, subtab: raw.subtab, context: raw.context, filters: raw.filters, query: raw.query, depth: raw.depth });
 }
 
 /**

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  EMPTY_LABEL, countBy, planRowYear, summarizeAgreementReport, summarizeInitiativeReport, summarizePeopleReport, summarizeProjectReport, summarizeTrainingReport,
+  EMPTY_LABEL, countBy, planRowYear, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport,
 } from './categoryReports.js';
 
 // Synthetic data only.
@@ -63,7 +63,7 @@ test('people report groups talents, buckets today availability and lists assignm
   assert.equal(summary.total, 3);
   assert.equal(summary.available, 2);
   assert.deepEqual(summary.byTower.map((row) => [row.label, row.count]), [['Tower A', 1], ['Tower B', 1], [EMPTY_LABEL, 1]]);
-  assert.deepEqual(summary.byProfile.map((row) => [row.label, row.count]), [['Funcional', 2], ['No funcional', 0], ['Automatización', 1], [EMPTY_LABEL, 1]]);
+  assert.deepEqual(summary.byProfile.map((row) => [row.label, row.count]), [['Funcional', 2], ['No funcional', 0], ['Automatización', 1], ['IA', 0], [EMPTY_LABEL, 1]]);
   assert.deepEqual(summary.availability.map((row) => row.count), [1, 1, 0, 1]);
   assert.deepEqual(summary.endingSoon.map((row) => [row.id, row.project, row.daysLeft]), [['a1', 'Cliente', 13]]);
 });
@@ -96,6 +96,31 @@ test('project report summarises the NAQ portfolio and delivery projects', () => 
   assert.equal(summary.projects, 3);
   assert.equal(summary.openProjects, 2);
   assert.deepEqual(summary.byProjectStatus.map((row) => [row.label, row.count]), [['Planificado', 0], ['En curso', 2], ['En pausa', 0], ['Cerrado', 1]]);
+});
+
+test('opportunity report excludes archived rows and counts open QE by the active CRM rules', () => {
+  const summary = summarizeOpportunityReport([
+    { opportunityType: 'tender', outcome: '', amount: '1000', qaPercent: 25 },
+    { opportunityType: 'offer', outcome: 'won', amount: '500', qaPercent: 50 },
+    { opportunityType: 'staffing', outcome: 'lost', amount: '900', qaPercent: 100 },
+    { opportunityType: 'tender', outcome: '', amount: '999', qaPercent: 100, archivedAt: '2026-01-01' },
+  ]);
+  assert.equal(summary.active, 3);
+  assert.equal(summary.outcomes.open, 1);
+  assert.equal(summary.outcomes.won, 1);
+  assert.equal(summary.outcomes.lost, 1);
+  assert.equal(summary.pipelineQe, 250);
+  assert.deepEqual(summary.byType.map((item) => [item.id, item.count]), [['tender', 1], ['offer', 1], ['staffing', 1], ['none', 0]]);
+});
+
+test('services report uses the active service year when provided and excludes inactive rows from counts', () => {
+  const summary = summarizeServicesReport([
+    { year: 2026, name: 'Automation', active: true },
+    { year: 2026, name: 'Performance', active: false },
+    { year: 2027, name: 'Security', active: true },
+  ], 2026);
+  assert.deepEqual({ year: summary.year, active: summary.active, inactive: summary.inactive }, { year: 2026, active: 1, inactive: 1 });
+  assert.deepEqual(summary.byCategory, [{ label: 'Automation', count: 1 }]);
 });
 
 test('report metrics navigate through accessible controls with destination filters', () => {

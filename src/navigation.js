@@ -16,7 +16,6 @@ export const NAV_GROUPS = [
       { id: 'talents', label: 'Personas', icon: 'users' },
       { id: 'calendar', label: 'Calendario', icon: 'calendar' },
       { id: 'analytics', label: 'Informes', icon: 'chart' },
-      { id: 'proposals', label: 'Propuestas / Estimaciones', icon: 'file' },
     ],
   },
   {
@@ -61,7 +60,9 @@ export const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
  * Menu entries that open an in-app page: sidebar pages plus the internal documents reachable from
  * the "Recursos" list. External links (`href`) are not pages.
  */
-export const PAGE_ITEMS = [...NAV_ITEMS.filter((item) => !item.href), ...RESOURCE_LINKS.filter((item) => item.resource)];
+// Retain hidden legacy routes for history/hash compatibility without exposing them in the sidebar.
+const HIDDEN_PAGE_ITEMS = [{ id: 'proposals', label: 'Propuestas / Estimaciones', icon: 'file' }];
+export const PAGE_ITEMS = [...NAV_ITEMS.filter((item) => !item.href), ...HIDDEN_PAGE_ITEMS, ...RESOURCE_LINKS.filter((item) => item.resource)];
 
 /** Internal documents shown inside the app, by page id. */
 export const RESOURCE_PAGES = Object.fromEntries(RESOURCE_LINKS.filter((item) => item.resource).map((item) => [item.id, item]));
@@ -132,10 +133,12 @@ export const REPORT_TABS = [
   { id: 'monthly', label: 'Evolución mensual' },
   { id: 'monthlyReport', label: 'Informe mensual' },
   { id: 'initiatives', label: 'Iniciativas' },
+  { id: 'opportunities', label: 'Oportunidades' },
   { id: 'agreements', label: 'Acuerdos Marco' },
+  { id: 'projects', label: 'Proyectos' },
+  { id: 'services', label: 'Servicios' },
   { id: 'people', label: 'Personas' },
   { id: 'training', label: 'Formación' },
-  { id: 'projects', label: 'Proyectos' },
 ];
 export const DEFAULT_REPORT_TAB = REPORT_TABS[0].id;
 

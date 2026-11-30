@@ -4,7 +4,7 @@ import { parseSpanishNumber } from './csv.js';
 import { withTransaction } from './db.js';
 import { HttpError, readJson, sendJson } from './http.js';
 import {
-  CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TYPES, PERFORMANCE_RESULT_COMMENT_MAX, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES,
+  assignmentCapacityExceeded, CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TYPES, PERFORMANCE_RESULT_COMMENT_MAX, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES, TALENT_LEVEL_CATEGORIES, TALENT_ROLES,
   normalizeDeliveryTarget, normalizeNaq, parseTalentProfiles, parseTestingScope,
 } from '../src/people.js';
 import { earliestPendingDueDate } from '../src/recordActions.js';
@@ -327,6 +327,8 @@ const RESOURCES = {
       ['location', text('location', 'Ubicación', { max: 120 })],
       ['category', oneOf('category', 'Categoría', TALENT_CATEGORIES)],
       ['profile', choiceList('profiles', 'Perfil', TALENT_PROFILES)],
+      ['level_category', oneOf('levelCategory', 'Nivel - Categoria', TALENT_LEVEL_CATEGORIES)],
+      ['role', oneOf('role', 'Rol', TALENT_ROLES)],
       ['primary_tower_id', reference('primaryTowerId', 'Tower principal', 'towers')],
     ],
     relations: [
@@ -336,7 +338,7 @@ const RESOURCES = {
     validate(db, values, id, relations, body = {}) {
       const nameFields = ['firstName', 'lastName', 'secondLastName'];
       if (nameFields.some((field) => Object.hasOwn(body, field))) {
-        for (const [field, label] of [['firstName', 'Nombre'], ['lastName', 'Primer apellido'], ['secondLastName', 'Segundo apellido']]) {
+        for (const [field, label] of [['firstName', 'Nombre'], ['lastName', 'Primer apellido']]) {
           if (!String(body[field] ?? '').trim()) throw validationError('Este campo es obligatorio', field);
         }
         const surnames = [values.last_name, values.second_last_name].filter(Boolean).join(', ');
@@ -436,15 +438,19 @@ const RESOURCES = {
       ['tower_id', reference('towerId', 'Tower', 'towers')],
       ['lob_id', reference('lobId', 'LoB', 'lobs')],
       ['client_id', reference('clientId', 'Cliente', 'clients')],
-      ['percentage', number('percentage', '% asignación', { min: 0, max: 100, required: true })],
+      ['percentage', number('percentage', '% asignación', { min: 0, max: Infinity, required: true })],
       ['start_date', date('startDate', 'Fecha inicio')],
       ['end_date', date('endDate', 'Fecha fin')],
       // Reversible completion marker; independent of the optional start/end dates.
       ['completed_date', date('completedDate', 'Fecha de finalización')],
     ],
-    validate(db, values) {
+    validate(db, values, id) {
       if (values.start_date && values.end_date && values.end_date < values.start_date) {
         throw validationError('La fecha fin no puede ser anterior a la fecha inicio.', 'endDate');
+      }
+      const existing = db.prepare('SELECT id, talent_id, percentage, start_date, end_date, completed_date FROM assignments WHERE talent_id = ?').all(values.talent_id);
+      if (assignmentCapacityExceeded(existing, values, id)) {
+        throw new HttpError(422, 'assignment_capacity_exceeded', 'La asignación supera el 100 % de dedicación en fechas coincidentes.', 'percentage');
       }
     },
     deleteChecks: [],

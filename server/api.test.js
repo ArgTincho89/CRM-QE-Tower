@@ -1321,6 +1321,24 @@ describe('CRM API', () => {
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = ? AND entity_id = ?').get('agreement', id).count, 0);
   });
 
+  test('talents accept an optional second surname and persist AI profile, level category and role', async () => {
+    const created = await app.json('POST', '/api/talents', { body: {
+      name: 'Pérez, Ana', firstName: 'Ana', lastName: 'Pérez', secondLastName: '', profiles: ['IA'],
+      levelCategory: 'L5 Specialist', role: 'QA',
+    }, cookie: session });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.record.secondLastName, '');
+    assert.deepEqual(created.body.record.profiles, ['IA']);
+    assert.equal(created.body.record.levelCategory, 'L5 Specialist');
+    assert.equal(created.body.record.role, 'QA');
+    const listed = await app.json('GET', '/api/talents', { cookie: session });
+    assert.deepEqual(listed.body.records.find((item) => item.id === created.body.record.id), created.body.record);
+
+    const invalid = await app.json('PATCH', `/api/talents/${created.body.record.id}`, { body: { role: 'Engineer' }, cookie: session });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.field, 'role');
+  });
+
   test('opportunity account, Tower, and Responsable are required on the server', async () => {
     const missingAccount = await app.json('POST', '/api/opportunities', { body: { ...OPPORTUNITY_PAYLOAD, account: '', clientId: '' }, cookie: session });
     assert.equal(missingAccount.status, 400);

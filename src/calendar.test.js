@@ -238,6 +238,7 @@ describe('calendar events', () => {
     assert.deepEqual(events.map((event) => event.key), ['agreement:end:AM-1', 'assignment:AS-1', 'assignment:AS-2', 'assignment:AS-3']);
     const first = events[1];
     assert.equal(first.type, 'assignment');
+    assert.equal(first.recordId, 'AS-1');
     assert.equal(first.date, '2026-03-10');
     assert.equal(first.label, 'Fin de asignación: Pérez, Ana en Cliente Uno');
     assert.equal(first.description, first.label);

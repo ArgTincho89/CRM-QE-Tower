@@ -3,7 +3,9 @@
 
 export const TALENT_CATEGORIES = ['QA Tester', 'QA Engineer', 'QA Otros'];
 /** "Perfil" of a talent: multi-select, stored as a JSON array in `talents.profile`. */
-export const TALENT_PROFILES = ['Funcional', 'No funcional', 'Automatización'];
+export const TALENT_PROFILES = ['Funcional', 'No funcional', 'Automatización', 'IA'];
+export const TALENT_LEVEL_CATEGORIES = ['L0 Trainee', 'L1 Rookie', 'L2 Professional', 'L3 Senior Professional', 'L4 Lead', 'L5 Associate Manager', 'L5 Specialist', 'L6 Senior Associate Manager', 'L6 Senior Specialist', 'L7 Manager', 'L8 Senior Manager', 'L9 Director', 'L10 Managing Director'];
+export const TALENT_ROLES = ['Designer', 'Software Engineer', 'QA', 'Analyst (Cybersecurity)', 'IT Technician', 'Technician', 'Quality', 'Platform / Capability', 'FinOps', 'Consultant', 'Learning Assistant', 'Learning Technician', 'Content Technician', 'Business Analyst', 'Sales', 'Pre-sales', 'Team Lead', 'Architect', 'Governance', 'Product Manager', 'Project Manager', 'Service Manager', 'Delivery Manager', 'Innovation Lead', 'Head', 'Division Director', 'LoB Director', 'Area Director'];
 /** Retired single-choice value that meant both functional profiles. */
 export const LEGACY_BOTH_PROFILE = 'Ambos';
 
@@ -168,9 +170,69 @@ export function isAssignmentActive(assignment, today) {
  * that day. Talents without active assignments are not in the map (see talentAvailability).
  */
 export function computeAvailability(assignments = [], today) {
-  const active = (assignments || []).filter((item) => isAssignmentActive(item, today));
+  const active = (assignments || []).filter((item) => !isAssignmentCompleted(item) && isAssignmentActive(item, today));
   const totals = computeAssignmentTotals(active);
   return new Map([...totals].map(([talentId, total]) => [talentId, Math.round((ASSIGNMENT_LIMIT - total) * 100) / 100]));
+}
+
+const assignmentField = (assignment, camelCase, snakeCase) => assignment?.[camelCase] ?? assignment?.[snakeCase] ?? '';
+const isAssignmentCompleted = (assignment) => String(assignmentField(assignment, 'completedDate', 'completed_date') ?? '').trim() !== '';
+const assignmentTalentId = (assignment) => assignmentField(assignment, 'talentId', 'talent_id');
+
+function assignmentPercentage(assignment) {
+  const raw = assignmentField(assignment, 'percentage', 'percentage');
+  const text = String(raw ?? '').trim().replace(/\s|%/g, '');
+  const normalized = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, '') : text;
+  const value = typeof raw === 'number' ? raw : Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Peak concurrent assignment percentage across inclusive date ranges; blank endpoints are open. */
+export function assignmentPeakAllocation(assignments = [], talentId = null) {
+  const events = new Map();
+  let current = 0;
+  const addEvent = (date, key, percentage) => {
+    const event = events.get(date) || { additions: 0, removals: 0 };
+    event[key] += percentage;
+    events.set(date, event);
+  };
+
+  for (const assignment of assignments || []) {
+    if (!assignment || isAssignmentCompleted(assignment)) continue;
+    if (talentId !== null && assignmentTalentId(assignment) !== talentId) continue;
+    const percentage = assignmentPercentage(assignment);
+    if (percentage === null || percentage <= 0) continue;
+    const start = String(assignmentField(assignment, 'startDate', 'start_date') ?? '').trim();
+    const end = String(assignmentField(assignment, 'endDate', 'end_date') ?? '').trim();
+    if (start && end && end < start) continue;
+    if (start) addEvent(start, 'additions', percentage);
+    else current += percentage;
+    if (end) addEvent(end, 'removals', percentage);
+  }
+
+  let peak = current;
+  for (const date of [...events.keys()].sort()) {
+    const event = events.get(date);
+    current += event.additions;
+    peak = Math.max(peak, current);
+    current -= event.removals;
+  }
+  return peak;
+}
+
+/** Peak concurrent assignment percentage for each talent, excluding completed assignments. */
+export function assignmentPeakTotals(assignments = []) {
+  const talentIds = new Set((assignments || []).map(assignmentTalentId).filter(Boolean));
+  return new Map([...talentIds].map((talentId) => [talentId, assignmentPeakAllocation(assignments, talentId)]));
+}
+
+/** Whether a create/update candidate would exceed the concurrent 100% allocation limit. */
+export function assignmentCapacityExceeded(assignments = [], candidate = {}, excludeId = candidate?.id) {
+  const percentage = assignmentPercentage(candidate);
+  if (percentage !== null && percentage > ASSIGNMENT_LIMIT) return true;
+  if (!assignmentTalentId(candidate) || isAssignmentCompleted(candidate) || percentage === null) return false;
+  const remaining = (assignments || []).filter((item) => item?.id !== excludeId && assignmentTalentId(item) === assignmentTalentId(candidate));
+  return assignmentPeakAllocation([...remaining, candidate], assignmentTalentId(candidate)) > ASSIGNMENT_LIMIT;
 }
 
 /** Availability of one talent from a computeAvailability map (100 when nothing is active). */
@@ -199,9 +261,9 @@ export function computeAssignmentTotals(assignments = []) {
   return totals;
 }
 
-/** Talents whose total assignment is above 100 %: `[{ talentId, talentName, total }]`. */
+/** Talents whose peak concurrent allocation is above 100 %: `[{ talentId, talentName, total }]`. */
 export function overAllocatedTalents(assignments = []) {
-  const totals = computeAssignmentTotals(assignments);
+  const totals = assignmentPeakTotals(assignments);
   const names = new Map(assignments.map((item) => [item.talentId, item.talentName || '']));
   return [...totals].filter(([, total]) => total > ASSIGNMENT_LIMIT).map(([talentId, total]) => ({ talentId, talentName: names.get(talentId) || '', total }));
 }
@@ -272,7 +334,7 @@ function numberError(value, { min = 0, max = Infinity, required = false, label }
   return '';
 }
 
-export const TALENT_CREATE_FORM_FIELDS = ['firstName', 'lastName', 'secondLastName', 'location', 'category', 'profiles', 'lobIds', 'towerIds', 'primaryTowerId'];
+export const TALENT_CREATE_FORM_FIELDS = ['firstName', 'lastName', 'secondLastName', 'location', 'category', 'profiles', 'levelCategory', 'role', 'lobIds', 'towerIds', 'primaryTowerId'];
 /** Create and edit forms share the three persisted name components. */
 export const TALENT_FORM_FIELDS = TALENT_CREATE_FORM_FIELDS;
 export const SKILL_FORM_FIELDS = ['talentId', 'activityId', 'currentLevel', 'targetLevel', 'careerLevel', 'certificate', 'comment'];
@@ -318,7 +380,6 @@ export function validateTalentCreateForm(form) {
   const errors = {};
   if (isBlank(form.firstName)) errors.firstName = 'Este campo es obligatorio';
   if (isBlank(form.lastName)) errors.lastName = 'Este campo es obligatorio';
-  if (isBlank(form.secondLastName)) errors.secondLastName = 'Este campo es obligatorio';
   // The composed name error is redundant with the three fields above.
   const talentErrors = validateTalentForm({ ...form, name: composeTalentName(form) });
   delete talentErrors.name;
@@ -340,10 +401,13 @@ export function validateSkillForm(form, { allowedCareerLevels = null } = {}) {
 export function validateAssignmentForm(form) {
   const errors = {};
   if (isBlank(form.talentId)) errors.talentId = 'Selecciona el talento.';
-  const percentage = numberError(form.percentage, { min: 0, max: 100, required: true, label: 'el % de asignación' });
+  const percentage = numberError(form.percentage, { min: 0, required: true, label: 'el % de asignación' });
   if (percentage) errors.percentage = percentage;
   if (!isBlank(form.startDate) && !isBlank(form.endDate) && form.endDate < form.startDate) {
     errors.endDate = 'La fecha fin no puede ser anterior a la fecha inicio.';
+  }
+  if (!percentage && !errors.endDate && assignmentCapacityExceeded(form.assignments || [], form, form.excludeId || form.id)) {
+    errors.percentage = 'La asignación supera el 100 % de dedicación en fechas coincidentes.';
   }
   return errors;
 }

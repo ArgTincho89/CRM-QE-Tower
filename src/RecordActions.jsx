@@ -5,6 +5,7 @@ import {
   updateAction, updateMilestone,
 } from './api.js';
 import { MILESTONE_ENTITY_PATHS, isScheduledPendingAction } from './recordActions.js';
+import { getActionEditPayload, getMilestoneEditPayload, updateIfChanged } from './recordEdits.js';
 import { toLocalIsoDate } from './calendar.js';
 
 /** Notes, actions, and milestones (opportunities and delivery projects) for one persisted CRM record. */
@@ -74,11 +75,21 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
   const saveEdit = async () => {
     if (!editing) return;
     if (!editing.text.trim()) { setEditTextError('Este campo es obligatorio'); return; }
+    const current = items.find((item) => item.id === editing.id);
     try {
-      const payload = await updateAction(editing.id, {
-        text: editing.text.trim(),
-        ...(editing.kind === 'action' ? { dueDate: editing.dueDate, status: editing.status, ...(supportsMilestones ? { milestoneId: editing.milestoneId } : {}) } : {}),
-      });
+      const result = await updateIfChanged(
+        current,
+        editing,
+        (original, submitted) => getActionEditPayload(original, submitted, supportsMilestones),
+        (update) => updateAction(editing.id, update),
+      );
+      if (!result.changed) {
+        setEditing(null);
+        setEditTextError('');
+        setError('');
+        return;
+      }
+      const payload = result.result;
       setItems((current) => current.map((item) => item.id === editing.id ? payload.action : item));
       setEditing(null);
       setEditTextError('');
@@ -104,7 +115,7 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setItems((current) => current.filter((entry) => entry.id !== item.id));
       if (editing?.id === item.id) setEditing(null);
       finishMutation(payload);
-      notice(noun === 'esta nota' ? 'Nota eliminada.' : 'Acción eliminada.');
+      notice(noun === 'esta nota' ? 'Nota eliminada.' : 'Acción eliminada.', 'destructive-success');
     } catch (err) { setError(err?.message || 'No se pudo eliminar el registro.'); notice(err?.message || 'No se pudo eliminar el registro.', 'error'); }
   };
 
@@ -125,8 +136,16 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
   const saveMilestone = async () => {
     if (!editingMilestone) return;
     if (!editingMilestone.title.trim()) { setEditMilestoneTitleError('Este campo es obligatorio'); return; }
+    const current = milestones.find((item) => item.id === editingMilestone.id);
     try {
-      const { milestone } = await updateMilestone(editingMilestone.id, { title: editingMilestone.title.trim(), dueDate: editingMilestone.dueDate });
+      const result = await updateIfChanged(current, editingMilestone, getMilestoneEditPayload, (update) => updateMilestone(editingMilestone.id, update));
+      if (!result.changed) {
+        setEditingMilestone(null);
+        setEditMilestoneTitleError('');
+        setError('');
+        return;
+      }
+      const { milestone } = result.result;
       const next = milestones.map((item) => item.id === milestone.id ? milestone : item);
       setMilestones(next);
       publishMilestones(next);
@@ -147,7 +166,7 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setItems((current) => current.map((item) => item.milestoneId === milestone.id ? { ...item, milestoneId: '', milestoneTitle: '' } : item));
       setEditing((current) => current?.milestoneId === milestone.id ? { ...current, milestoneId: '' } : current);
       finishMutation();
-      notice('Hito eliminado.');
+      notice('Hito eliminado.', 'destructive-success');
     } catch (err) { setError(err?.message || 'No se pudo eliminar el hito.'); notice(err?.message || 'No se pudo eliminar el hito.', 'error'); }
   };
 

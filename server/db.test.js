@@ -59,6 +59,10 @@ test('schema migration preserves existing users and sessions', () => {
     assert.ok(db.prepare('PRAGMA table_info(opportunities)').all().some((column) => column.name === 'delivery_type'));
     assert.ok(db.prepare('PRAGMA table_info(initiatives)').all().some((column) => column.name === 'delivery_type'));
     assert.ok(db.prepare('PRAGMA table_info(framework_agreements)').all().some((column) => column.name === 'delivery_type'));
+    const talentColumns = db.prepare('PRAGMA table_info(talents)').all().map((column) => column.name);
+    assert.ok(talentColumns.includes('level_category'));
+    assert.ok(talentColumns.includes('role'));
+    assert.deepEqual({ ...db.prepare('SELECT level_category, role FROM talents WHERE id = ?').get('talent-legacy') }, { level_category: '', role: '' });
     assert.equal(db.prepare('SELECT responsible_id FROM towers WHERE id = ?').get('tower-legacy').responsible_id, null);
     assert.ok(db.prepare('PRAGMA foreign_key_list(towers)').all().some((row) => row.from === 'responsible_id' && row.table === 'people'));
     db.prepare('UPDATE talents SET first_name = ? WHERE id = ?').run('Ana María', 'talent-legacy');

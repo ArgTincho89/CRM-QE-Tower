@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
+import { isMonthlyReportEntryValid, monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
 
 describe('report metrics', () => {
   test('outcome columns use plural Spanish labels', () => {
@@ -21,5 +21,17 @@ describe('report metrics', () => {
     assert.deepEqual(monthFilterRange('2024-02'), { from: '2024-02-01', to: '2024-02-29' });
     assert.deepEqual(monthFilterRange('2026-02'), { from: '2026-02-01', to: '2026-02-28' });
     assert.deepEqual(monthFilterRange('bad'), { from: '', to: '' });
+  });
+
+  test('monthly report shape validation accepts complete entries and rejects malformed report data', () => {
+    const entry = { report: {
+      initiatives: { worked: [], created: [], completed: [] },
+      opportunities: { created: { items: [], byType: [] }, results: { won: { items: [] }, lost: { items: [] }, discarded: { items: [] } } },
+      pipeline: { opportunityIds: [] }, agreements: { created: [], endingSoon: [] }, topClients: [],
+    } };
+    assert.equal(isMonthlyReportEntryValid(entry), true);
+    assert.equal(isMonthlyReportEntryValid(null), false);
+    assert.equal(isMonthlyReportEntryValid({ report: { opportunities: { results: {} } } }), false);
+    assert.equal(isMonthlyReportEntryValid({ report: { ...entry.report, topClients: {} } }), false);
   });
 });

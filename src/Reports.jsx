@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Component, useEffect, useMemo, useState } from 'react';
 import { getLiveMonthlyReport, getMonthlyAggregates, getMonthlySnapshot, listMonthlySnapshots } from './api.js';
 import { opportunityOutcomes } from './data.js';
 import { formatCurrency } from './money.js';
@@ -6,11 +6,11 @@ import { isActiveInitiative } from './initiatives.js';
 import { MISSING_TYPE_BREAKDOWN_ID, availableYears, opportunityTypeBreakdown } from './pipelineMetrics.js';
 import { MISSING_OPPORTUNITY_TYPE_FILTER, OPEN_OUTCOME_FILTER } from './pipelineFilters.js';
 import { computePipelineQe } from './pipelineSummary.js';
-import { monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
+import { isMonthlyReportEntryValid, monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
 import { REPORT_TABS, resolveNavigationTarget } from './navigation.js';
 import { loadReportTab, saveReportTab } from './preferences.js';
 import { TabStrip } from './OperationsUi.jsx';
-import { AgreementsReport, InitiativesReport, PeopleReport, ProjectsReport, TrainingReport } from './CategoryReports.jsx';
+import { AgreementsReport, InitiativesReport, OpportunitiesReport, PeopleReport, ProjectsReport, ServicesReport, TrainingReport } from './CategoryReports.jsx';
 
 const LIVE_PERIOD = 'live';
 const TYPE_COLUMNS = [['tender', 'Pliego'], ['offer', 'Oferta'], ['staffing', 'Dotación de personal'], [MISSING_TYPE_BREAKDOWN_ID, 'Sin tipo']];
@@ -56,6 +56,9 @@ function ReportTable({ caption, headers, rows, empty = 'Sin registros.', onRowCl
 }
 
 function MonthlyReportView({ entry, onNavigate }) {
+  if (!isMonthlyReportEntryValid(entry)) {
+    return <p className="empty-state" role="alert">Los datos del informe mensual no tienen el formato esperado. Puedes seguir consultando las otras pestañas.</p>;
+  }
   const { report } = entry;
   const results = report.opportunities.results;
   const outcomeLabel = Object.fromEntries(opportunityOutcomes.map((outcome) => [outcome.id, outcome.label]));
@@ -136,15 +139,36 @@ function MonthlyReportView({ entry, onNavigate }) {
   </article>;
 }
 
+class ReportErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) return <div className="board-state" role="alert"><p>No se pudo mostrar esta pestaña del informe. La navegación sigue disponible.</p><button type="button" className="button button-secondary" onClick={this.props.onReset}>Volver al resumen</button></div>;
+    return this.props.children;
+  }
+}
+
 /**
  * "Informes", one tab per view: clickable summary metrics, the per-month evolution of a year, the
  * monthly report (stored snapshots plus the live current month) and the category summaries
  * (Iniciativas, Acuerdos Marco, People, Formación, Proyectos). One shared control prints the
  * active tab.
  */
-export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], currentYear, onNavigate, onUnauthorized }) {
+export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], activeServiceYear = null, currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadReportTab());
-  const selectTab = (id) => { setTab(id); saveReportTab(id); };
+  const selectTab = (id) => { setTab(id); saveReportTab(id); onTabChange?.(id); };
+  useEffect(() => {
+    if (!analyticsNavigation?.tab) return;
+    setTab(analyticsNavigation.tab);
+    saveReportTab(analyticsNavigation.tab);
+  }, [analyticsNavigation]);
   const [year, setYear] = useState(currentYear);
   const [selectedMonth, setSelectedMonth] = useState('all');
   const [aggregates, setAggregates] = useState({ status: 'loading', data: null });
@@ -207,7 +231,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
   const shownMonths = selectedMonth === 'all' ? months : months.filter((month) => month.period === selectedMonth);
   const totals = aggregates.data?.totals;
 
-  return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><div className="reports-page">
+  return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><ReportErrorBoundary key={tab} onReset={() => selectTab('summary')}><div className="reports-page">
     <div className="report-shell-actions no-print">
       <button type="button" className="button button-secondary" onClick={() => window.print()}>Imprimir / PDF</button>
     </div>
@@ -287,9 +311,11 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
     </section>}
 
     {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} onNavigate={navigateTo} />}
+    {tab === 'opportunities' && <OpportunitiesReport opportunities={opportunities} onNavigate={navigateTo} />}
     {tab === 'agreements' && <AgreementsReport agreements={agreements} clients={clients} onNavigate={navigateTo} />}
+    {tab === 'services' && <ServicesReport services={services} activeServiceYear={activeServiceYear} />}
     {tab === 'people' && <PeopleReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
     {tab === 'training' && <TrainingReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
     {tab === 'projects' && <ProjectsReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} currentYear={currentYear} />}
-  </div></TabStrip>;
+  </div></ReportErrorBoundary></TabStrip>;
 }

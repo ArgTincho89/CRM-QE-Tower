@@ -143,9 +143,14 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
       if (field.type === 'checkbox' ? !value : Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '') errors[field.id] = 'Este campo es obligatorio';
     }
     if (fieldErrors.show(errors)) return;
+    const payload = toPayload(values);
+    if (sameFormData(toPayload(initialValues), payload)) {
+      onClose();
+      return;
+    }
     setSaving(true);
     try {
-      await onSave(toPayload(values));
+      await onSave(payload);
       onClose();
     } catch (err) {
       const mapped = mapServerFieldError(err, formFields);
@@ -205,6 +210,23 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{submitLabel}</button></div>
     </form>
   </ResizableDialog>;
+}
+
+function normalizeFormData(value) {
+  if (Array.isArray(value)) return value.map(normalizeFormData);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalizeFormData(value[key])]));
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') {
+    const clean = value.trim();
+    if (!clean) return '';
+    if (/^-?\d+(\.\d+)?$/.test(clean)) return Number(clean);
+    return clean;
+  }
+  return value;
+}
+
+function sameFormData(left, right) {
+  return JSON.stringify(normalizeFormData(left)) === JSON.stringify(normalizeFormData(right));
 }
 
 /**
@@ -296,7 +318,7 @@ export function useRecordActions(resource, { reload, onNotice, describe, noun, e
     try {
       await deleteOperationRecord(resource, record.id);
       setDeleting(null);
-      notice(`Se eliminó ${noun} «${describe(record)}».`);
+      notice(`Se eliminó ${noun} «${describe(record)}».`, 'destructive-success');
       reload();
     } catch (err) {
       // A link created meanwhile: show the up-to-date list instead of a generic error.

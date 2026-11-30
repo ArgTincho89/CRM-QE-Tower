@@ -24,7 +24,7 @@ describe('navigation entry', () => {
   test('keeps the pipeline view, its filters and the history depth', () => {
     const filters = { toolbar: { stage: 'won', tower: 'all', owner: 'all' }, advanced: {} };
     const entry = createNavigationEntry({ page: 'pipeline', view: 'table', filters, depth: 3 });
-    assert.deepEqual(entry, { page: 'pipeline', view: 'table', tab: null, filters, query: '', depth: 3 });
+    assert.deepEqual(entry, { page: 'pipeline', view: 'table', tab: null, subtab: null, context: null, filters, query: '', depth: 3 });
   });
 
   test('drops a view that does not belong to the pipeline, and unknown view modes', () => {
@@ -33,14 +33,19 @@ describe('navigation entry', () => {
   });
 
   test('retired master data ids open Datos Maestros on their tab', () => {
-    assert.deepEqual(createNavigationEntry({ page: 'clients' }), { page: 'masterData', view: null, tab: 'clients', filters: null, query: '', depth: 0 });
+    assert.deepEqual(createNavigationEntry({ page: 'clients' }), { page: 'masterData', view: null, tab: 'clients', subtab: null, context: null, filters: null, query: '', depth: 0 });
     assert.equal(createNavigationEntry({ page: 'services' }).tab, 'services');
   });
 
-  test('a tab only survives on Datos Maestros and must be one of its tabs', () => {
+  test('multi-tab pages preserve valid tabs and reset invalid or missing tabs to their first tab', () => {
     assert.equal(createNavigationEntry({ page: 'masterData', tab: 'towers' }).tab, 'towers');
-    assert.equal(createNavigationEntry({ page: 'masterData', tab: 'pipeline' }).tab, null);
-    assert.equal(createNavigationEntry({ page: 'talents', tab: 'clients' }).tab, null);
+    assert.equal(createNavigationEntry({ page: 'masterData', tab: 'pipeline' }).tab, 'clients');
+    assert.equal(createNavigationEntry({ page: 'talents', tab: 'performanceReview' }).tab, 'performanceReview');
+    assert.equal(createNavigationEntry({ page: 'talents', tab: 'clients' }).tab, 'talentList');
+    assert.equal(createNavigationEntry({ page: 'projects' }).tab, 'deliveryProjects');
+    assert.equal(createNavigationEntry({ page: 'analytics' }).tab, 'summary');
+    assert.equal(createNavigationEntry({ page: 'talents', tab: 'training', subtab: 'trainingStrategy' }).subtab, 'trainingStrategy');
+    assert.equal(createNavigationEntry({ page: 'talents', tab: 'talentList', subtab: 'trainingStrategy' }).subtab, null);
   });
 
   test('filters only survive on the pipeline and must be a record', () => {
@@ -71,6 +76,12 @@ describe('history state', () => {
     assert.deepEqual(parseNavigationState(state), entry);
   });
 
+  test('contextual project tabs and exact record targets survive browser Back/Forward state', () => {
+    const entry = createNavigationEntry({ page: 'projects', tab: 'deliveryProjects', context: { projectFilter: { tab: 'deliveryProjects', recordId: 'DP-42' } }, depth: 2 });
+    assert.equal(parseNavigationState(navigationState(entry)).context.projectFilter.recordId, 'DP-42');
+    assert.equal(parseNavigationState(navigationState(entry)).tab, 'deliveryProjects');
+  });
+
   test('foreign or corrupt states are ignored', () => {
     assert.equal(parseNavigationState(null), null);
     assert.equal(parseNavigationState({}), null);
@@ -88,7 +99,7 @@ describe('initial navigation', () => {
 
   test('a shared link opens the page named by the hash as the first entry', () => {
     const entry = readNavigationEntry({ hash: '#/calendar' });
-    assert.deepEqual(entry, { page: 'calendar', view: null, tab: null, filters: null, query: '', depth: 0 });
+    assert.deepEqual(entry, { page: 'calendar', view: null, tab: null, subtab: null, context: null, filters: null, query: '', depth: 0 });
   });
 
   test('without state or hash the session starts on the expected page', () => {

@@ -67,9 +67,10 @@ describe('People and Proyectos API', () => {
   });
 
   test('talent name parts persist on create and edit while preserving the composed legacy name', async () => {
-    const missingPart = await call('POST', '/api/talents', { name: 'García, López, Ana', firstName: 'Ana', lastName: 'García' });
-    assert.equal(missingPart.status, 400);
-    assert.equal(missingPart.body.error.field, 'secondLastName');
+    const optionalSecondSurname = await call('POST', '/api/talents', { name: 'García, Ana', firstName: 'Ana', lastName: 'García' });
+    assert.equal(optionalSecondSurname.status, 201);
+    assert.equal(optionalSecondSurname.body.record.secondLastName, '');
+    assert.equal(optionalSecondSurname.body.record.name, 'García, Ana');
 
     const created = await call('POST', '/api/talents', {
       name: 'García, López, Ana', firstName: 'Ana', lastName: 'García', secondLastName: 'López',
@@ -190,8 +191,8 @@ describe('People and Proyectos API', () => {
     assert.equal(first.body.record.percentage, 62.5);
     assert.equal(first.body.record.towerName, 'Tower Ficticia');
     assert.equal(first.body.record.clientName, 'Cliente Ficticio');
-    // Over 100 % in total is allowed (the UI warns), each row stays within 0..100.
-    assert.equal((await call('POST', '/api/assignments', { talentId: talent.id, percentage: 50 })).status, 201);
+    // Completed allocations are historical and do not consume concurrent capacity.
+    assert.equal((await call('POST', '/api/assignments', { talentId: talent.id, percentage: 50, completedDate: '2026-01-01' })).status, 201);
 
     for (const [path, pattern] of [[`/api/towers/${tower.id}`, /1 asignación de talento/], [`/api/lobs/${lob.id}`, /1 asignación de talento/], [`/api/clients/${client.id}`, /1 asignación de talento/]]) {
       const response = await call('DELETE', path);
@@ -205,6 +206,76 @@ describe('People and Proyectos API', () => {
     assert.equal(cleared.status, 200);
     assert.equal(cleared.body.record.towerId, null);
     assert.equal((await call('DELETE', `/api/towers/${tower.id}`)).status, 200);
+  });
+
+  test('assignment capacity is limited to 100% concurrent allocation per talent', async () => {
+    const createTalent = async (name) => (await call('POST', '/api/talents', { name })).body.record;
+    const createAssignment = (talentId, values) => call('POST', '/api/assignments', { talentId, percentage: 100, ...values });
+    const expectCapacityExceeded = (response) => {
+      assert.equal(response.status, 422);
+      assert.deepEqual(response.body, {
+        error: {
+          code: 'assignment_capacity_exceeded',
+          message: 'La asignación supera el 100 % de dedicación en fechas coincidentes.',
+          field: 'percentage',
+        },
+      });
+    };
+
+    const concurrentTalent = await createTalent('Talento Capacidad Concurrente');
+    const first = await createAssignment(concurrentTalent.id, { percentage: 60, startDate: '2026-01-01', endDate: '2026-01-10' });
+    assert.equal(first.status, 201);
+    const exactlyOneHundred = await createAssignment(concurrentTalent.id, { percentage: 40, startDate: '2026-01-10', endDate: '2026-01-20' });
+    assert.equal(exactlyOneHundred.status, 201, 'inclusive overlap at exactly 100% is allowed');
+    expectCapacityExceeded(await createAssignment(concurrentTalent.id, { percentage: 0.01, startDate: '2026-01-10', endDate: '2026-01-11' }));
+    expectCapacityExceeded(await createAssignment(concurrentTalent.id, { percentage: 100.01, startDate: '2027-01-01', endDate: '2027-01-02' }));
+    const listedAssignments = await call('GET', '/api/assignments');
+    assert.equal(listedAssignments.status, 200);
+    assert.equal(listedAssignments.body.records.filter((item) => item.talentId === concurrentTalent.id).length, 2, 'rejected creates leave no rows behind');
+
+    const otherTalent = await createTalent('Talento Capacidad Independiente');
+    assert.equal((await createAssignment(otherTalent.id, { startDate: '2026-01-10', endDate: '2026-01-10' })).status, 201, 'a different talent has an independent limit');
+
+    const sequentialTalent = await createTalent('Talento Capacidad Secuencial');
+    assert.equal((await createAssignment(sequentialTalent.id, { startDate: '2026-01-01', endDate: '2026-01-10' })).status, 201);
+    assert.equal((await createAssignment(sequentialTalent.id, { startDate: '2026-01-11', endDate: '2026-01-20' })).status, 201, 'non-overlapping periods may each be 100%');
+
+    const openTalent = await createTalent('Talento Capacidad Fecha Abierta');
+    assert.equal((await createAssignment(openTalent.id, { percentage: 60, endDate: '2026-01-10' })).status, 201);
+    expectCapacityExceeded(await createAssignment(openTalent.id, { percentage: 41, startDate: '2026-01-10' }));
+
+    const completedTalent = await createTalent('Talento Capacidad Finalizada');
+    assert.equal((await createAssignment(completedTalent.id, { completedDate: '2026-01-01', startDate: '2026-01-01', endDate: '2026-01-20' })).status, 201);
+    assert.equal((await createAssignment(completedTalent.id, { startDate: '2026-01-01', endDate: '2026-01-20' })).status, 201, 'completed rows are excluded');
+
+    const expiredTalent = await createTalent('Talento Capacidad Vencida');
+    assert.equal((await createAssignment(expiredTalent.id, { endDate: '2025-12-31' })).status, 201);
+    assert.equal((await createAssignment(expiredTalent.id, { startDate: '2026-01-01' })).status, 201, 'expired rows do not overlap a later allocation');
+
+    const updateTalent = await createTalent('Talento Capacidad Edición');
+    const editable = await createAssignment(updateTalent.id, { percentage: 60, startDate: '2026-02-01', endDate: '2026-02-10' });
+    const updatedSelf = await call('PATCH', `/api/assignments/${editable.body.record.id}`, { percentage: 100 });
+    assert.equal(updatedSelf.status, 200, 'an update does not count the existing row twice');
+    assert.equal(updatedSelf.body.record.percentage, 100);
+
+    const movingTalent = await createTalent('Talento Capacidad Movimiento');
+    assert.equal((await createAssignment(movingTalent.id, { percentage: 60, startDate: '2026-03-01', endDate: '2026-03-10' })).status, 201);
+    const movable = await createAssignment(movingTalent.id, { percentage: 50, startDate: '2026-03-11', endDate: '2026-03-20' });
+    expectCapacityExceeded(await call('PATCH', `/api/assignments/${movable.body.record.id}`, { startDate: '2026-03-10' }));
+    const afterRejectedMove = (await call('GET', '/api/assignments')).body.records.find((item) => item.id === movable.body.record.id);
+    assert.equal(afterRejectedMove.startDate, '2026-03-11', 'rejected updates preserve the stored range');
+
+    const lifecycleTalent = await createTalent('Talento Capacidad Reapertura');
+    assert.equal((await createAssignment(lifecycleTalent.id, { percentage: 50, startDate: '2026-04-01', endDate: '2026-04-10' })).status, 201);
+    const completed = await createAssignment(lifecycleTalent.id, { percentage: 60, startDate: '2026-04-01', endDate: '2026-04-10', completedDate: '2026-04-11' });
+    expectCapacityExceeded(await call('PATCH', `/api/assignments/${completed.body.record.id}`, { completedDate: '' }));
+
+    const completingTalent = await createTalent('Talento Capacidad Finalización');
+    assert.equal((await createAssignment(completingTalent.id, { percentage: 50, startDate: '2026-05-01', endDate: '2026-05-10' })).status, 201);
+    const toComplete = await createAssignment(completingTalent.id, { percentage: 50, startDate: '2026-05-11', endDate: '2026-05-20' });
+    const completedUpdate = await call('PATCH', `/api/assignments/${toComplete.body.record.id}`, { startDate: '2026-05-10', completedDate: '2026-05-21' });
+    assert.equal(completedUpdate.status, 200, 'completing a row skips active-capacity validation');
+    assert.equal(completedUpdate.body.record.completedDate, '2026-05-21');
   });
 
   test('training catalog and plan link courses, accept free text and guard deletes', async () => {

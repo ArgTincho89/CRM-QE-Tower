@@ -28,8 +28,8 @@ export function NoticeProvider({ children }) {
   const value = useMemo(() => showNotice, [showNotice]);
   return <NoticeContext.Provider value={value}>
     {children}
-    {notice && <div className={`toast${notice.tone === 'error' ? ' toast-error' : ''}`} role="status" aria-live={notice.tone === 'error' ? 'assertive' : 'polite'}>
-      <span aria-hidden="true">{notice.tone === 'error' ? '!' : '✓'}</span>{notice.message}
+    {notice && <div className={`toast${notice.tone === 'error' ? ' toast-error' : notice.tone === 'destructive-success' ? ' toast-destructive-success' : ''}`} role="status" aria-live={notice.tone === 'error' ? 'assertive' : 'polite'}>
+      <span aria-hidden="true">{notice.tone === 'error' ? '!' : notice.tone === 'destructive-success' ? '−' : '✓'}</span>{notice.message}
     </div>}
   </NoticeContext.Provider>;
 }

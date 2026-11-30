@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { listOperationRecords } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
-import { EMPTY_LABEL, summarizeAgreementReport, summarizeInitiativeReport, summarizePeopleReport, summarizeProjectReport, summarizeTrainingReport } from './categoryReports.js';
+import { EMPTY_LABEL, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport } from './categoryReports.js';
 import { INITIATIVE_STATUS_FILTERS } from './initiatives.js';
 import { initiativeStages } from './data.js';
 import { formatCurrency } from './money.js';
@@ -9,6 +9,8 @@ import { ALL_YEARS, availableYears } from './pipelineMetrics.js';
 import { savePeopleTab, saveProjectTab, saveTrainingTab } from './preferences.js';
 import { monthFilterRange } from './reportMetrics.js';
 import { formatNumber, useCollection } from './OperationsUi.jsx';
+import { opportunityOutcomes } from './data.js';
+import { MISSING_OPPORTUNITY_TYPE_FILTER } from './pipelineFilters.js';
 
 /** Category tabs of "Informes": read-only summaries computed in the browser from existing data. */
 
@@ -99,6 +101,30 @@ export function InitiativesReport({ initiatives, onNavigate }) {
       <CountBars title="Por categoría" rows={summary.byCategory} onRowClick={(row) => openInitiatives({ category: row.label, lifecycle: 'active' })} />
       <CountBars title="Por estado operativo" rows={summary.byStatus} onRowClick={(row) => byStatus(row.label)} />
     </div>
+  </ReportBlock>;
+}
+
+export function OpportunitiesReport({ opportunities = [], onNavigate }) {
+  const summary = useMemo(() => summarizeOpportunityReport(opportunities), [opportunities]);
+  const outcomes = summary.outcomes;
+  const open = (filters = {}) => openPage(onNavigate, 'pipeline', { filters });
+  const closed = opportunityOutcomes.map((item) => [item.label, outcomes[item.id], '', open({ outcome: item.id })]);
+  return <ReportBlock id="report-opportunities-title" title="Oportunidades" description="Oportunidades no archivadas, con estado de resultado e importe registrado.">
+    <Figures items={[
+      ['Oportunidades activas', outcomes.open, 'Sin resultado registrado', open({ outcome: 'open' })],
+      ...closed,
+      ['Pipeline QE abierto', formatCurrency(summary.pipelineQe), '', open({ outcome: 'open' })],
+    ]} />
+    <CountBars title="Oportunidades por tipo" rows={summary.byType} onRowClick={(row) => open({ opportunityType: row.id === 'none' ? MISSING_OPPORTUNITY_TYPE_FILTER : row.id })} />
+  </ReportBlock>;
+}
+
+export function ServicesReport({ services = [], activeServiceYear }) {
+  const summary = useMemo(() => summarizeServicesReport(services, activeServiceYear), [services, activeServiceYear]);
+  const currentYear = summary.year;
+  return <ReportBlock id="report-services-title" title="Servicios" description={currentYear === null ? 'No hay un ejercicio de servicios activo seleccionado; se muestran todos los ejercicios.' : `Servicios activos del ejercicio vigente ${currentYear}.`}>
+    <Figures items={[[currentYear === null ? 'Servicios activos' : `Servicios activos · ${currentYear}`, summary.active], ['Servicios inactivos', summary.inactive]]} />
+    <CountBars title="Servicios activos por categoría" rows={summary.byCategory} />
   </ReportBlock>;
 }
 

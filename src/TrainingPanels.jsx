@@ -194,6 +194,13 @@ function CATEGORY_GROUPS(columns) {
 
 const euros = (value) => formatCurrency(value);
 const LIVE_NOTE = 'Las cifras de certificaciones salen en vivo de «Certificaciones por talento» y las del plan, de «Plan de formación» (por año de la fecha de inicio). Los objetivos, el caso de negocio y la inversión son los guardados en la estrategia.';
+const normalizedStrategyData = (value) => {
+  if (Array.isArray(value)) return value.map(normalizedStrategyData);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalizedStrategyData(value[key])]));
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') { const clean = value.trim(); return clean && /^-?\d+(\.\d+)?$/.test(clean) ? Number(clean) : clean; }
+  return value;
+};
 
 /** A strategy figure; when it has a destination it is a real button, not a styled div. */
 function Metric({ label, value, hint, tone = '', onClick }) {
@@ -214,8 +221,13 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
   const strategy = collection.records.find((record) => record.year === year) || null;
   const save = async (payload) => {
     try {
-      if (editing?.id) await updateOperationRecord('training-strategies', editing.id, payload);
-      else await createOperationRecord('training-strategies', payload);
+      if (editing?.id) {
+        if (JSON.stringify(normalizedStrategyData(editing)) === JSON.stringify(normalizedStrategyData({ ...editing, ...payload }))) {
+          setEditing(null);
+          return;
+        }
+        await updateOperationRecord('training-strategies', editing.id, payload);
+      } else await createOperationRecord('training-strategies', payload);
       onNotice?.(editing?.id ? 'Se guardaron los cambios de la estrategia.' : editing?.duplicated ? `Estrategia duplicada en el año ${payload.year}.` : `Se creó la estrategia ${payload.year}.`);
       setSelectedYear(Number(payload.year));
       collection.reload();

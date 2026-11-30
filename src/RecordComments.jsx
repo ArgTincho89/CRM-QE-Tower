@@ -3,6 +3,7 @@ import { useNotice } from './NoticeContext.jsx';
 import { createComment, deleteComment, listComments, updateComment } from './api.js';
 import { detectMentionQuery, filterMentionCandidates, insertMention, parseMentionSegments } from './mentions.js';
 import { formatNotificationTime } from './notifications.js';
+import { getCommentEditBody, updateIfChanged } from './recordEdits.js';
 
 const COMMENT_MAX_LENGTH = 4000;
 
@@ -182,9 +183,16 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
     if (!editing || editing.saving) return;
     const body = editing.body.trim();
     if (!body) { setError('El comentario no puede estar vacío.'); return; }
+    const current = state.comments.find((comment) => comment.id === editing.id);
     setEditing((current) => ({ ...current, saving: true }));
     try {
-      const { comment } = await updateComment(editing.id, body);
+      const result = await updateIfChanged(current?.body, body, getCommentEditBody, (update) => updateComment(editing.id, update));
+      if (!result.changed) {
+        setEditing(null);
+        setError('');
+        return;
+      }
+      const { comment } = result.result;
       replaceComment(comment);
       setEditing(null);
       setError('');
@@ -205,7 +213,7 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       if (editing?.id === comment.id) setEditing(null);
       setError('');
       onMutation?.();
-      notice('Comentario eliminado.');
+      notice('Comentario eliminado.', 'destructive-success');
     } catch (err) {
       setError(err?.message || 'No se pudo eliminar el comentario.');
       notice(err?.message || 'No se pudo eliminar el comentario.', 'error');

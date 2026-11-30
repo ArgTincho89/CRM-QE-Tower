@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { PEOPLE_TABS, TRAINING_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, VACATIONS_URL, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, isPeopleTab, resolveNavigationTarget } from './navigation.js';
+import { PEOPLE_TABS, REPORT_TABS, TRAINING_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, VACATIONS_URL, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, isPeopleTab, resolveNavigationTarget } from './navigation.js';
 import { createDefaultAdvancedFilters } from './pipelineFilters.js';
 
 describe('sidebar navigation', () => {
@@ -9,7 +9,8 @@ describe('sidebar navigation', () => {
 
   test('operational sections keep home, initiatives and pipeline first and place Proyectos after Acuerdos Marco', () => {
     assert.deepEqual(operations.items.slice(0, 6).map((item) => item.id), ['home', 'initiatives', 'pipeline', 'crossSelling', 'agreements', 'projects']);
-    assert.equal(operations.items.at(-1).id, 'proposals');
+    assert.equal(operations.items.at(-1).id, 'analytics');
+    assert.equal(operations.items.some((item) => item.id === 'proposals'), false);
   });
 
   test('the pipeline entry is labelled "Oportunidades", Cross-selling keeps its stable id, and the account page closes the menu', () => {
@@ -43,8 +44,10 @@ describe('sidebar navigation', () => {
     assert.equal(isMasterDataTab(null), false);
   });
 
-  test('the retired Oportunidades page is no longer in the menu', () => {
+  test('the retired Oportunidades page and hidden Propuestas route are absent from the menu', () => {
     assert.equal(NAV_ITEMS.some((item) => item.id === 'opportunities'), false);
+    assert.equal(NAV_ITEMS.some((item) => item.id === 'proposals'), false);
+    assert.ok(PAGE_ITEMS.some((item) => item.id === 'proposals'));
   });
 });
 
@@ -204,5 +207,12 @@ describe('People and Proyectos pages', () => {
     assert.equal(PEOPLE_TABS.at(-1).id, 'vacations');
     assert.equal(isPeopleTab('vacations'), true);
     assert.deepEqual(TRAINING_TABS.map((tab) => tab.label), ['Catálogo de formación', 'Plan de formación', 'Certificaciones por talento', 'Estrategia de formación']);
+  });
+
+  test('report tabs place Oportunidades after Iniciativas, Proyectos after Acuerdos Marco, and Servicios after Proyectos', () => {
+    const ids = REPORT_TABS.map((tab) => tab.id);
+    assert.equal(ids[ids.indexOf('initiatives') + 1], 'opportunities');
+    assert.equal(ids[ids.indexOf('agreements') + 1], 'projects');
+    assert.equal(ids[ids.indexOf('projects') + 1], 'services');
   });
 });

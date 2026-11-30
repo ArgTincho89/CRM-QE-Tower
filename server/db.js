@@ -197,7 +197,8 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS talents (
        id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
        first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '', second_last_name TEXT NOT NULL DEFAULT '',
-      location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
+       location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
+       level_category TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
      )`,
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_talents_name ON talents(name COLLATE NOCASE)',
@@ -428,6 +429,9 @@ export function applySchema(db) {
   // talent has no towers; otherwise one of its talent_towers rows (enforced by the API).
   const talentColumns = db.prepare('PRAGMA table_info(talents)').all().map((row) => row.name);
   for (const name of ['first_name', 'last_name', 'second_last_name']) {
+    if (!talentColumns.includes(name)) db.exec(`ALTER TABLE talents ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+  }
+  for (const name of ['level_category', 'role']) {
     if (!talentColumns.includes(name)) db.exec(`ALTER TABLE talents ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
   }
   if (!talentColumns.includes('primary_tower_id')) db.exec('ALTER TABLE talents ADD COLUMN primary_tower_id TEXT REFERENCES towers(id)');

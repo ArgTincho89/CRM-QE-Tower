@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { listOperationRecords } from './api.js';
+import { listAllMilestones, listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
   AUTOMATION_STATES, DEFAULT_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_FORM_FIELDS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, DELIVERY_TYPES, NAQ_LEVELS, PROJECT_FORM_FIELDS, PROJECT_PHASES,
@@ -11,6 +11,7 @@ import { WorkspaceLinkList } from './WorkspaceLinks.jsx';
 import { DetailsDialog, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
 import RecordActions from './RecordActions.jsx';
 import RecordComments from './RecordComments.jsx';
+import { deriveNextMilestone } from './recordActions.js';
 
 const EYEBROW = 'PROYECTOS';
 
@@ -32,9 +33,9 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', projectNavigation = null, onNotice, onUnauthorized }) {
+export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadProjectTab());
-  const selectTab = (id) => { setTab(id); saveProjectTab(id); };
+  const selectTab = (id) => { setTab(id); saveProjectTab(id); onTabChange?.(id); };
   useEffect(() => {
     if (!projectNavigation?.tab) return;
     setTab(projectNavigation.tab);
@@ -143,9 +144,25 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
   const [detail, setDetail] = useState(null);
+  const [milestones, setMilestones] = useState([]);
   const actions = useRecordActions('delivery-projects', { reload: collection.reload, onNotice, describe: (row) => row.name, noun: 'el proyecto', eyebrow: EYEBROW });
   const records = collection.records;
   const editing = actions.editing;
+  useEffect(() => {
+    let cancelled = false;
+    listAllMilestones('delivery-projects').then((payload) => { if (!cancelled) setMilestones(Array.isArray(payload?.milestones) ? payload.milestones : []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [collection.records]);
+  const milestoneDate = (projectId) => deriveNextMilestone(milestones.filter((item) => item.projectId === projectId)).date;
+  useEffect(() => {
+    if (!reportFilter?.recordId) {
+      actions.setEditing(null);
+      return;
+    }
+    if (collection.loading) return;
+    const record = records.find((item) => item.id === reportFilter.recordId);
+    if (record) actions.setEditing(record);
+  }, [reportFilter?.recordId, collection.loading, records]);
   const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'description', (row) => (row.links || []).map((link) => link.title)])
     .filter((row) => !reportFilter?.status || (reportFilter.status === 'open' ? row.status !== 'Cerrado' : reportFilter.status === 'none' ? !row.status : row.status === reportFilter.status));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
@@ -159,6 +176,7 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
         { id: 'status', label: 'Estado', value: (row) => row.status, render: (row) => <span className={`status-pill ${row.status === 'Cerrado' ? 'gray' : row.status === 'En pausa' ? 'orange' : 'green'}`}>{row.status}</span> },
         dateColumn('startDate', 'Fecha inicio'), dateColumn('endDate', 'Fecha fin'),
         dateColumn('nextActionDate', 'Fecha próxima acción'),
+        { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'date', value: (row) => milestoneDate(row.id) },
         { id: 'links', label: 'Enlaces', value: (row) => (row.links || []).map((link) => link.title).join(', '), render: (row) => <WorkspaceLinkList links={row.links} /> },
         { id: 'description', label: 'Descripción', value: (row) => row.description, cellClassName: 'cell-truncate-wrap', render: (row) => (row.description ? <span className="cell-truncate" title={row.description}>{row.description}</span> : '—') },
       ]}
@@ -177,6 +195,7 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
         { id: 'startDate', label: 'Fecha inicio', type: 'date' },
         { id: 'endDate', label: 'Fecha fin', type: 'date' },
         { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', hint: 'Aparece en el Calendario. Las acciones pendientes con fecha pueden actualizarla.' },
+        { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'readonly', compute: () => milestoneDate(editing.id), hint: 'Se calcula a partir del hito persistido más próximo.' },
         { id: 'description', label: 'Descripción', type: 'textarea', wide: true },
         { id: 'links', label: 'Enlaces', type: 'links' },
       ]}
@@ -203,6 +222,7 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
       { label: 'Fecha inicio', value: detail.startDate },
       { label: 'Fecha fin', value: detail.endDate },
       { label: 'Fecha próxima acción', value: detail.nextActionDate },
+      { label: 'Fecha próximo hito', value: milestoneDate(detail.id) },
       { label: 'Descripción', value: detail.description },
       { label: 'Enlaces', value: <WorkspaceLinkList links={detail.links} /> },
       { label: 'Creado', value: formatDateTime(detail.createdAt) },

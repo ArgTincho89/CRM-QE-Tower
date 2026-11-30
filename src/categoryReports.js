@@ -7,6 +7,9 @@ import {
   CLOSED_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, NAQ_LEVELS, PLAN_STATUS_DEFAULTS, PROJECT_TYPES, TALENT_PROFILES,
   computeAvailability, isAssignmentActive, talentAvailability,
 } from './people.js';
+import { opportunityTypeBreakdown } from './pipelineMetrics.js';
+import { computePipelineQe } from './pipelineSummary.js';
+import { summarizeOpportunityOutcomes } from './reportMetrics.js';
 
 export const EMPTY_LABEL = 'Sin informar';
 const DAY_MS = 86400000;
@@ -41,6 +44,19 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isIsoDate = (value) => ISO_DATE.test(String(value ?? '').trim());
 const toNumber = (value) => (value === null || value === undefined || value === '' ? 0 : Number(value) || 0);
 const round2 = (value) => Math.round(value * 100) / 100;
+
+/** Active opportunity report metrics and canonical type counts. */
+export function summarizeOpportunityReport(opportunities = []) {
+  const active = (opportunities || []).filter((item) => item && !item.archivedAt && !item.archived);
+  return { active: active.length, outcomes: summarizeOpportunityOutcomes(active), pipelineQe: computePipelineQe(active), byType: opportunityTypeBreakdown(active) };
+}
+
+/** Services are scoped to the selected active/current service year when one is available. */
+export function summarizeServicesReport(services = [], activeYear = null) {
+  const scoped = (services || []).filter((item) => activeYear === null || activeYear === undefined || Number(item.year) === Number(activeYear));
+  const active = scoped.filter((item) => item.active !== false);
+  return { year: activeYear ?? null, active: active.length, inactive: scoped.length - active.length, byCategory: countBy(active, (item) => item.category || item.name, { keepEmpty: false }) };
+}
 
 /**
  * "Iniciativas": non-archived initiatives by stage (Completada included), and the active ones

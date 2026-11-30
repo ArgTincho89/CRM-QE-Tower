@@ -25,3 +25,14 @@ export function monthFilterRange(period) {
   const lastDay = new Date(Date.UTC(Number(match[1]), Number(match[2]), 0)).getUTCDate();
   return { from: `${period}-01`, to: `${period}-${String(lastDay).padStart(2, '0')}` };
 }
+
+/** Guard the monthly report renderer against incomplete or malformed API/snapshot payloads. */
+export function isMonthlyReportEntryValid(entry) {
+  const report = entry?.report;
+  if (!report || !Array.isArray(report.initiatives?.worked) || !Array.isArray(report.initiatives?.created)
+    || !Array.isArray(report.initiatives?.completed) || !Array.isArray(report.opportunities?.created?.items)
+    || !Array.isArray(report.opportunities?.created?.byType) || !report.opportunities?.results
+    || !Array.isArray(report.pipeline?.opportunityIds) || !Array.isArray(report.agreements?.created)
+    || !Array.isArray(report.agreements?.endingSoon) || !Array.isArray(report.topClients)) return false;
+  return opportunityOutcomes.every((outcome) => Array.isArray(report.opportunities.results[outcome.id]?.items));
+}

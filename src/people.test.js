@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  buildActivityMatrix, composeTalentName, computeAssignmentTotals, describeMatrixCell, filterRecords, mergeOptions, overAllocatedTalents, parseTestingScope,
+  assignmentCapacityExceeded, assignmentPeakAllocation, assignmentPeakTotals, buildActivityMatrix, composeTalentName, computeAssignmentTotals, describeMatrixCell, filterRecords, mergeOptions, overAllocatedTalents, parseTestingScope,
   safeExternalUrl, skillLevelLabel, syncPrimaryTower, validateAssignmentForm, validateCourseForm, validatePlanForm, validateProjectForm, validateSkillForm,
-  validateTalentCreateForm, validateTalentForm, TALENT_PROFILES, PERFORMANCE_STATUSES, parseTalentProfiles, isAssignmentActive, computeAvailability,
+  validateTalentCreateForm, validateTalentForm, TALENT_PROFILES, TALENT_LEVEL_CATEGORIES, TALENT_ROLES, PERFORMANCE_STATUSES, parseTalentProfiles, isAssignmentActive, computeAvailability,
   talentAvailability, isAvailable, assignmentProjectLabel, configuredCareerLevels, validateActivityForm, validatePerformanceForm, validatePerformanceCreateForm,
   performanceYears, complianceIndex, complianceTone, groupPerformanceReviews,
 } from './people.js';
@@ -53,6 +53,39 @@ describe('assignment totals', () => {
 
   test('flags only talents above 100 %', () => {
     assert.deepEqual(overAllocatedTalents(assignments), [{ talentId: 't1', talentName: 'Ana Prueba', total: 112.5 }]);
+  });
+
+  test('measures peak concurrent allocation across inclusive dates, not historical totals', () => {
+    const rows = [
+      { talentId: 't1', percentage: 60, startDate: '2026-01-01', endDate: '2026-01-10' },
+      { talentId: 't1', percentage: 40, startDate: '2026-01-10', endDate: '2026-01-20' },
+      { talentId: 't1', percentage: 100, startDate: '2026-01-21', endDate: '2026-01-30' },
+      { talentId: 't1', percentage: 100, startDate: '2025-01-01', endDate: '2025-12-31' },
+      { talentId: 't1', percentage: 100, completedDate: '2026-01-01' },
+    ];
+    assert.equal(assignmentPeakAllocation(rows, 't1'), 100);
+    assert.equal(assignmentPeakTotals(rows).get('t1'), 100);
+  });
+
+  test('capacity checks enforce open-ended overlaps, reject 100.01 %, and exclude the edited row', () => {
+    const openAssignment = { id: 'AS-1', talentId: 't1', percentage: 60, endDate: '2026-01-10' };
+    assert.equal(assignmentCapacityExceeded([openAssignment], { talentId: 't1', percentage: 41, startDate: '2026-01-10' }), true);
+    assert.equal(assignmentCapacityExceeded([], { talentId: 't1', percentage: '100,01' }), true);
+    assert.equal(assignmentCapacityExceeded([{ ...openAssignment, endDate: '' }], { talentId: 't1', percentage: '40,001' }), true);
+    assert.equal(assignmentCapacityExceeded([openAssignment], { talentId: 't2', percentage: 100 }), false);
+    assert.equal(assignmentCapacityExceeded([openAssignment], { id: 'AS-1', talentId: 't1', percentage: 100 }, 'AS-1'), false);
+  });
+
+  test('capacity advisory rejects moving or reopening a completed assignment into an overlap', () => {
+    const rows = [
+      { id: 'AS-1', talentId: 't1', percentage: 60, startDate: '2026-01-01', endDate: '2026-01-10' },
+      { id: 'AS-2', talentId: 't1', percentage: 50, startDate: '2026-01-11', endDate: '2026-01-20' },
+      { id: 'AS-3', talentId: 't1', percentage: 60, startDate: '2026-01-01', endDate: '2026-01-10', completedDate: '2026-01-11' },
+    ];
+    assert.equal(assignmentCapacityExceeded(rows, { ...rows[1], startDate: '2026-01-10' }, 'AS-2'), true);
+    assert.equal(assignmentCapacityExceeded(rows, { ...rows[2], completedDate: '' }, 'AS-3'), true);
+    assert.equal(validateAssignmentForm({ talentId: 't1', percentage: 60, startDate: '2026-01-01', endDate: '2026-01-10', assignments: rows }).percentage,
+      'La asignación supera el 100 % de dedicación en fechas coincidentes.');
   });
 });
 
@@ -126,7 +159,8 @@ describe('talent create form', () => {
   });
 
   test('requires first name, first surname and second surname, then applies the talent rules', () => {
-    assert.deepEqual(Object.keys(validateTalentCreateForm({})), ['firstName', 'lastName', 'secondLastName']);
+    assert.deepEqual(Object.keys(validateTalentCreateForm({})), ['firstName', 'lastName']);
+    assert.deepEqual(validateTalentCreateForm({ firstName: 'Ana', lastName: 'Pérez', secondLastName: '' }), {});
     assert.deepEqual(Object.keys(validateTalentCreateForm({ firstName: 'Ana', lastName: 'Pérez', secondLastName: 'Gómez', towerIds: ['t1', 't2'] })), ['primaryTowerId']);
     assert.deepEqual(validateTalentCreateForm({ firstName: 'Ana', lastName: 'Pérez', secondLastName: 'Gómez', towerIds: ['t1'], primaryTowerId: 't1' }), {});
   });
@@ -134,7 +168,10 @@ describe('talent create form', () => {
 
 describe('talent profiles', () => {
   test('reads arrays, JSON strings and legacy single values in catalog order', () => {
-    assert.deepEqual(TALENT_PROFILES, ['Funcional', 'No funcional', 'Automatización']);
+    assert.deepEqual(TALENT_PROFILES, ['Funcional', 'No funcional', 'Automatización', 'IA']);
+    assert.deepEqual(parseTalentProfiles('IA'), ['IA']);
+    assert.deepEqual(TALENT_LEVEL_CATEGORIES, ['L0 Trainee', 'L1 Rookie', 'L2 Professional', 'L3 Senior Professional', 'L4 Lead', 'L5 Associate Manager', 'L5 Specialist', 'L6 Senior Associate Manager', 'L6 Senior Specialist', 'L7 Manager', 'L8 Senior Manager', 'L9 Director', 'L10 Managing Director']);
+    assert.deepEqual(TALENT_ROLES, ['Designer', 'Software Engineer', 'QA', 'Analyst (Cybersecurity)', 'IT Technician', 'Technician', 'Quality', 'Platform / Capability', 'FinOps', 'Consultant', 'Learning Assistant', 'Learning Technician', 'Content Technician', 'Business Analyst', 'Sales', 'Pre-sales', 'Team Lead', 'Architect', 'Governance', 'Product Manager', 'Project Manager', 'Service Manager', 'Delivery Manager', 'Innovation Lead', 'Head', 'Division Director', 'LoB Director', 'Area Director']);
     assert.deepEqual(parseTalentProfiles('Ambos'), ['Funcional', 'No funcional']);
     assert.deepEqual(parseTalentProfiles('No funcional'), ['No funcional']);
     assert.deepEqual(parseTalentProfiles('["Automatización","Funcional","Funcional"]'), ['Funcional', 'Automatización']);
@@ -164,6 +201,7 @@ describe('availability', () => {
       { talentId: 'c', percentage: 70, endDate: '2026-10-31' },
       { talentId: 'd', percentage: 80 },
       { talentId: 'd', percentage: 30 },
+      { talentId: 'a', percentage: 90, completedDate: '2026-11-01' },
     ], today);
     assert.equal(talentAvailability(availability, 'a'), 47.5);
     assert.equal(talentAvailability(availability, 'b'), 0);
