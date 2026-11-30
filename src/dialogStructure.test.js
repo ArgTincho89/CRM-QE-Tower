@@ -19,6 +19,18 @@ test('table action buttons keep intrinsic sizing and wrap within scrollable tabl
   assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
 });
 
+test('initiative table actions stay on one line and use a content-sized cell inside the scroll wrapper', () => {
+  const css = read('./styles.css');
+  assert.match(css, /\.initiative-table td\.master-actions\s*\{[^}]*width:\s*1%;[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.initiative-table \.master-actions\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*gap:\s*4px/);
+  assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
+});
+
+test('record dialog multi-select normalizes both field-option shapes', () => {
+  const ui = read('./OperationsUi.jsx');
+  assert.match(ui, /options=\{normalizeMultiSelectOptions\(optionsOf\(field\)\)\}/);
+});
+
 test('initiative opportunities can be unlinked only after confirmation and stay in the initiative list until success', () => {
   const app = read('./App.jsx');
   const unlink = app.slice(app.indexOf('const unlinkOpportunity = async (item)'), app.indexOf('return <ResizableDialog kind="initiative"'));

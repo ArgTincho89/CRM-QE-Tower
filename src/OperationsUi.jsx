@@ -3,6 +3,7 @@ import { useNotice } from './NoticeContext.jsx';
 import DataTable from './DataTable.jsx';
 import { WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import MultiSelect from './MultiSelect.jsx';
+import { normalizeMultiSelectOptions } from './multiSelect.js';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
@@ -201,7 +202,7 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
           if (field.type === 'checkbox') return <div key={field.id} className={`form-field ops-checkbox-field${field.wide ? ' wide' : ''}${fieldErrors.errors[field.id] ? ' has-error' : ''}`}><label className="ops-check"><input type="checkbox" checked={Boolean(values[field.id])} aria-invalid={fieldErrors.errors[field.id] ? 'true' : undefined} onChange={(event) => setValue(field, event.target.checked)} disabled={saving} /> {field.label}</label>{field.hint && <span className="field-hint">{field.hint}</span>}<FieldError form={fieldErrors} field={field.id} /></div>;
           if (field.type === 'multiselect') {
             return <MultiSelect key={field.id} className={`form-field wide ops-multiselect${field.required ? ' required' : ''}`} legend={field.label} hint={field.hint}
-              options={optionsOf(field).map((option) => ({ id: optionValue(option), name: optionLabel(option), active: typeof option === 'object' ? option.active : undefined }))}
+              options={normalizeMultiSelectOptions(optionsOf(field))}
               selected={values[field.id] || []} onChange={(next) => setValue(field, next)} disabled={saving}
               invalid={Boolean(fieldErrors.errors[field.id])} errorId={fieldErrors.errorId(field.id)}><FieldError form={fieldErrors} field={field.id} /></MultiSelect>;
           }

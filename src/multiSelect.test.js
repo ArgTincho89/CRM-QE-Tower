@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { clampActiveIndex, edgeEnabledIndex, filterOptions, isAssignable, nextEnabledIndex, reduceDropdownKey, removeSelection, selectedOptions, toggleSelection } from './multiSelect.js';
+import { clampActiveIndex, edgeEnabledIndex, filterOptions, isAssignable, nextEnabledIndex, normalizeMultiSelectOptions, reduceDropdownKey, removeSelection, selectedOptions, toggleSelection } from './multiSelect.js';
 
 const options = [
   { id: 'a', name: 'Automatización', active: true },
@@ -9,6 +9,26 @@ const options = [
 ];
 
 describe('multiSelect helpers', () => {
+  test('normalizes both option shapes to actual IDs and names while preserving assignment constraints', () => {
+    const normalized = normalizeMultiSelectOptions([
+      { value: 'legacy-id', label: 'Legacy service', active: true },
+      { id: 'current-id', name: 'Current service', active: true },
+      { id: 'historical-id', name: 'Historical service', assignable: false },
+      { value: 'disabled-id', label: 'Disabled service', disabled: true },
+    ]);
+
+    assert.deepEqual(normalized, [
+      { id: 'legacy-id', name: 'Legacy service', active: true, assignable: undefined },
+      { id: 'current-id', name: 'Current service', active: true, assignable: undefined },
+      { id: 'historical-id', name: 'Historical service', active: undefined, assignable: false },
+      { id: 'disabled-id', name: 'Disabled service', active: undefined, assignable: false },
+    ]);
+    assert.deepEqual(toggleSelection([], normalized[0]), ['legacy-id']);
+    assert.deepEqual(toggleSelection(['legacy-id'], normalized[1]), ['legacy-id', 'current-id']);
+    assert.deepEqual(toggleSelection(['legacy-id', 'current-id'], normalized[0]), ['current-id']);
+    assert.deepEqual(toggleSelection([], normalized[2]), []);
+  });
+
   test('filterOptions is accent and case insensitive and empty query returns all', () => {
     assert.deepEqual(filterOptions(options, 'AUTOMATIZACION').map((o) => o.id), ['a']);
     assert.equal(filterOptions(options, '  ').length, 3);

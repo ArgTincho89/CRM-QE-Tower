@@ -2,6 +2,21 @@ function normalize(text) {
   return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
+/** Accepts native MultiSelect options and the shared `{ value, label }` field option shape. */
+export function normalizeMultiSelectOptions(options = []) {
+  return options.map((option) => {
+    if (option && typeof option === 'object') {
+      return {
+        id: String(option.value ?? option.id),
+        name: option.label ?? option.name,
+        active: option.active,
+        assignable: option.assignable ?? (option.disabled === true ? false : undefined),
+      };
+    }
+    return { id: String(option), name: String(option) };
+  });
+}
+
 /** Options matching the search text (accent- and case-insensitive). Empty query returns all. */
 export function filterOptions(options, query) {
   const needle = normalize(query);
