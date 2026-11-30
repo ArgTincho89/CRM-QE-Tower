@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ALL_YEARS, NO_DATE_YEAR, addMonths, buildCertificationMatrix, certificationExpiry, certificationLevel, certificationRecommendation, coursePlanDefaults,
-  courseSelectOptions, effectiveCertificationStatus, filterPlanByYear, investmentSummary, matchCourseByName, matchTalentByName, planYearOptions,
-  planYearSummary, strategyTargets, summarizeCertifications, validityLabel,
+  ALL_YEARS, CERTIFICATION_STATUS_PLACEHOLDER, NO_DATE_YEAR, addMonths, buildCertificationMatrix, certificationExpiry, certificationLevel,
+  certificationMatchesFilters, certificationRecommendation, coursePlanDefaults, courseSelectOptions, effectiveCertificationStatus, filterPlanByYear,
+  investmentSummary, matchCourseByName, matchTalentByName, nextFreeStrategyYear, planYearOptions, planYearSummary, strategyTargets,
+  summarizeCertifications, validityLabel,
 } from './training.js';
 
 // Synthetic data only.
@@ -119,8 +120,10 @@ test('certification summary and strategy targets compare live counts with stored
   assert.deepEqual(summary.byCategory.find((item) => item.category === 'Foundation'), { category: 'Foundation', obtained: 2, pending: 0 });
   const targets = strategyTargets({ categoryTargets: [{ category: 'Foundation', target: 5 }, { category: 'Seguridad', target: 2 }] }, summary);
   assert.deepEqual(targets.map((row) => [row.category, row.actual, row.target, row.gap]), [
-    ['Foundation', 2, 5, 3], ['Core Advanced', 0, null, null], ['ISTQB Specialist', 0, null, null], ['Extras', 1, null, null], ['Seguridad', 0, 2, 2],
+    ['Foundation', 2, 5, -3], ['Core Advanced', 0, null, null], ['ISTQB Specialist', 0, null, null], ['Extras', 1, null, null], ['Seguridad', 0, 2, -2],
   ]);
+  const shortfall = strategyTargets({ categoryTargets: [{ category: 'Foundation', target: 19 }] }, { byCategory: [{ category: 'Foundation', obtained: 15 }] });
+  assert.equal(shortfall[0].gap, -4, 'gap is current minus target, so a shortfall is negative');
 });
 
 test('investment amounts multiply unit price by vouchers; plan year summary counts rows and hours', () => {
@@ -134,8 +137,10 @@ test('investment amounts multiply unit price by vouchers; plan year summary coun
 test('certification and strategy forms validate required fields, years and numbers', async () => {
   const { CERTIFICATION_FORM_FIELDS, validateCertificationForm, validateStrategyForm } = await import('./training.js');
   assert.ok(CERTIFICATION_FORM_FIELDS.includes('renewalDate'));
-  assert.deepEqual(Object.keys(validateCertificationForm({ talentId: '', courseId: '', obtainedYear: '1999' })), ['talentId', 'courseId', 'obtainedYear']);
-  assert.deepEqual(validateCertificationForm({ talentId: 't', courseId: 'c', obtainedYear: '' }), {});
+  assert.ok(!CERTIFICATION_FORM_FIELDS.includes('obtainedYear'), 'the legacy year field is no longer editable');
+  assert.deepEqual(Object.keys(validateCertificationForm({ talentId: '', courseId: '', renewalDate: '2026-02-30' })), ['talentId', 'courseId', 'renewalDate']);
+  assert.deepEqual(validateCertificationForm({ talentId: 't', courseId: 'c', obtainedYear: '1999' }), {}, 'obtainedYear is ignored');
+  assert.deepEqual(validateCertificationForm({ talentId: 't', courseId: 'c' }), {});
   assert.equal(validateCertificationForm({ talentId: 't', courseId: 'c', renewalDate: '2026-11-30' }).renewalDate, undefined);
   assert.equal(validateCertificationForm({ talentId: 't', courseId: 'c', renewalDate: '2026-02-30' }).renewalDate, 'La fecha de renovación debe ser válida (AAAA-MM-DD).');
   assert.equal(validateStrategyForm({ year: '2026' }, { usedYears: [2026] }).year, 'Ya existe una estrategia para ese año.');
@@ -145,4 +150,26 @@ test('certification and strategy forms validate required fields, years and numbe
     categoryTargets: [{ category: 'Foundation', target: '-1' }],
     businessCase: [{ concept: '', detail: '' }],
   })).sort(), ['categoryTargets.0.target', 'investmentLines.0.line', 'investmentLines.1.vouchers']);
+});
+
+test('the certification status placeholder explains that no status is selected', () => {
+  assert.equal(CERTIFICATION_STATUS_PLACEHOLDER, 'Sin seleccionar');
+  assert.notEqual(CERTIFICATION_STATUS_PLACEHOLDER, 'Obtenida');
+});
+
+test('certification filters match effective status, category and talent', () => {
+  const course = { id: 'f', istqbCategory: 'Foundation', validityMonths: 12 };
+  const record = { talentId: 't1', courseId: 'f', status: 'Obtenida', obtainedDate: '2026-01-01' };
+  assert.equal(certificationMatchesFilters(record, course, { status: 'Obtenida', category: 'Foundation', talentId: 't1' }, '2026-02-01'), true);
+  assert.equal(certificationMatchesFilters(record, course, { status: 'Pendiente' }, '2026-02-01'), false);
+  assert.equal(certificationMatchesFilters(record, course, { category: 'Core Advanced' }, '2026-02-01'), false);
+  assert.equal(certificationMatchesFilters(record, course, { talentId: 't2' }, '2026-02-01'), false);
+  assert.equal(certificationMatchesFilters({ ...record, obtainedDate: '2020-01-01' }, course, { status: 'Caducada' }, '2026-01-01'), true);
+});
+
+test('strategy duplication takes the first free year after the original', () => {
+  assert.equal(nextFreeStrategyYear([2026, 2027], 2027), 2028);
+  assert.equal(nextFreeStrategyYear(['2027', 2028, 2029], 2027), 2030);
+  assert.equal(nextFreeStrategyYear([2100], 2100), null);
+  assert.equal(nextFreeStrategyYear([], undefined), 2000);
 });

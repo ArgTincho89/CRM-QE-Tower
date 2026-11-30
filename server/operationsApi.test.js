@@ -368,13 +368,16 @@ describe('People and Proyectos API', () => {
     const badLink = await call('POST', '/api/delivery-projects', { name: 'Proyecto X', clientId: client.id, links: [{ title: 'Mal', url: 'javascript:alert(1)' }] });
     assert.equal(badLink.status, 400);
 
+    const badDeliveryType = await call('POST', '/api/delivery-projects', { name: 'Proyecto X', clientId: client.id, deliveryType: 'Externo' });
+    assert.equal(badDeliveryType.body.error.field, 'deliveryType');
     const created = await call('POST', '/api/delivery-projects', {
-      name: 'Proyecto Ficticio', clientId: client.id, towerId: tower.id, talentId: talent.id, nextMilestone: 'Go live', nextMilestoneDate: '2026-09-01',
+      name: 'Proyecto Ficticio', clientId: client.id, towerId: tower.id, talentId: talent.id, deliveryType: 'Otra LOB',
       nextActionDate: '2026-08-15', links: [{ title: 'Carpeta', url: 'https://example.com/carpeta' }],
     });
     assert.equal(created.status, 201);
     const record = created.body.record;
     assert.equal(record.status, 'Planificado');
+    assert.equal(record.deliveryType, 'Otra LOB');
     assert.equal(record.clientName, 'Cliente Proyecto');
     assert.equal(record.towerName, 'Tower Proyecto');
     assert.equal(record.talentName, 'Talento Proyecto');
@@ -390,6 +393,21 @@ describe('People and Proyectos API', () => {
     const list = await call('GET', '/api/delivery-projects');
     assert.equal(list.body.records.find((item) => item.id === record.id).name, 'Proyecto Ficticio');
 
+    const milestone = (await call('POST', `/api/delivery-projects/${record.id}/milestones`, { title: 'Go live', dueDate: '2026-09-01' })).body.milestone;
+    assert.equal(milestone.projectId, record.id);
+    assert.equal(milestone.dueDate, '2026-09-01');
+    assert.equal((await call('GET', `/api/delivery-projects/${record.id}/milestones`)).body.milestones.length, 1);
+    assert.equal((await call('GET', '/api/project-milestones')).body.milestones[0].title, 'Go live');
+    const note = await call('POST', `/api/delivery-projects/${record.id}/actions`, { text: 'Reunión de kick-off', kind: 'note' });
+    assert.equal(note.status, 201);
+    const action = await call('POST', `/api/delivery-projects/${record.id}/actions`, { text: 'Preparar despliegue', dueDate: '2026-08-20', milestoneId: milestone.id });
+    assert.equal(action.body.action.milestoneId, milestone.id);
+    assert.equal(action.body.action.milestoneTitle, 'Go live');
+    assert.equal(action.body.nextActionDate, '2026-08-20');
+    assert.equal((await call('PATCH', `/api/delivery-projects/${record.id}`, { nextActionDate: '2030-01-01' })).body.record.nextActionDate, '2026-08-20');
+    await call('DELETE', `/api/milestones/${milestone.id}`);
+    assert.equal((await call('GET', `/api/delivery-projects/${record.id}/actions`)).body.actions.find((item) => item.id === action.body.action.id).milestoneId, '');
+
     const blockedClient = await call('DELETE', `/api/clients/${client.id}`);
     assert.equal(blockedClient.status, 409);
     assert.match(blockedClient.body.error.message, /1 proyecto/);
@@ -400,6 +418,8 @@ describe('People and Proyectos API', () => {
     await call('PATCH', `/api/delivery-projects/${record.id}`, { links: [{ title: 'Otra', url: 'https://example.com/otra' }] });
     assert.equal((await call('DELETE', `/api/delivery-projects/${record.id}`)).status, 200);
     assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM workspace_links WHERE entity_type = 'delivery_project' AND entity_id = ?").get(record.id).count, 0);
+    assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM project_milestones WHERE project_id = ?').get(record.id).count, 0);
+    assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = 'delivery_project' AND entity_id = ?").get(record.id).count, 0);
     assert.equal((await call('DELETE', `/api/clients/${client.id}`)).status, 200);
   });
 
@@ -495,6 +515,40 @@ describe('People and Proyectos API', () => {
     assert.equal((await call('DELETE', `/api/talents/${talent.id}`)).status, 200);
   });
 
+  test('assignments and certifications persist a reversible completion date without changing status', async () => {
+    const talent = (await call('POST', '/api/talents', { name: 'Talento Finalización' })).body.record;
+    const course = (await call('POST', '/api/training-catalog', { name: 'Cert Finalización' })).body.record;
+    const assignment = (await call('POST', '/api/assignments', { talentId: talent.id, percentage: 30, endDate: '2026-11-30' })).body.record;
+    assert.equal(assignment.completedDate, '');
+    const finished = await call('PATCH', `/api/assignments/${assignment.id}`, { completedDate: '2026-11-20' });
+    assert.equal(finished.status, 200);
+    assert.equal(finished.body.record.completedDate, '2026-11-20');
+    assert.equal(finished.body.record.endDate, '2026-11-30', 'a partial PATCH keeps the other fields');
+    const reopened = await call('PATCH', `/api/assignments/${assignment.id}`, { completedDate: '' });
+    assert.equal(reopened.body.record.completedDate, '');
+    const badDate = await call('PATCH', `/api/assignments/${assignment.id}`, { completedDate: '2026-02-30' });
+    assert.equal(badDate.status, 400);
+    assert.equal(badDate.body.error.field, 'completedDate');
+
+    const certification = (await call('POST', '/api/talent-certifications', { talentId: talent.id, courseId: course.id, renewalDate: '2026-12-31' })).body.record;
+    assert.equal(certification.completedDate, '');
+    const certified = await call('PATCH', `/api/talent-certifications/${certification.id}`, { completedDate: '2026-11-20' });
+    assert.equal(certified.status, 200);
+    assert.equal(certified.body.record.completedDate, '2026-11-20');
+    assert.equal(certified.body.record.renewalDate, '2026-12-31');
+    assert.equal(certified.body.record.status, certification.status, 'completion is independent of the certification status');
+    const certBadDate = await call('PATCH', `/api/talent-certifications/${certification.id}`, { completedDate: '31/12/2026' });
+    assert.equal(certBadDate.status, 400);
+    assert.equal(certBadDate.body.error.field, 'completedDate');
+    const certReopened = await call('PATCH', `/api/talent-certifications/${certification.id}`, { completedDate: '' });
+    assert.equal(certReopened.body.record.completedDate, '');
+
+    assert.equal((await call('DELETE', `/api/assignments/${assignment.id}`)).status, 200);
+    assert.equal((await call('DELETE', `/api/talent-certifications/${certification.id}`)).status, 200);
+    assert.equal((await call('DELETE', `/api/training-catalog/${course.id}`)).status, 200);
+    assert.equal((await call('DELETE', `/api/talents/${talent.id}`)).status, 200);
+  });
+
   test('performance reviews create several objectives at once and block deleting the talent', async () => {
     const talent = (await call('POST', '/api/talents', { name: 'Talento Review' })).body.record;
     const empty = await call('POST', '/api/performance-reviews', { talentId: talent.id, year: 2026, objectives: [] });
@@ -515,11 +569,12 @@ describe('People and Proyectos API', () => {
     assert.equal(created.body.records[0].talentName, 'Talento Review');
     assert.equal(created.body.records[0].year, 2026);
 
-    const done = await call('PATCH', `/api/performance-reviews/${created.body.records[0].id}`, { status: 'Cumplido' });
+    const today = new Date().toISOString().slice(0, 10);
+    const done = await call('PATCH', `/api/performance-reviews/${created.body.records[0].id}`, { status: 'Cumplido', resultDate: '1999-01-01' });
     assert.equal(done.body.record.status, 'Cumplido');
+    assert.equal(done.body.record.resultDate, today);
     assert.equal((await call('PATCH', `/api/performance-reviews/${created.body.records[0].id}`, { status: 'Quizá' })).body.error.field, 'status');
 
-    const today = new Date().toISOString().slice(0, 10);
     const objectiveId = created.body.records[0].id;
     const failed = await call('PATCH', `/api/performance-reviews/${objectiveId}`, {
       status: 'No cumplido', resultComment: '  Sin certificación  ', resultDate: '1999-01-01',
@@ -552,5 +607,13 @@ describe('People and Proyectos API', () => {
     assert.equal(batchFailed.status, 201);
     assert.equal(batchFailed.body.records[0].resultComment, 'Sin disponibilidad');
     assert.equal(batchFailed.body.records[0].resultDate, today);
+
+    const objectiveId2 = batchFailed.body.records[0].id;
+    const reviewAction = await call('POST', `/api/performance-reviews/${objectiveId2}/actions`, { text: 'Revisar evidencia', dueDate: '2026-12-01' });
+    assert.equal(reviewAction.status, 201);
+    assert.equal(reviewAction.body.nextActionDate, '2026-12-01');
+    await call('POST', `/api/performance-reviews/${objectiveId2}/actions`, { text: 'Nota de seguimiento', kind: 'note' });
+    assert.equal((await call('DELETE', `/api/performance-reviews/${objectiveId2}`)).status, 200);
+    assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = 'performance_review' AND entity_id = ?").get(objectiveId2).count, 0);
   });
 });

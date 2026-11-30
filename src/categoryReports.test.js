@@ -25,7 +25,7 @@ test('initiative report counts stages of non-archived ones and categories of act
   assert.equal(summary.active, 2);
   assert.equal(summary.completed, 1);
   assert.deepEqual(summary.byStage.map((row) => [row.label, row.count]), [['Pendiente', 1], ['En curso', 1], ['En seguimiento', 0], ['Completada', 1]]);
-  assert.equal(summary.byCategory.find((row) => row.label === 'Venta cruzada').count, 1);
+  assert.equal(summary.byCategory.find((row) => row.label === 'Cross-selling').count, 1);
   assert.equal(summary.byCategory.at(-1).label, EMPTY_LABEL);
   assert.deepEqual(summary.byPriority.map((row) => row.count), [1, 1, 0]);
   assert.deepEqual(summary.byStatus.map((row) => [row.label, row.count]), [['Activa', 1], ['Pausada', 1], ['Descartada', 0]]);

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useNotice } from './NoticeContext.jsx';
 import { createComment, deleteComment, listComments, updateComment } from './api.js';
 import { detectMentionQuery, filterMentionCandidates, insertMention, parseMentionSegments } from './mentions.js';
 import { formatNotificationTime } from './notifications.js';
@@ -111,7 +112,9 @@ function MentionTextarea({ value, onChange, onSubmit, users, excludeId, label, p
  * `kind` is the API collection ('opportunities', 'initiatives' or 'agreements'); without `id`
  * (unsaved record) only a hint is shown.
  */
-export default function RecordComments({ kind, id, users = [], currentUserId = '', focus = false, onMutation }) {
+export default function RecordComments({ kind, id, users = [], currentUserId = '', focus = false, onMutation, onNotice }) {
+  const globalNotice = useNotice();
+  const notice = onNotice || globalNotice;
   const sectionRef = useRef(null);
   const titleId = useId();
   const [state, setState] = useState({ status: 'loading', comments: [], error: '' });
@@ -166,8 +169,10 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       setError('');
       setNow(new Date());
       onMutation?.();
+      notice('Comentario publicado.');
     } catch (err) {
       setError(err?.message || 'No se pudo publicar el comentario.');
+      notice(err?.message || 'No se pudo publicar el comentario.', 'error');
     } finally {
       setPosting(false);
     }
@@ -184,9 +189,11 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       setEditing(null);
       setError('');
       onMutation?.();
+      notice('Comentario actualizado.');
     } catch (err) {
       setEditing((current) => (current ? { ...current, saving: false } : current));
       setError(err?.message || 'No se pudo guardar el comentario.');
+      notice(err?.message || 'No se pudo guardar el comentario.', 'error');
     }
   };
 
@@ -198,8 +205,10 @@ export default function RecordComments({ kind, id, users = [], currentUserId = '
       if (editing?.id === comment.id) setEditing(null);
       setError('');
       onMutation?.();
+      notice('Comentario eliminado.');
     } catch (err) {
       setError(err?.message || 'No se pudo eliminar el comentario.');
+      notice(err?.message || 'No se pudo eliminar el comentario.', 'error');
     }
   };
 

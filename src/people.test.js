@@ -5,7 +5,7 @@ import {
   safeExternalUrl, skillLevelLabel, syncPrimaryTower, validateAssignmentForm, validateCourseForm, validatePlanForm, validateProjectForm, validateSkillForm,
   validateTalentCreateForm, validateTalentForm, TALENT_PROFILES, PERFORMANCE_STATUSES, parseTalentProfiles, isAssignmentActive, computeAvailability,
   talentAvailability, isAvailable, assignmentProjectLabel, configuredCareerLevels, validateActivityForm, validatePerformanceForm, validatePerformanceCreateForm,
-  performanceYears,
+  performanceYears, complianceIndex, complianceTone, groupPerformanceReviews,
 } from './people.js';
 
 describe('main tower', () => {
@@ -230,5 +230,29 @@ describe('performance review', () => {
   test('filter years include the current year and every stored one, newest first', () => {
     assert.deepEqual(performanceYears([{ year: 2024 }, { year: 2027 }, { year: 2024 }, { year: null }], 2026), [2027, 2026, 2024]);
     assert.deepEqual(performanceYears([], 2026), [2026]);
+  });
+
+  test('the compliance index is a rounded percentage with red, orange and green tones', () => {
+    assert.equal(complianceIndex([]), 0);
+    assert.equal(complianceIndex([{ status: 'Cumplido' }, { status: 'No cumplido' }, { status: 'Pendiente' }]), 33);
+    assert.equal(complianceTone(0), 'red');
+    assert.equal(complianceTone(74), 'red');
+    assert.equal(complianceTone(75), 'orange');
+    assert.equal(complianceTone(99), 'orange');
+    assert.equal(complianceTone(100), 'green');
+  });
+
+  test('review rows group objectives by person and year, newest first', () => {
+    const groups = groupPerformanceReviews([
+      { id: 'o1', talentId: 't1', talentName: 'Ana', year: 2026, status: 'Cumplido', createdAt: '2026-01-01' },
+      { id: 'o2', talentId: 't1', talentName: 'Ana', year: 2026, status: 'No cumplido', createdAt: '2026-01-02' },
+      { id: 'o3', talentId: 't2', talentName: 'Beto', year: 2027, status: 'Cumplido', createdAt: '2027-01-01' },
+    ]);
+    assert.equal(groups.length, 2);
+    assert.deepEqual(groups.map((group) => [group.talentName, group.year, group.objectives.length, group.complianceIndex, group.tone]), [
+      ['Beto', 2027, 1, 100, 'green'],
+      ['Ana', 2026, 2, 50, 'red'],
+    ]);
+    assert.deepEqual(groups[1].objectives.map((objective) => objective.id), ['o1', 'o2']);
   });
 });

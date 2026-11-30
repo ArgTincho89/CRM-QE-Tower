@@ -18,15 +18,18 @@ describe('notifications', () => {
     assert.equal(buildMentionMessage({ ...base, entityType: 'initiative', entityId: 'IN-000001' }), 'Ada Lovelace te mencionó en la Iniciativa IN-000001: Plataforma QA');
     assert.equal(buildMentionMessage({ ...base, entityType: 'opportunity', entityId: 'OP-000002' }), 'Ada Lovelace te mencionó en la Oportunidad OP-000002: Plataforma QA');
     assert.equal(buildMentionMessage({ ...base, entityType: 'agreement', entityId: 'AM-000003' }), 'Ada Lovelace te mencionó en el Acuerdo Marco AM-000003: Plataforma QA');
+    assert.equal(buildMentionMessage({ ...base, entityType: 'delivery_project', entityId: 'PR-000004' }), 'Ada Lovelace te mencionó en el Proyecto PR-000004: Plataforma QA');
     assert.throws(() => buildMentionMessage({ ...base, entityType: 'clients', entityId: 'c-1' }), /Unknown notification entity type/);
   });
 
   test('entity nouns and target pages', () => {
     assert.equal(notificationEntityNoun('agreement'), 'el Acuerdo Marco');
+    assert.equal(notificationEntityNoun('delivery_project'), 'el Proyecto');
     assert.equal(notificationEntityNoun('x'), '');
     assert.equal(notificationTargetPage('opportunity'), 'pipeline');
     assert.equal(notificationTargetPage('initiative'), 'initiatives');
     assert.equal(notificationTargetPage('agreement'), 'agreements');
+    assert.equal(notificationTargetPage('delivery_project'), 'projects');
     assert.equal(notificationTargetPage('x'), null);
   });
 

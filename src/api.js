@@ -89,6 +89,7 @@ export const deleteService = (id) => request(`/services/${encodeURIComponent(id)
 export const listServiceYears = () => request('/service-years');
 export const createServiceYear = (body) => request('/service-years', { method: 'POST', body });
 // Removes the year only while it has no services; otherwise the server answers 409.
+export const deleteServiceYear = (year) => request(`/service-years/${encodeURIComponent(year)}`, { method: 'DELETE' });
 export const listLobs = () => request('/lobs');
 export const createLob = (body) => request('/lobs', { method: 'POST', body });
 export const updateLob = (id, body) => request(`/lobs/${encodeURIComponent(id)}`, { method: 'PATCH', body });
@@ -120,9 +121,11 @@ export const createAction = (type, id, body) => request(`/${type}/${encodeURICom
 export const listScheduledActions = () => request('/actions');
 export const updateAction = (id, body) => request(`/actions/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const deleteAction = (id) => request(`/actions/${encodeURIComponent(id)}`, { method: 'DELETE' });
-export const listMilestones = (id) => request(`/opportunities/${encodeURIComponent(id)}/milestones`);
-export const listAllMilestones = () => request('/opportunity-milestones');
-export const createMilestone = (id, body) => request(`/opportunities/${encodeURIComponent(id)}/milestones`, { method: 'POST', body });
+const MILESTONE_PATHS = { opportunities: 'opportunities', 'delivery-projects': 'delivery-projects' };
+const milestonePath = (type) => MILESTONE_PATHS[type] || MILESTONE_PATHS.opportunities;
+export const listMilestones = (type, id) => request(`/${milestonePath(type)}/${encodeURIComponent(id)}/milestones`);
+export const listAllMilestones = (type = 'opportunities') => request(type === 'delivery-projects' ? '/project-milestones' : '/opportunity-milestones');
+export const createMilestone = (type, id, body) => request(`/${milestonePath(type)}/${encodeURIComponent(id)}/milestones`, { method: 'POST', body });
 export const updateMilestone = (id, body) => request(`/milestones/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const deleteMilestone = (id) => request(`/milestones/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const createActionComment = (id, body) => request(`/actions/${encodeURIComponent(id)}/comments`, { method: 'POST', body });

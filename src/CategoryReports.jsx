@@ -1,49 +1,74 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { listOperationRecords } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
-import { summarizeAgreementReport, summarizeInitiativeReport, summarizePeopleReport, summarizeProjectReport, summarizeTrainingReport } from './categoryReports.js';
+import { EMPTY_LABEL, summarizeAgreementReport, summarizeInitiativeReport, summarizePeopleReport, summarizeProjectReport, summarizeTrainingReport } from './categoryReports.js';
+import { INITIATIVE_STATUS_FILTERS } from './initiatives.js';
 import { formatCurrency } from './money.js';
+import { ALL_YEARS, availableYears } from './pipelineMetrics.js';
+import { savePeopleTab, saveProjectTab, saveTrainingTab } from './preferences.js';
+import { monthFilterRange } from './reportMetrics.js';
 import { formatNumber, useCollection } from './OperationsUi.jsx';
 
 /** Category tabs of "Informes": read-only summaries computed in the browser from existing data. */
 
+/** Clickable figure: `items` are `[label, value, detail?, onClick?]`. */
 function Figures({ items }) {
-  return <div className="report-figures">{items.map(([label, value, detail]) => <div key={label}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>)}</div>;
+  return <div className="report-figures">{items.map(([label, value, detail, onClick]) => {
+    const content = <><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</>;
+    return onClick
+      ? <button type="button" className="report-figure-button" key={label} onClick={onClick} aria-label={`${label}: ${value}${detail ? `. ${detail}` : ''}. Ver el detalle`}>{content}</button>
+      : <div key={label}>{content}</div>;
+  })}</div>;
 }
 
-/** Horizontal bars of `[{ label, count }]`. */
-function CountBars({ title, rows, empty = 'Sin datos.' }) {
+/** Horizontal bars of `[{ label, count }]`; `onRowClick`, when supplied, makes every row a button. */
+function CountBars({ title, rows, empty = 'Sin datos.', onRowClick }) {
   const max = Math.max(1, ...rows.map((row) => row.count));
   return <div className="panel-card">
     <h3>{title}</h3>
     {rows.length === 0
       ? <p className="report-empty">{empty}</p>
-      : <div className="bar-chart bar-chart-wide">{rows.map((row) => <div className="bar-row" key={row.label}>
-        <span>{row.label}</span>
-        <div className="bar-track" aria-hidden="true"><i style={{ width: `${row.count === 0 ? 0 : Math.max(5, (row.count / max) * 100)}%` }} /></div>
-        <strong>{row.count}</strong>
-      </div>)}</div>}
+      : <div className="bar-chart bar-chart-wide">{rows.map((row) => {
+        const content = <><span>{row.label}</span><div className="bar-track" aria-hidden="true"><i style={{ width: `${row.count === 0 ? 0 : Math.max(5, (row.count / max) * 100)}%` }} /></div><strong>{row.count}</strong></>;
+        return onRowClick
+          ? <button type="button" className="bar-row report-bar-row" key={row.label} onClick={() => onRowClick(row)} aria-label={`${title}: ${row.label}, ${row.count}. Ver el detalle`}>{content}</button>
+          : <div className="bar-row" key={row.label}>{content}</div>;
+      })}</div>}
   </div>;
 }
 
-function Table({ caption, headers, rows, empty = 'Sin registros.' }) {
+/** `onRowClick` turns the first cell of each row into an accessible link to the underlying list. */
+function Table({ caption, headers, rows, empty = 'Sin registros.', onRowClick }) {
   return <div className="report-table-wrap">
     <table className="report-table">
       <caption>{caption}</caption>
       <thead><tr>{headers.map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
       <tbody>
-        {rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}
+        {rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => (
+          onRowClick && cellIndex === 0
+            ? <td key={cellIndex}><button type="button" className="report-cell-link" onClick={() => onRowClick(row)} aria-label={`${caption}: ${cell ?? ''}. Ver el detalle`}>{cell}</button></td>
+            : <td key={cellIndex}>{cell}</td>
+        ))}</tr>)}
         {rows.length === 0 && <tr><td colSpan={headers.length} className="report-empty">{empty}</td></tr>}
       </tbody>
     </table>
   </div>;
 }
 
-function ReportBlock({ id, title, description, children }) {
+function ReportBlock({ id, title, description, controls, children }) {
   return <section className="report-block" aria-labelledby={id}>
-    <div className="report-block-heading"><div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div></div>
+    <div className="report-block-heading"><div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div>{controls && <div className="report-controls no-print">{controls}</div>}</div>
     {children}
   </section>;
+}
+
+/** Builds a navigation action; `prepare` persists the destination tab before leaving the report. */
+function openPage(onNavigate, pageId, options = {}, prepare = null) {
+  if (!onNavigate) return null;
+  return () => {
+    prepare?.();
+    onNavigate(pageId, options);
+  };
 }
 
 /** Loading / error state of the collections a report needs; null when every one is ready. */
@@ -56,79 +81,120 @@ function loadState(collections) {
 
 const hours = (value) => formatNumber(value, { suffix: ' h' }) || '0 h';
 
-export function InitiativesReport({ initiatives }) {
+export function InitiativesReport({ initiatives, onNavigate }) {
   const summary = useMemo(() => summarizeInitiativeReport(initiatives), [initiatives]);
+  const openInitiatives = (options = {}) => openPage(onNavigate, 'initiatives', options);
+  const byStatus = (label) => {
+    const option = INITIATIVE_STATUS_FILTERS.find((item) => item.label === label);
+    return option && option.id !== 'all' ? openInitiatives({ statusFilter: option.id }) : null;
+  };
+  // Stage and lifecycle (active/completed) cards have no equivalent filter on the destination:
+  // they stay non-clickable rather than opening an unfiltered list under a filtered label.
+  const bySearch = (label) => (label && label !== EMPTY_LABEL && onNavigate ? openInitiatives({ query: label }) : null);
   return <ReportBlock id="report-initiatives-title" title="Iniciativas" description="Iniciativas no archivadas. Categoría, prioridad y estado operativo cuentan solo las activas (sin completadas).">
-    <Figures items={[['Iniciativas', summary.total], ['Activas', summary.active], ['Completadas', summary.completed]]} />
+    <Figures items={[['Iniciativas', summary.total, '', openInitiatives()], ['Activas', summary.active], ['Completadas', summary.completed]]} />
     <div className="report-columns-2">
       <CountBars title="Por etapa" rows={summary.byStage} />
-      <CountBars title="Por prioridad" rows={summary.byPriority} />
-      <CountBars title="Por categoría" rows={summary.byCategory} />
-      <CountBars title="Por estado operativo" rows={summary.byStatus} />
+      <CountBars title="Por prioridad" rows={summary.byPriority} onRowClick={(row) => bySearch(row.label)} />
+      <CountBars title="Por categoría" rows={summary.byCategory} onRowClick={(row) => bySearch(row.label)} />
+      <CountBars title="Por estado operativo" rows={summary.byStatus} onRowClick={(row) => byStatus(row.label)} />
     </div>
   </ReportBlock>;
 }
 
-export function AgreementsReport({ agreements, clients }) {
+export function AgreementsReport({ agreements, clients, onNavigate }) {
   const today = toLocalIsoDate(new Date());
   const summary = useMemo(() => summarizeAgreementReport(agreements, clients, today), [agreements, clients, today]);
+  const openAgreements = (query = '') => openPage(onNavigate, 'agreements', query ? { query } : {});
   return <ReportBlock id="report-agreements-title" title="Acuerdos Marco" description="Acuerdos marco activos, su reparto por cliente y los que vencen pronto.">
-    <Figures items={[['Activos', summary.active], ['Importe activo', formatCurrency(summary.amount)], [`Vencen en ${summary.horizonDays} días`, summary.upcoming.length], ['Activos ya vencidos', summary.expired, 'Fin de vigencia pasada']]} />
-    <Table caption="Por cliente" headers={['Cliente', 'Acuerdos', 'Importe']} rows={summary.byClient.map((item) => [item.client, item.count, formatCurrency(item.amount)])} />
+    <Figures items={[['Activos', summary.active, '', openAgreements()], ['Importe activo', formatCurrency(summary.amount), '', openAgreements()], [`Vencen en ${summary.horizonDays} días`, summary.upcoming.length, '', openAgreements()], ['Activos ya vencidos', summary.expired, 'Fin de vigencia pasada', openAgreements()]]} />
+    <Table caption="Por cliente" headers={['Cliente', 'Acuerdos', 'Importe']} rows={summary.byClient.map((item) => [item.client, item.count, formatCurrency(item.amount)])} onRowClick={(row) => openAgreements(row[0])} />
     <Table caption={`Próximos fines de vigencia (${summary.horizonDays} días)`} headers={['ID', 'Acuerdo', 'Cliente', 'Fin de vigencia', 'Días', 'Importe']}
-      rows={summary.upcoming.map((item) => [item.id, item.title, item.client, item.endDate, item.daysLeft, formatCurrency(item.amount)])} empty="Ningún acuerdo activo vence en ese plazo." />
+      rows={summary.upcoming.map((item) => [item.id, item.title, item.client, item.endDate, item.daysLeft, formatCurrency(item.amount)])} empty="Ningún acuerdo activo vence en ese plazo." onRowClick={(row) => openAgreements(row[0])} />
   </ReportBlock>;
 }
 
-export function PeopleReport({ onUnauthorized }) {
+export function PeopleReport({ onUnauthorized, onNavigate }) {
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const assignments = useCollection(() => listOperationRecords('assignments'), { onUnauthorized });
   const today = toLocalIsoDate(new Date());
   const summary = useMemo(() => summarizePeopleReport(talents.records, assignments.records, today), [talents.records, assignments.records, today]);
   const state = loadState([talents, assignments]);
+  const openPeople = (tab) => openPage(onNavigate, 'talents', {}, () => savePeopleTab(tab));
   return <ReportBlock id="report-people-title" title="Personas" description="Talentos por Tower principal y perfil, disponibilidad de hoy y asignaciones que terminan pronto.">
     {state || <>
-      <Figures items={[['Talentos', summary.total], ['Con disponibilidad', summary.available, 'Al menos 1 % libre hoy'], [`Asignaciones que terminan en ${summary.horizonDays} días`, summary.endingSoon.length]]} />
+      <Figures items={[['Talentos', summary.total, '', openPeople('talentList')], ['Con disponibilidad', summary.available, 'Al menos 1 % libre hoy', openPeople('talentList')], [`Asignaciones que terminan en ${summary.horizonDays} días`, summary.endingSoon.length, '', openPeople('assignments')]]} />
       <div className="report-columns-2">
-        <CountBars title="Por tower principal" rows={summary.byTower} />
-        <CountBars title="Por perfil" rows={summary.byProfile} />
-        <CountBars title="Disponibilidad hoy" rows={summary.availability} />
+        <CountBars title="Por tower principal" rows={summary.byTower} onRowClick={openPeople('talentList')} />
+        <CountBars title="Por perfil" rows={summary.byProfile} onRowClick={openPeople('talentList')} />
+        <CountBars title="Disponibilidad hoy" rows={summary.availability} onRowClick={openPeople('talentList')} />
       </div>
       <Table caption={`Asignaciones que terminan en los próximos ${summary.horizonDays} días`} headers={['Talento', 'Proyecto', '% asignación', 'Fecha fin', 'Días']}
-        rows={summary.endingSoon.map((item) => [item.talentName, item.project, formatNumber(item.percentage, { suffix: ' %' }), item.endDate, item.daysLeft])} empty="Ninguna asignación termina en ese plazo." />
+        rows={summary.endingSoon.map((item) => [item.talentName, item.project, formatNumber(item.percentage, { suffix: ' %' }), item.endDate, item.daysLeft])} empty="Ninguna asignación termina en ese plazo." onRowClick={openPeople('assignments')} />
     </>}
   </ReportBlock>;
 }
 
-export function TrainingReport({ onUnauthorized }) {
+export function TrainingReport({ onUnauthorized, onNavigate }) {
   const plan = useCollection(() => listOperationRecords('training-plan'), { onUnauthorized });
   const summary = useMemo(() => summarizeTrainingReport(plan.records), [plan.records]);
   const state = loadState([plan]);
+  const openPlan = () => openPage(onNavigate, 'talents', {}, () => {
+    savePeopleTab('training');
+    saveTrainingTab('trainingPlan');
+  });
   return <ReportBlock id="report-training-title" title="Formación" description="Plan de formación por estado y por año (fecha de inicio, o la de fin prevista o real si falta).">
     {state || <>
-      <Figures items={[['Filas del plan', summary.total], ['Horas estimadas', hours(summary.estimatedHours)], ['Horas dedicadas', hours(summary.dedicatedHours)]]} />
+      <Figures items={[['Filas del plan', summary.total, '', openPlan()], ['Horas estimadas', hours(summary.estimatedHours), '', openPlan()], ['Horas dedicadas', hours(summary.dedicatedHours), '', openPlan()]]} />
       <div className="report-columns-2">
-        <CountBars title="Por estado" rows={summary.byStatus} />
+        <CountBars title="Por estado" rows={summary.byStatus} onRowClick={openPlan()} />
       </div>
       <Table caption="Por año" headers={['Año', 'Filas', 'Completadas', 'Horas estimadas', 'Horas dedicadas']}
-        rows={summary.byYear.map((item) => [item.label, item.rows, item.completed, hours(item.estimatedHours), hours(item.dedicatedHours)])} />
+        rows={summary.byYear.map((item) => [item.label, item.rows, item.completed, hours(item.estimatedHours), hours(item.dedicatedHours)])} onRowClick={openPlan()} />
     </>}
   </ReportBlock>;
 }
 
-export function ProjectsReport({ onUnauthorized }) {
+const MONTHS = Array.from({ length: 12 }, (_, index) => {
+  const formatter = new Intl.DateTimeFormat('es-ES', { month: 'long', timeZone: 'UTC' });
+  const label = formatter.format(new Date(Date.UTC(2024, index, 1)));
+  return { value: String(index + 1).padStart(2, '0'), label: label.charAt(0).toUpperCase() + label.slice(1) };
+});
+
+export function ProjectsReport({ onUnauthorized, onNavigate, currentYear = new Date().getFullYear() }) {
   const portfolio = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
   const delivery = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
-  const summary = useMemo(() => summarizeProjectReport(portfolio.records, delivery.records), [portfolio.records, delivery.records]);
+  // Start with all years so records without a usable date remain visible until a period is chosen.
+  const [year, setYear] = useState(ALL_YEARS);
+  const [month, setMonth] = useState('all');
+  const years = useMemo(() => availableYears([portfolio.records, delivery.records], currentYear, year), [portfolio.records, delivery.records, currentYear, year]);
+  const range = year === ALL_YEARS || month === 'all' ? null : monthFilterRange(`${year}-${month}`);
+  // The portfolio is dated by creation; delivery projects are dated by the start of the project.
+  const inPeriod = (records, field) => records.filter((item) => {
+    const date = String(item?.[field] ?? '').slice(0, 10);
+    const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
+    if (year === ALL_YEARS) return true;
+    if (!hasDate) return false;
+    if (!date.startsWith(String(year))) return false;
+    return !range || (date >= range.from && date <= range.to);
+  });
+  const portfolioRecords = useMemo(() => inPeriod(portfolio.records, 'createdDate'), [portfolio.records, year, range]);
+  const deliveryRecords = useMemo(() => inPeriod(delivery.records, 'startDate'), [delivery.records, year, range]);
+  const summary = useMemo(() => summarizeProjectReport(portfolioRecords, deliveryRecords), [portfolioRecords, deliveryRecords]);
   const state = loadState([portfolio, delivery]);
-  return <ReportBlock id="report-projects-title" title="Proyectos" description="Cartera NAQ por tipo de proyecto, nivel NAQ y objetivo de delivery; proyectos por estado.">
+  const openProjects = (tab) => openPage(onNavigate, 'projects', {}, () => saveProjectTab(tab));
+  const controls = <>
+    <label className="filter-select"><span>Año</span><select value={String(year)} onChange={(event) => { const next = event.target.value === ALL_YEARS ? ALL_YEARS : Number(event.target.value); setYear(next); if (next === ALL_YEARS) setMonth('all'); }} aria-label="Año de los proyectos"><option value={ALL_YEARS}>Todos los años</option>{years.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select></label>
+    <label className="filter-select"><span>Mes</span><select value={month} disabled={year === ALL_YEARS} onChange={(event) => setMonth(event.target.value)} aria-label="Mes de los proyectos"><option value="all">Todos los meses</option>{MONTHS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+  </>;
+  return <ReportBlock id="report-projects-title" title="Proyectos" description="Cartera NAQ por tipo de proyecto, nivel NAQ y objetivo de delivery; proyectos por estado. La cartera se filtra por fecha de creación y los proyectos de entrega por fecha de inicio." controls={controls}>
     {state || <>
-      <Figures items={[['Aplicaciones NAQ', summary.applications], ['Proyectos', summary.projects], ['Proyectos abiertos', summary.openProjects, 'Sin cerrar']]} />
+      <Figures items={[['Proyectos', summary.projects, '', openProjects('deliveryProjects')], ['Proyectos abiertos', summary.openProjects, 'Sin cerrar', openProjects('deliveryProjects')], ['Aplicaciones NAQ', summary.applications, '', openProjects('naqPortfolio')]]} />
       <div className="report-columns-2">
-        <CountBars title="NAQ por tipo de proyecto" rows={summary.byType} />
-        <CountBars title="NAQ por nivel" rows={summary.byNaq} />
-        <CountBars title="NAQ por objetivo de delivery" rows={summary.byDeliveryTarget} />
-        <CountBars title="Proyectos por estado" rows={summary.byProjectStatus} />
+        <CountBars title="NAQ por tipo de proyecto" rows={summary.byType} onRowClick={openProjects('naqPortfolio')} />
+        <CountBars title="NAQ por nivel" rows={summary.byNaq} onRowClick={openProjects('naqPortfolio')} />
+        <CountBars title="NAQ por objetivo de delivery" rows={summary.byDeliveryTarget} onRowClick={openProjects('naqPortfolio')} />
+        <CountBars title="Proyectos por estado" rows={summary.byProjectStatus} onRowClick={openProjects('deliveryProjects')} />
       </div>
     </>}
   </ReportBlock>;

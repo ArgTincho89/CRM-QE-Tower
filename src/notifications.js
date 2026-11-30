@@ -3,11 +3,12 @@
 /** Entity types that can be assigned to a user and therefore notified. */
 export const NOTIFICATION_ENTITY_TYPES = ['opportunity', 'initiative', 'agreement'];
 
-// Spanish noun with its article: "la Oportunidad", "la Iniciativa", "el Acuerdo Marco".
+// Spanish noun with its article: "la Oportunidad", "la Iniciativa", "el Acuerdo Marco", "el Proyecto".
 const ENTITY_NOUNS = {
   opportunity: 'la Oportunidad',
   initiative: 'la Iniciativa',
   agreement: 'el Acuerdo Marco',
+  delivery_project: 'el Proyecto',
 };
 
 // Page that lists each entity type, used to open the related record from a notification.
@@ -16,9 +17,10 @@ const ENTITY_PAGES = {
   opportunity: 'pipeline',
   initiative: 'initiatives',
   agreement: 'agreements',
+  delivery_project: 'projects',
 };
 
-/** "la Oportunidad" / "la Iniciativa" / "el Acuerdo Marco", or '' for unknown types. */
+/** Spanish noun for a known entity type, or '' for unknown types. */
 export function notificationEntityNoun(entityType) {
   return ENTITY_NOUNS[entityType] || '';
 }

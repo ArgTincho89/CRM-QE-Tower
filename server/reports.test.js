@@ -188,13 +188,8 @@ describe('monthly report', () => {
     assert.deepEqual(report.agreements.endingSoon.map((item) => item.id), ['AM-1']);
   });
 
-  test('activity, top clients and assignments per user', () => {
-    assert.deepEqual(report.activity, [
-      { userName: 'Ada', comments: 0, actions: 0, events: 3, total: 3 },
-      { userName: 'Grace', comments: 1, actions: 1, events: 1, total: 3 },
-    ]);
+  test('top clients by amount', () => {
     assert.deepEqual(report.topClients.map((item) => [item.client, item.amount]), [['Beta', 10000], ['Sin cliente', 2000], ['Acme', 1000]]);
-    assert.deepEqual(report.assignments, [{ userName: 'Grace', count: 2 }, { userName: 'Ada', count: 1 }]);
   });
 });
 

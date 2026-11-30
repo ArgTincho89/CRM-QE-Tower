@@ -4,9 +4,10 @@ import { parseSpanishNumber } from './csv.js';
 import { withTransaction } from './db.js';
 import { HttpError, readJson, sendJson } from './http.js';
 import {
-  CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, PERFORMANCE_RESULT_COMMENT_MAX, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES,
+  CAREER_LEVELS, DEFAULT_DELIVERY_PROJECT_STATUS, DEFAULT_PERFORMANCE_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TYPES, PERFORMANCE_RESULT_COMMENT_MAX, PERFORMANCE_STATUSES, TALENT_CATEGORIES, TALENT_PROFILES,
   normalizeDeliveryTarget, normalizeNaq, parseTalentProfiles, parseTestingScope,
 } from '../src/people.js';
+import { earliestPendingDueDate } from '../src/recordActions.js';
 import { CERTIFICATION_STATUSES, DEFAULT_CERTIFICATION_STATUS } from '../src/training.js';
 import { deleteWorkspaceLinks, loadWorkspaceLinks, loadWorkspaceLinksByEntity, parseWorkspaceLinks, replaceWorkspaceLinks, sameWorkspaceLinks } from './workspaceLinks.js';
 
@@ -438,6 +439,8 @@ const RESOURCES = {
       ['percentage', number('percentage', '% asignación', { min: 0, max: 100, required: true })],
       ['start_date', date('startDate', 'Fecha inicio')],
       ['end_date', date('endDate', 'Fecha fin')],
+      // Reversible completion marker; independent of the optional start/end dates.
+      ['completed_date', date('completedDate', 'Fecha de finalización')],
     ],
     validate(db, values) {
       if (values.start_date && values.end_date && values.end_date < values.start_date) {
@@ -468,17 +471,18 @@ const RESOURCES = {
       ['notes', text('notes', 'Notas', { max: 2000 })],
     ],
     /**
-     * Stamps the result date on the transition into "No cumplido" (also on create) and keeps it
-     * otherwise. The client cannot set it: a submitted resultDate is overwritten here.
+     * Stamps the result date on the transition into a terminal status ("Cumplido" or
+     * "No cumplido", also on create) and keeps it otherwise. The client cannot set it.
      */
     validate(db, values, id, _relations, _body, now) {
       if (!values.status) values.status = DEFAULT_PERFORMANCE_STATUS;
+      const terminal = values.status === 'Cumplido' || values.status === 'No cumplido';
       if (id) {
         const stored = db.prepare('SELECT status, result_date FROM performance_reviews WHERE id = ?').get(id);
         values.result_date = stored?.result_date ?? '';
-        if (values.status === 'No cumplido' && stored?.status !== 'No cumplido') values.result_date = serverDate(now);
+        if (terminal && (stored?.status !== values.status || !values.result_date)) values.result_date = serverDate(now);
       } else {
-        values.result_date = values.status === 'No cumplido' ? serverDate(now) : '';
+        values.result_date = terminal ? serverDate(now) : '';
       }
     },
     // A create body may carry `objectives: [{ objective, status?, linkTitle?, linkUrl?, notes? }]`
@@ -486,6 +490,8 @@ const RESOURCES = {
     batchKey: 'objectives',
     batchLabel: 'Objetivo',
     batchSharedKeys: ['talentId', 'year'],
+    // Notes and actions belong to this objective, even when it is deleted from a grouped row.
+    ownedEntityType: 'performance_review',
     deleteChecks: [],
     describe: (row) => row.objective,
   },
@@ -538,6 +544,8 @@ const RESOURCES = {
       ['status', oneOf('status', 'Estado', CERTIFICATION_STATUSES)],
       ['obtained_date', date('obtainedDate', 'Fecha de obtención')],
       ['renewal_date', date('renewalDate', 'Fecha de renovación')],
+      // Separate from `status`: finishing a renewal does not introduce a new status value.
+      ['completed_date', date('completedDate', 'Fecha de finalización')],
       ['obtained_year', number('obtainedYear', 'Año', { min: 2000, max: 2100, integer: true })],
       ['notes', text('notes', 'Notas', { max: 2000 })],
     ],
@@ -670,22 +678,29 @@ const RESOURCES = {
       ['client_id', reference('clientId', 'Cliente', 'clients', { required: true })],
       ['tower_id', reference('towerId', 'Tower', 'towers')],
       ['talent_id', reference('talentId', 'Responsable', 'talents')],
+      ['delivery_type', oneOf('deliveryType', 'Tipo de delivery', DELIVERY_TYPES)],
       ['status', oneOf('status', 'Estado', DELIVERY_PROJECT_STATUSES)],
       ['start_date', date('startDate', 'Fecha inicio')],
       ['end_date', date('endDate', 'Fecha fin')],
       ['description', text('description', 'Descripción', { max: 4000 })],
-      ['next_milestone_date', date('nextMilestoneDate', 'Fecha próximo hito')],
-      ['next_milestone', text('nextMilestone', 'Próximo hito', { max: 500 })],
       ['next_action_date', date('nextActionDate', 'Fecha próxima acción')],
     ],
-    validate(db, values) {
+    validate(db, values, id, _relations, body) {
       if (!values.status) values.status = DEFAULT_DELIVERY_PROJECT_STATUS;
       if (values.start_date && values.end_date && values.end_date < values.start_date) {
         throw validationError('La fecha fin no puede ser anterior a la fecha inicio.', 'endDate');
       }
+      // While a pending dated action exists, its earliest due date wins over stale form values.
+      if (id && Object.hasOwn(body || {}, 'nextActionDate')) {
+        const rows = db.prepare("SELECT due_date FROM record_actions WHERE entity_type = 'delivery_project' AND entity_id = ? AND kind = 'action' AND status = 'pending'").all(id);
+        const derived = earliestPendingDueDate(rows.map((row) => ({ kind: 'action', status: 'pending', dueDate: row.due_date })));
+        if (derived) values.next_action_date = derived;
+      }
     },
     // "Enlaces": the shared Workspace links (workspace_links.entity_type).
     linkEntityType: 'delivery_project',
+    // Notes, actions, milestones and comments belong only to this project.
+    ownedEntityType: 'delivery_project',
     deleteChecks: [],
     describe: (row) => row.name,
   },
@@ -845,6 +860,14 @@ function deleteResource(ctx, req, res, resource, rawId) {
     const { links, message } = collectDeleteLinks(ctx.db, resource, row);
     if (links.length > 0) throw new HttpError(409, `${resource.entityType}_in_use`, message);
     ctx.db.prepare('DELETE FROM entity_events WHERE entity_type = ? AND entity_id = ?').run(resource.entityType, id);
+    if (resource.ownedEntityType) {
+      const type = resource.ownedEntityType;
+      ctx.db.prepare('DELETE FROM record_action_comments WHERE action_id IN (SELECT id FROM record_actions WHERE entity_type = ? AND entity_id = ?)').run(type, id);
+      ctx.db.prepare('DELETE FROM record_actions WHERE entity_type = ? AND entity_id = ?').run(type, id);
+      ctx.db.prepare('DELETE FROM project_milestones WHERE project_id = ?').run(id);
+      ctx.db.prepare('DELETE FROM entity_comments WHERE entity_type = ? AND entity_id = ?').run(type, id);
+      ctx.db.prepare('DELETE FROM notifications WHERE entity_type = ? AND entity_id = ?').run(type, id);
+    }
     for (const rel of resource.relations || []) rel.remove(ctx.db, id);
     if (resource.linkEntityType) deleteWorkspaceLinks(ctx.db, resource.linkEntityType, id);
     ctx.db.prepare(`DELETE FROM ${resource.table} WHERE id = ?`).run(id);

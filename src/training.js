@@ -10,6 +10,8 @@ export const CERTIFICATION_CATEGORIES = ['Foundation', 'Core Advanced', 'ISTQB S
 export const OTHER_CERTIFICATION_CATEGORY = 'Otras';
 export const CERTIFICATION_STATUSES = ['Obtenida', 'Pendiente'];
 export const DEFAULT_CERTIFICATION_STATUS = CERTIFICATION_STATUSES[0];
+/** Select placeholder: it does not store a status, so the server default still applies. */
+export const CERTIFICATION_STATUS_PLACEHOLDER = 'Sin seleccionar';
 /** Status shown (never stored) for an obtained certification whose validity has ended. */
 export const EXPIRED_CERTIFICATION_STATUS = 'Caducada';
 /** "Tipos" value of the catalog's training courses (as opposed to certifications). */
@@ -200,6 +202,20 @@ export function certificationCategory(course) {
   return known || OTHER_CERTIFICATION_CATEGORY;
 }
 
+/**
+ * True when a certification record satisfies the selected talent, category and effective status
+ * filters. Empty filters match everything; an empty value in a status filter means "Todos".
+ */
+export function certificationMatchesFilters(record, course, filters = {}, today = '') {
+  const talentId = String(filters.talentId ?? '').trim();
+  const category = String(filters.category ?? '').trim();
+  const status = String(filters.status ?? '').trim();
+  if (talentId && String(record?.talentId ?? '') !== talentId) return false;
+  if (category && certificationCategory(course || { istqbCategory: record?.courseCategory }) !== category) return false;
+  if (status && effectiveCertificationStatus(record, course, today) !== status) return false;
+  return true;
+}
+
 /** "Nivel actual" of a talent (sheet "04. Roadmap Certificaciones"). */
 export function certificationLevel(counts) {
   if ((counts['Core Advanced'] || 0) >= 2) return 'Advanced+';
@@ -285,7 +301,8 @@ export function investmentSummary(lines = []) {
 
 /**
  * "Actual vs objetivo" rows: one per CERTIFICATION_CATEGORIES category plus any other stored
- * target, `{ category, actual, target, gap }` (target null when not set; gap = max(target - actual, 0)).
+ * target, `{ category, actual, target, gap }` (target null when not set; gap = actual - target, so a
+ * negative gap is a shortfall and a positive gap is a surplus).
  */
 export function strategyTargets(strategy, summary) {
   const targets = new Map((strategy?.categoryTargets || []).map((item) => [String(item.category), item.target]));
@@ -295,7 +312,7 @@ export function strategyTargets(strategy, summary) {
     const raw = targets.get(category);
     const target = raw === null || raw === undefined || raw === '' || !Number.isFinite(Number(raw)) ? null : Number(raw);
     const current = actual.get(category) || 0;
-    return { category, actual: current, target, gap: target === null ? null : Math.max(target - current, 0) };
+    return { category, actual: current, target, gap: target === null ? null : current - target };
   });
 }
 
@@ -330,15 +347,14 @@ const toNumber = (value) => {
   return /^-?\d+(\.\d+)?$/.test(normalized) ? Number(normalized) : NaN;
 };
 
-export const CERTIFICATION_FORM_FIELDS = ['talentId', 'courseId', 'status', 'obtainedDate', 'renewalDate', 'obtainedYear', 'notes'];
+export const CERTIFICATION_FORM_FIELDS = ['talentId', 'courseId', 'status', 'obtainedDate', 'renewalDate', 'completedDate', 'notes'];
 
 export function validateCertificationForm(form) {
   const errors = {};
   if (blank(form.talentId)) errors.talentId = 'Selecciona el talento.';
   if (blank(form.courseId)) errors.courseId = 'Selecciona la certificación del catálogo.';
   if (!blank(form.renewalDate) && !isIsoDate(form.renewalDate)) errors.renewalDate = 'La fecha de renovación debe ser válida (AAAA-MM-DD).';
-  const year = toNumber(form.obtainedYear);
-  if (year !== null && (!Number.isInteger(year) || year < 2000 || year > 2100)) errors.obtainedYear = 'El año debe ser un número entero entre 2000 y 2100.';
+  if (!blank(form.completedDate) && !isIsoDate(form.completedDate)) errors.completedDate = 'La fecha de finalización debe ser válida (AAAA-MM-DD).';
   return errors;
 }
 
@@ -370,4 +386,15 @@ export function validateStrategyForm(form, { usedYears = [] } = {}) {
   required('categoryTargets', 'category', 'la categoría');
   required('strategicAxes', 'axis', 'el eje');
   return errors;
+}
+
+/**
+ * First year at or after `fromYear` that passes validateStrategyForm's year rules for `usedYears`.
+ * Returns null when every remaining year up to 2100 is taken.
+ */
+export function nextFreeStrategyYear(usedYears = [], fromYear) {
+  let year = Number(fromYear);
+  if (!Number.isInteger(year)) year = 2000;
+  while (year <= 2100 && validateStrategyForm({ year: String(year) }, { usedYears }).year) year += 1;
+  return year <= 2100 ? year : null;
 }

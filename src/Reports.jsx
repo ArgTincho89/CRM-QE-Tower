@@ -7,7 +7,7 @@ import { MISSING_TYPE_BREAKDOWN_ID, availableYears, opportunityTypeBreakdown } f
 import { MISSING_OPPORTUNITY_TYPE_FILTER, OPEN_OUTCOME_FILTER } from './pipelineFilters.js';
 import { computePipelineQe } from './pipelineSummary.js';
 import { monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
-import { REPORT_TABS } from './navigation.js';
+import { REPORT_TABS, resolveNavigationTarget } from './navigation.js';
 import { loadReportTab, saveReportTab } from './preferences.js';
 import { TabStrip } from './OperationsUi.jsx';
 import { AgreementsReport, InitiativesReport, PeopleReport, ProjectsReport, TrainingReport } from './CategoryReports.jsx';
@@ -68,7 +68,6 @@ function MonthlyReportView({ entry }) {
         <h2>{report.label}</h2>
         <p>{entry.live ? `Mes en curso, calculado en vivo el ${formatDateTime(entry.generatedAt)}. Puede cambiar hasta el cierre del mes.` : `Instantánea guardada el ${formatDateTime(entry.generatedAt)}. No cambia aunque cambien los datos.`}</p>
       </div>
-      <button type="button" className="button button-secondary no-print" onClick={() => window.print()}>Imprimir / PDF</button>
     </header>
 
     <section className="report-section">
@@ -118,18 +117,17 @@ function MonthlyReportView({ entry }) {
       <ReportTable caption={`Vencen en los ${report.agreements.horizonDays} días siguientes al cierre del mes`} headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.endingSoon.map((item) => [item.id, item.title, item.client || '—', item.endDate, formatCurrency(item.amount)])} />
     </section>
 
-    <section className="report-section report-columns">
-      <ReportTable caption="Actividad por usuario" headers={['Usuario', 'Comentarios', 'Acciones', 'Eventos de historial', 'Total']} rows={report.activity.map((item) => [item.userName, item.comments, item.actions, item.events, item.total])} />
+    <section className="report-section">
       <ReportTable caption="Principales clientes por importe" headers={['Cliente', 'Oportunidades', 'Importe', 'Importe QE']} rows={report.topClients.map((item) => [item.client, item.count, formatCurrency(item.amount), formatCurrency(item.qeAmount)])} />
-      <ReportTable caption="Asignaciones recibidas por usuario" headers={['Usuario', 'Asignaciones']} rows={report.assignments.map((item) => [item.userName, item.count])} />
     </section>
   </article>;
 }
 
 /**
  * "Informes", one tab per view: clickable summary metrics, the per-month evolution of a year, the
- * monthly report (stored snapshots plus the live current month, printable on its own) and the
- * category summaries (Iniciativas, Acuerdos Marco, People, Formación, Proyectos).
+ * monthly report (stored snapshots plus the live current month) and the category summaries
+ * (Iniciativas, Acuerdos Marco, People, Formación, Proyectos). One shared control prints the
+ * active tab.
  */
 export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], currentYear, onNavigate, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadReportTab());
@@ -183,7 +181,13 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
   })), [towers, activeOpportunities]);
   const maxTowerCount = Math.max(1, ...towerRows.map((item) => item.count));
   const years = availableYears([opportunities, initiatives], currentYear, year);
-  const pipeline = (filters = {}) => () => onNavigate('pipeline', { filters });
+  // Every report link resolves through the same map as the sidebar, so retired ids and unknown
+  // targets cannot leave the app on a page that does not exist.
+  const navigateTo = (pageId, options = {}) => {
+    const target = resolveNavigationTarget(pageId);
+    onNavigate(target.page, options);
+  };
+  const pipeline = (filters = {}) => () => navigateTo('pipeline', { filters });
 
   const months = aggregates.data?.months || [];
   const maxMonthTotal = Math.max(1, ...months.map((month) => month.opportunities.total));
@@ -191,7 +195,10 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
   const totals = aggregates.data?.totals;
 
   return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><div className="reports-page">
-    {tab === 'summary' && <section className="report-block no-print" aria-labelledby="report-summary-title">
+    <div className="report-shell-actions no-print">
+      <button type="button" className="button button-secondary" onClick={() => window.print()}>Imprimir / PDF</button>
+    </div>
+    {tab === 'summary' && <section className="report-block" aria-labelledby="report-summary-title">
       <div className="report-block-heading"><h2 id="report-summary-title">Resumen actual</h2><p>Registros activos del CRM QE. Pulsa una cifra para ver el listado.</p></div>
       <div className="report-metrics">
         <MetricButton label="Oportunidades abiertas" value={outcomes.open} detail="Sin resultado registrado" onClick={pipeline({ outcome: OPEN_OUTCOME_FILTER })} />
@@ -200,8 +207,8 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
         <MetricButton label="Oportunidades descartadas" value={outcomes.discarded} tone="gray" onClick={pipeline({ outcome: 'discarded' })} />
         <MetricButton label="En propuesta" value={activeOpportunities.filter((item) => item.stage === 'proposal').length} tone="amber" detail="Etapa Propuesta / Pliego" onClick={pipeline({ stage: 'proposal' })} />
         <MetricButton label="Pipeline abierto" value={formatCurrency(computePipelineQe(activeOpportunities.filter((item) => !item.outcome)))} tone="green" detail="Oportunidades abiertas" onClick={pipeline({ outcome: OPEN_OUTCOME_FILTER })} />
-        <MetricButton label="Iniciativas activas" value={initiatives.filter(isActiveInitiative).length} tone="teal" detail="Sin completadas ni archivadas" onClick={() => onNavigate('initiatives')} />
-        <MetricButton label="Acuerdos Marco activos" value={agreements.filter((item) => item.status === 'active').length} tone="violet" onClick={() => onNavigate('agreements')} />
+        <MetricButton label="Iniciativas activas" value={initiatives.filter(isActiveInitiative).length} tone="teal" detail="Sin completadas ni archivadas" onClick={() => navigateTo('initiatives')} />
+        <MetricButton label="Acuerdos Marco activos" value={agreements.filter((item) => item.status === 'active').length} tone="violet" onClick={() => navigateTo('agreements')} />
       </div>
       <div className="report-split">
         <div className="panel-card">
@@ -215,10 +222,10 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
       </div>
     </section>}
 
-    {tab === 'monthly' && <section className="report-block no-print" aria-labelledby="report-monthly-title">
+    {tab === 'monthly' && <section className="report-block" aria-labelledby="report-monthly-title">
       <div className="report-block-heading">
         <div><h2 id="report-monthly-title">Evolución mensual</h2><p>Oportunidades por fecha de creación; resultados por fecha estimada de cierre. Pulsa una cifra para ver el listado.</p></div>
-        <div className="report-controls">
+        <div className="report-controls no-print">
           <label className="filter-select"><span>Año</span><select value={String(year)} onChange={(event) => { setYear(Number(event.target.value)); setSelectedMonth('all'); }} aria-label="Año de la evolución mensual">{years.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select></label>
           <label className="filter-select"><span>Mes</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} aria-label="Mes de la evolución mensual"><option value="all">Todos los meses</option>{months.map((month) => <option key={month.period} value={month.period}>{month.label}</option>)}</select></label>
         </div>
@@ -234,7 +241,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
               const range = monthFilterRange(month.period);
               return <tr key={month.period}>
                 <th scope="row">{month.label}</th>
-                <td><CellLink value={month.initiativesWorked} label={`Iniciativas trabajadas en ${month.label}`} onClick={month.initiativesWorked ? () => onNavigate('initiatives') : null} /></td>
+                <td><CellLink value={month.initiativesWorked} label={`Iniciativas trabajadas en ${month.label}`} onClick={month.initiativesWorked ? () => navigateTo('initiatives') : null} /></td>
                 <td><div className="report-bar-cell"><CellLink value={month.opportunities.total} label={`Oportunidades generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to })} /><span className="report-inline-bar" aria-hidden="true"><i style={{ width: `${(month.opportunities.total / maxMonthTotal) * 100}%` }} /></span></div></td>
                 {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={month.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to, opportunityType: typeFilterValue(id) })} /></td>)}
                 {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={month[outcome].count} label={`${label} en ${month.label}`} onClick={pipeline({ outcome, resolutionFrom: range.from, resolutionTo: range.to })} />{month[outcome].count > 0 && <small className="report-cell-amount">{formatCurrency(month[outcome].amount)}</small>}</td>)}
@@ -244,7 +251,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
           </tbody>
           {selectedMonth === 'all' && totals && <tfoot><tr>
             <th scope="row">Total {year}</th>
-            <td><CellLink value={totals.initiativesWorked} label={`Iniciativas trabajadas en ${year}`} onClick={() => onNavigate('initiatives')} /></td>
+            <td><CellLink value={totals.initiativesWorked} label={`Iniciativas trabajadas en ${year}`} onClick={() => navigateTo('initiatives')} /></td>
             <td><CellLink value={totals.opportunities.total} label={`Oportunidades generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31` })} /></td>
             {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={totals.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31`, opportunityType: typeFilterValue(id) })} /></td>)}
             {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={totals[outcome].count} label={`${label} en ${year}`} onClick={pipeline({ outcome, resolutionFrom: `${year}-01-01`, resolutionTo: `${year}-12-31` })} /></td>)}
@@ -266,10 +273,10 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
       {report.status === 'ready' && <MonthlyReportView entry={report.entry} />}
     </section>}
 
-    {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} />}
-    {tab === 'agreements' && <AgreementsReport agreements={agreements} clients={clients} />}
-    {tab === 'people' && <PeopleReport onUnauthorized={onUnauthorized} />}
-    {tab === 'training' && <TrainingReport onUnauthorized={onUnauthorized} />}
-    {tab === 'projects' && <ProjectsReport onUnauthorized={onUnauthorized} />}
+    {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} onNavigate={navigateTo} />}
+    {tab === 'agreements' && <AgreementsReport agreements={agreements} clients={clients} onNavigate={navigateTo} />}
+    {tab === 'people' && <PeopleReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
+    {tab === 'training' && <TrainingReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
+    {tab === 'projects' && <ProjectsReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} currentYear={currentYear} />}
   </div></TabStrip>;
 }

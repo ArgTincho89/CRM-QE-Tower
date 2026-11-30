@@ -25,7 +25,7 @@ export const CALENDAR_EVENT_TYPES = [
 const NEXT_ACTION_TYPES = ['initiative', 'opportunity', 'agreement'];
 
 /** Singular label of each record type that owns actions, for the action event description. */
-const RECORD_TYPE_LABELS = { initiative: 'Iniciativa', opportunity: 'Oportunidad', agreement: 'Acuerdo Marco' };
+const RECORD_TYPE_LABELS = { initiative: 'Iniciativa', opportunity: 'Oportunidad', agreement: 'Acuerdo Marco', delivery_project: 'Proyecto', performance_review: 'Evaluación de desempeño' };
 
 /** Events a month cell shows before collapsing the rest into "+N más". */
 export const MONTH_CELL_EVENT_LIMIT = 3;
@@ -194,24 +194,26 @@ function isClosedOpportunity(item) {
  *   "Acuerdo Marco" type, so one legend checkbox controls both dates.
  * - Dated actions (`actions`: `{ id, text, dueDate, status, entityType, entityId }`) as
  *   "Acción: <texto truncado> — <título del registro>", only when their record shows (see above).
- *   Completed actions appear only when `showCompleted` is enabled.
- *   When an action lands on the same day as its record's next action event, the record event is
- *   dropped: the action event says the same thing and more.
+ *   Completed actions are included by default (they are still real work done on that date);
+ *   `showCompleted = false` hides them. When an action lands on the same day as its record's next
+ *   action event, the record event is dropped: the action event says the same thing and more.
  * - People assignments with an end date ("Fecha fin") as "Fin de asignación: <talento> en
- *   <cliente / tower / LoB>".
+ *   <cliente / tower / LoB>". A `completedDate` marks them done and keeps them out of overdue.
  * - Delivery projects that are not closed (`deliveryProjects`), as "Proyecto" events: one on their
- *   "Fecha próxima acción" and one on their "Fecha próximo hito" with the milestone text.
+ *   "Fecha próxima acción" and one for every dated milestone in "Notas y acciones".
  * - Talent certifications (`certifications`) on their "Fecha de renovación", named after the
- *   catalog certification.
+ *   catalog certification. They carry `entityType`, `talentId` and `certificationId` so a click
+ *   opens that exact certification in edit mode, plus a `completed` flag from `completedDate`.
  *
  * Every event carries an `overdue` flag (date before today and not completed), used for the
  * red outline regardless of its type.
  */
-export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], milestones = [], deliveryProjects = [], certifications = [] } = {}, today = new Date(), showCompleted = false) {
+export function buildCalendarEvents({ initiatives = [], opportunities = [], agreements = [], assignments = [], actions = [], milestones = [], deliveryProjects = [], certifications = [] } = {}, today = new Date(), showCompleted = true) {
   const events = [];
+  const recordTitle = (record) => record.title || record.name || record.id;
   const push = (type, record, date, extra = {}) => {
     if (!parseIsoDate(date)) return;
-    events.push({ key: `${type}:${record.id}`, type, recordId: record.id, title: record.title || '', label: `${record.id} · ${record.title || ''}`, date: String(date).trim(), urgency: 'none', ...extra });
+    events.push({ key: `${type}:${record.id}`, type, recordId: record.id, title: record.title || '', label: `${record.id} · ${recordTitle(record)}`, date: String(date).trim(), urgency: 'none', ...extra });
   };
   // Records whose actions may show, keyed "<entityType>:<id>".
   const visibleRecords = new Map();
@@ -242,45 +244,56 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     const endLabel = `Fin de vigencia: ${item.id} · ${item.title || ''}`;
     push('agreement', item, item.endDate, { key: `agreement:end:${item.id}`, entityType: 'agreement', title: endLabel, label: endLabel, description: endLabel });
   }
+  for (const item of assignments || []) {
+    if (!item) continue;
+    const label = `Fin de asignación: ${item.talentName || 'talento'} en ${assignmentProjectLabel(item)}`;
+    // A finished assignment keeps its event but is struck through and never overdue.
+    push('assignment', item, item.endDate, { title: label, label, description: label, completed: Boolean(item.completedDate) });
+  }
+  for (const item of deliveryProjects || []) {
+    if (!item || item.status === CLOSED_DELIVERY_PROJECT_STATUS) continue;
+    visibleRecords.set(`delivery_project:${item.id}`, item);
+    const name = item.name || '';
+    const actionLabel = `Próxima acción: ${name}`;
+    push('project', item, item.nextActionDate, { key: `project:${item.id}:action`, title: name, label: actionLabel, description: `Proyecto ${name}: próxima acción` });
+  }
+  // Actions and milestones resolve against every record registered above, delivery projects included.
   const actionDays = new Set();
   for (const action of actions || []) {
     if (!action || (!showCompleted && action.status && action.status !== 'pending') || (action.kind && action.kind !== 'action')) continue;
     const record = visibleRecords.get(`${action.entityType}:${action.entityId}`);
     if (!record || !parseIsoDate(action.dueDate)) continue;
     const date = String(action.dueDate).trim();
-    const label = `Acción: ${truncateActionText(action.text)} — ${record.title || record.id}`;
+    const label = `Acción: ${truncateActionText(action.text)} — ${recordTitle(record)}`;
     const milestone = action.milestoneTitle ? ` · Hito: ${action.milestoneTitle}` : '';
-    const description = `Acción: ${String(action.text ?? '').trim()} — ${RECORD_TYPE_LABELS[action.entityType]} ${record.id} · ${record.title || ''}${milestone}`;
+    const description = `Acción: ${String(action.text ?? '').trim()} — ${RECORD_TYPE_LABELS[action.entityType]} ${record.id} · ${recordTitle(record)}${milestone}`;
     events.push({ key: `action:${action.id}`, type: 'action', entityType: action.entityType, recordId: record.id, title: String(action.text ?? ''), label, description, date, urgency: 'none', completed: action.status === 'completed', milestoneId: action.milestoneId || '' });
     if (!action.status || action.status === 'pending') actionDays.add(`${action.entityType}:${record.id}:${date}`);
   }
   for (const milestone of milestones || []) {
-    const record = visibleRecords.get(`opportunity:${milestone.opportunityId}`);
+    const isProject = Boolean(milestone.projectId);
+    const record = visibleRecords.get(`${isProject ? 'delivery_project' : 'opportunity'}:${isProject ? milestone.projectId : milestone.opportunityId}`);
     if (!record || !parseIsoDate(milestone.dueDate)) continue;
     const title = String(milestone.title ?? '').trim();
-    const label = `Hito: ${title || 'Sin descripción'} — ${record.title || record.id}`;
-    events.push({ key: `milestone:${milestone.id}`, type: 'opportunity', entityType: 'opportunity', recordId: record.id, title, label, description: `Oportunidad ${record.id} · ${record.title || ''}: hito ${title || 'sin descripción'}`, date: String(milestone.dueDate ?? '').trim(), urgency: 'none', isMilestone: true });
-  }
-  for (const item of assignments || []) {
-    if (!item) continue;
-    const label = `Fin de asignación: ${item.talentName || 'talento'} en ${assignmentProjectLabel(item)}`;
-    push('assignment', item, item.endDate, { title: label, label, description: label });
-  }
-  for (const item of deliveryProjects || []) {
-    if (!item || item.status === CLOSED_DELIVERY_PROJECT_STATUS) continue;
-    const name = item.name || '';
-    const actionLabel = `Próxima acción: ${name}`;
-    push('project', item, item.nextActionDate, { key: `project:${item.id}:action`, title: name, label: actionLabel, description: `Proyecto ${name}: próxima acción` });
-    const milestone = String(item.nextMilestone ?? '').trim();
-    const milestoneLabel = `Hito: ${milestone || 'sin descripción'} — ${name}`;
-    push('project', item, item.nextMilestoneDate, { key: `project:${item.id}:milestone`, title: name, label: milestoneLabel, description: `Proyecto ${name}: próximo hito${milestone ? ` «${milestone}»` : ''}` });
+    const label = `Hito: ${title || 'Sin descripción'} — ${recordTitle(record)}`;
+    events.push({
+      key: isProject ? `project:milestone:${milestone.id}` : `milestone:${milestone.id}`,
+      type: isProject ? 'project' : 'opportunity', entityType: isProject ? 'delivery_project' : 'opportunity',
+      recordId: record.id, title, label,
+      description: `${isProject ? 'Proyecto' : 'Oportunidad'} ${record.id} · ${recordTitle(record)}: hito ${title || 'sin descripción'}`,
+      date: String(milestone.dueDate ?? '').trim(), urgency: 'none', isMilestone: true,
+    });
   }
   for (const item of certifications || []) {
     if (!item) continue;
     const certification = item.courseName || item.courseId || 'Certificación';
     const talent = item.talentName || 'talento';
     const label = `Renovación: ${certification} — ${talent}`;
-    push('certification', item, item.renewalDate, { title: certification, label, description: `Certificación ${certification} de ${talent}: fecha de renovación` });
+    push('certification', item, item.renewalDate, {
+      title: certification, label, description: `Certificación ${certification} de ${talent}: fecha de renovación`,
+      entityType: 'talent_certification', talentId: item.talentId || '', certificationId: item.id || '',
+      completed: Boolean(item.completedDate), completedDate: item.completedDate || '',
+    });
   }
   const typeOrder = CALENDAR_EVENT_TYPES.map((type) => type.id);
   const todayIso = toLocalIsoDate(today);

@@ -5,11 +5,11 @@ import { FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
 import { formatCurrency } from './money.js';
-import { filterRecords } from './people.js';
+import { filterRecords, mergeOptions } from './people.js';
 import { ColumnChart, PieChart } from './StrategyCharts.jsx';
 import {
-  CERTIFICATION_CATEGORIES, CERTIFICATION_FORM_FIELDS, CERTIFICATION_STATUSES, DEFAULT_CERTIFICATION_STATUS, EXPIRED_CERTIFICATION_STATUS, STRATEGY_FORM_FIELDS,
-  buildCertificationMatrix, certificationCategory, certificationExpiry, effectiveCertificationStatus, expiryLabel, investmentSummary, planYearSummary,
+  CERTIFICATION_CATEGORIES, CERTIFICATION_FORM_FIELDS, CERTIFICATION_STATUSES, CERTIFICATION_STATUS_PLACEHOLDER, EXPIRED_CERTIFICATION_STATUS, STRATEGY_FORM_FIELDS,
+  buildCertificationMatrix, certificationCategory, certificationMatchesFilters, effectiveCertificationStatus, investmentSummary, nextFreeStrategyYear, planYearSummary,
   strategyTargets, summarizeCertifications, validateCertificationForm, validateStrategyForm,
 } from './training.js';
 import { RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
@@ -35,33 +35,62 @@ const certificationOptions = (courses) => [...courses]
   .sort((a, b) => [...CERTIFICATION_CATEGORIES, 'Otras'].indexOf(a.group) - [...CERTIFICATION_CATEGORIES, 'Otras'].indexOf(b.group));
 
 function certificationTitle(cell, columnName) {
-  const { record, status, expiry } = cell;
+  const { record, status } = cell;
   const parts = [`${columnName}: ${status}`];
   if (record.obtainedDate) parts.push(`obtenida el ${record.obtainedDate}`);
-  else if (record.obtainedYear) parts.push(`año ${record.obtainedYear}`);
-  if (expiryLabel(expiry)) parts.push(expiry.kind === 'never' ? 'no expira' : `caduca el ${expiry.date}`);
   if (record.renewalDate) parts.push(`renovación el ${record.renewalDate}`);
   return parts.join(' · ');
 }
 
-export function TalentCertificationsPanel({ collection, courses = [], talents = [], eyebrow, onNotice }) {
+export function TalentCertificationsPanel({ collection, courses = [], talents = [], eyebrow, onNotice, certificationTarget = null, onCertificationTargetHandled, filter = null }) {
   const [view, setView] = useState('matrix');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(filter?.query || '');
+  const [statusFilter, setStatusFilter] = useState(filter?.status || '');
+  const [categoryFilter, setCategoryFilter] = useState(filter?.category || '');
+  const [talentFilter, setTalentFilter] = useState(filter?.talentId || '');
   const today = toLocalIsoDate(new Date());
   const actions = useRecordActions('talent-certifications', { reload: collection.reload, onNotice, eyebrow, describe: (row) => `${row.talentName} · ${row.courseName}`, noun: 'la certificación' });
+  // A calendar click queues the exact certification to edit; consume it once the list has loaded.
+  useEffect(() => {
+    if (!certificationTarget || collection.loading) return;
+    const record = collection.records.find((row) => row.id === certificationTarget.certificationId
+      && (!certificationTarget.talentId || row.talentId === certificationTarget.talentId));
+    if (record) actions.setEditing(record);
+    else onNotice?.('No se encontró la certificación seleccionada en el calendario.', 'error');
+    onCertificationTargetHandled?.();
+  }, [certificationTarget, collection.loading, collection.records, onCertificationTargetHandled, onNotice]);
+  // A strategy card can navigate here with a ready-made filter; the user can then refine it.
+  useEffect(() => {
+    if (!filter) return;
+    setQuery(filter.query || '');
+    setStatusFilter(filter.status || '');
+    setCategoryFilter(filter.category || '');
+    setTalentFilter(filter.talentId || '');
+  }, [filter]);
   const byId = courseById(courses);
-  const records = filterRecords(collection.records, query, ['talentName', 'courseName', 'courseCategory', 'status', 'notes']);
+  const searched = filterRecords(collection.records, query, ['talentName', 'courseName', 'courseCategory', 'status', 'notes']);
+  const records = searched.filter((row) => certificationMatchesFilters(row, byId.get(row.courseId), { status: statusFilter, category: categoryFilter, talentId: talentFilter }, today));
   const matrix = buildCertificationMatrix(records, courses, today);
   const editing = actions.editing;
   const statusOf = (row) => effectiveCertificationStatus(row, byId.get(row.courseId), today);
-  const expiryOf = (row) => certificationExpiry(row, byId.get(row.courseId));
+  const statusOptions = mergeOptions([...CERTIFICATION_STATUSES, EXPIRED_CERTIFICATION_STATUS], collection.records.map((row) => statusOf(row)));
+  const categoryOptions = mergeOptions(CERTIFICATION_CATEGORIES, collection.records.map((row) => certificationCategory(byId.get(row.courseId) || { istqbCategory: row.courseCategory })));
+  const talentOptions = mergeOptions([], collection.records.map((row) => row.talentId))
+    .map((id) => ({ value: id, label: collection.records.find((row) => row.talentId === id)?.talentName || id }));
   const viewSwitch = <div className="ops-view-switch" role="group" aria-label="Vista">
     {[['matrix', 'Matriz'], ['list', 'Listado']].map(([id, label]) => <button key={id} type="button" className={`button button-secondary${view === id ? ' active' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
   </div>;
-  const description = 'Certificaciones del catálogo que tiene (o persigue) cada talento. La caducidad se calcula con la fecha de obtención y la vigencia del catálogo.';
+  const filterControls = <div className="ops-filters" role="group" aria-label="Filtros de certificaciones">
+    <label className="filter-select ops-filter-select"><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">Todos</option>{statusOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+    <label className="filter-select ops-filter-select"><span>Categoría</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="">Todas</option>{categoryOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+    <label className="filter-select ops-filter-select"><span>Talento</span><select value={talentFilter} onChange={(event) => setTalentFilter(event.target.value)}><option value="">Todos</option>{talentOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+    {viewSwitch}
+  </div>;
+  const hasFilters = Boolean(query.trim() || statusFilter || categoryFilter || talentFilter);
+  const description = 'Certificaciones del catálogo que tiene (o persigue) cada talento. El estado se calcula con la fecha de obtención y la vigencia del catálogo.';
   return <>
     {view === 'list'
-      ? <RecordPanel title="Certificaciones por talento" description={description} tableId="people-talent-certifications"
+      ? <RecordPanel title="Certificaciones por talento" description={`${description} Pulsa una fila para editarla.`} tableId="people-talent-certifications"
         columns={[
           { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
           { id: 'courseName', label: 'Certificación', value: (row) => row.courseName, cellClassName: 'ops-wrap' },
@@ -69,14 +98,13 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           { id: 'status', label: 'Estado', value: statusOf, render: (row) => <span className={`status-pill ${STATUS_PILLS[statusOf(row)] || 'gray'}`}>{statusOf(row)}</span> },
           { id: 'obtainedDate', label: 'Fecha de obtención', type: 'date', value: (row) => row.obtainedDate },
           { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: (row) => row.renewalDate },
-          { id: 'obtainedYear', label: 'Año', type: 'number', value: (row) => row.obtainedYear },
-          { id: 'expiry', label: 'Caducidad', value: (row) => expiryLabel(expiryOf(row)), render: (row) => expiryLabel(expiryOf(row)) || '—' },
           { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
         ]}
         rows={records} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar certificaciones"
         createLabel="Nueva certificación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
+        onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar certificación de ${row.talentName}`}
         emptyMessage="Todavía no hay certificaciones registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
-        <div className="ops-filters">{viewSwitch}</div>
+        {filterControls}
       </RecordPanel>
       : <section className="secondary-panel">
         <div className="secondary-panel-heading"><div><h2>Certificaciones por talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{matrix.rows.length} talentos · {records.length} certificaciones</span></div>
@@ -84,7 +112,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           <SearchBox value={query} onChange={setQuery} label="Buscar certificaciones" />
           <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva certificación</button>
         </div>
-        <div className="ops-filters">{viewSwitch}</div>
+        {filterControls}
         <ul className="ops-legend ops-legend-row" aria-label="Leyenda">
           <li><span className="ops-matrix-cell" aria-hidden="true">✅</span> Obtenida</li>
           <li><span className="ops-matrix-cell" aria-hidden="true">⏳</span> Pendiente</li>
@@ -97,7 +125,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
             : collection.error
               ? <div className="board-state"><p>{collection.error}</p><button type="button" className="button button-secondary" onClick={collection.reload}>Reintentar</button></div>
               : matrix.rows.length === 0
-                ? <p className="empty-state">{query.trim() ? 'No hay certificaciones que coincidan con la búsqueda.' : 'Todavía no hay certificaciones registradas.'}</p>
+                ? <p className="empty-state">{hasFilters ? 'No hay certificaciones que coincidan con los filtros.' : 'Todavía no hay certificaciones registradas.'}</p>
                 : <table className="data-table secondary-table ops-matrix cert-matrix">
                   <caption className="sr-only">Certificaciones por talento: una columna por certificación, agrupadas por categoría, y totales por categoría</caption>
                   <thead>
@@ -123,7 +151,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
                       const look = STATUS_CELLS[cell.status] || STATUS_CELLS.Obtenida;
                       const title = certificationTitle(cell, column.name);
                       return <td key={column.id} className="ops-matrix-level"><button type="button" className={`cert-cell ${look.tone}`} title={title} aria-label={`${row.talentName}. ${title}. Editar`}
-                        onClick={() => actions.setEditing(cell.record)}><span aria-hidden="true">{look.symbol}</span>{cell.record.obtainedYear ? <small aria-hidden="true">{cell.record.obtainedYear}</small> : null}</button></td>;
+                        onClick={() => actions.setEditing(cell.record)}><span aria-hidden="true">{look.symbol}</span></button></td>;
                     })}
                     {['Foundation', 'Core Advanced', 'ISTQB Specialist', 'Extras'].map((category) => <td key={category} className="ops-matrix-level">{row.counts[category]}</td>)}
                     <td className="ops-matrix-level">{row.counts.pending}</td>
@@ -137,18 +165,14 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
       fields={[
         { id: 'talentId', label: 'Talento', type: 'select', required: true, wide: true, placeholder: 'Selecciona un talento', options: talents.map((talent) => ({ value: talent.id, label: talent.name })) },
         { id: 'courseId', label: 'Certificación del catálogo', type: 'select', required: true, wide: true, placeholder: 'Selecciona una certificación', options: certificationOptions(courses) },
-        { id: 'status', label: 'Estado', type: 'select', options: CERTIFICATION_STATUSES, placeholder: DEFAULT_CERTIFICATION_STATUS },
+        { id: 'status', label: 'Estado', type: 'select', options: CERTIFICATION_STATUSES, placeholder: CERTIFICATION_STATUS_PLACEHOLDER },
         { id: 'obtainedDate', label: 'Fecha de obtención', type: 'date', hint: 'Opcional. Con ella se calcula la caducidad.' },
         { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', hint: 'Opcional. Se muestra en el calendario.' },
-        { id: 'obtainedYear', label: 'Año', type: 'number', hint: 'Opcional, si solo se conoce el año. La fecha manda.' },
-        { id: 'expiry', label: 'Caducidad', type: 'readonly',
-          compute: (values) => expiryLabel(certificationExpiry({ status: values.status || DEFAULT_CERTIFICATION_STATUS, obtainedDate: values.obtainedDate }, byId.get(values.courseId))),
-          hint: 'Fecha de obtención + vigencia del catálogo («No expira» si el catálogo lo indica).' },
+        { id: 'completedDate', label: 'Fecha de finalización', type: 'date', hint: 'Opcional. Marca la renovación como completada en el calendario.' },
         { id: 'notes', label: 'Notas', type: 'textarea', wide: true },
       ]}
-      initialValues={{ talentId: editing.talentId || '', courseId: editing.courseId || '', status: editing.status || '', obtainedDate: editing.obtainedDate || '', renewalDate: editing.renewalDate || '', obtainedYear: editing.obtainedYear ? String(editing.obtainedYear) : '', notes: editing.notes || '' }}
+      initialValues={{ talentId: editing.talentId || '', courseId: editing.courseId || '', status: editing.status || '', obtainedDate: editing.obtainedDate || '', renewalDate: editing.renewalDate || '', completedDate: editing.completedDate || '', notes: editing.notes || '' }}
       validate={validateCertificationForm} formFields={CERTIFICATION_FORM_FIELDS}
-      toPayload={({ expiry: _expiry, ...values }) => values}
       onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {actions.deleteDialog}
   </>;
@@ -171,11 +195,16 @@ function CATEGORY_GROUPS(columns) {
 const euros = (value) => formatCurrency(value);
 const LIVE_NOTE = 'Las cifras de certificaciones salen en vivo de «Certificaciones por talento» y las del plan, de «Plan de formación» (por año de la fecha de inicio). Los objetivos, el caso de negocio y la inversión son los guardados en la estrategia.';
 
-function Metric({ label, value, hint, tone = '' }) {
-  return <div className={`report-metric strategy-metric${tone ? ` report-metric-${tone}` : ''}`}><span className="report-metric-label">{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</div>;
+/** A strategy figure; when it has a destination it is a real button, not a styled div. */
+function Metric({ label, value, hint, tone = '', onClick }) {
+  const className = `report-metric strategy-metric${onClick ? ' strategy-metric-clickable' : ''}${tone ? ` report-metric-${tone}` : ''}`;
+  const content = <><span className="report-metric-label">{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</>;
+  return onClick
+    ? <button type="button" className={className} onClick={onClick} aria-label={`${label}: ${value}. Ver el detalle`}>{content}</button>
+    : <div className={className}>{content}</div>;
 }
 
-export function TrainingStrategyPanel({ collection, certifications = [], courses = [], plan = [], eyebrow, onNotice }) {
+export function TrainingStrategyPanel({ collection, certifications = [], courses = [], plan = [], eyebrow, onNotice, onOpenCertifications, onOpenTrainingSection }) {
   const currentYear = new Date().getFullYear();
   const years = collection.records.map((record) => record.year).sort((a, b) => b - a);
   const [selectedYear, setSelectedYear] = useState(null);
@@ -186,9 +215,26 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
   const save = async (payload) => {
     if (editing?.id) await updateOperationRecord('training-strategies', editing.id, payload);
     else await createOperationRecord('training-strategies', payload);
-    onNotice(editing?.id ? 'Se guardaron los cambios de la estrategia.' : `Se creó la estrategia ${payload.year}.`);
+    onNotice(editing?.id ? 'Se guardaron los cambios de la estrategia.' : editing?.duplicated ? `Estrategia duplicada en el año ${payload.year}.` : `Se creó la estrategia ${payload.year}.`);
     setSelectedYear(Number(payload.year));
     collection.reload();
+  };
+  // "Duplicar" keeps every editable field, removes the id and takes the first free year.
+  const duplicateStrategy = () => {
+    const nextYear = nextFreeStrategyYear(years, Number(strategy.year) + 1);
+    if (nextYear === null) {
+      onNotice?.('No hay años libres para duplicar la estrategia.', 'error');
+      return;
+    }
+    setEditing({
+      ...strategy,
+      id: null,
+      duplicated: true,
+      year: nextYear,
+      title: strategy.title ? `${strategy.title} (copia)` : strategy.title,
+      conclusions: [...(strategy.conclusions || [])],
+      ...Object.fromEntries(STRATEGY_LISTS.map((list) => [list.id, (strategy[list.id] || []).map((item) => ({ ...item }))])),
+    });
   };
   return <section className="secondary-panel strategy-panel">
     <div className="secondary-panel-heading"><div><h2>Estrategia de formación</h2><p>Caso de negocio, plan de inversión y cuadro de mando de certificaciones por año.</p></div><span className="record-count">{years.length} {years.length === 1 ? 'estrategia' : 'estrategias'}</span></div>
@@ -199,6 +245,7 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
       </select></label>
       <span className="strategy-toolbar-actions">
         {strategy && <button type="button" className="button button-secondary" onClick={() => setEditing(strategy)}>Editar estrategia</button>}
+        {strategy && <button type="button" className="button button-secondary" onClick={duplicateStrategy}>Duplicar</button>}
         {strategy && <button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(strategy)}>Eliminar</button>}
         <button type="button" className="button button-primary" onClick={() => setEditing({})}>+ Nueva estrategia</button>
       </span>
@@ -208,7 +255,7 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
       : collection.error
         ? <div className="board-state"><p>{collection.error}</p><button type="button" className="button button-secondary" onClick={collection.reload}>Reintentar</button></div>
         : strategy
-          ? <StrategyDashboard strategy={strategy} certifications={certifications} courses={courses} plan={plan} />
+          ? <StrategyDashboard strategy={strategy} certifications={certifications} courses={courses} plan={plan} onOpenCertifications={onOpenCertifications} onOpenTrainingSection={onOpenTrainingSection} />
           : <p className="empty-state">Todavía no hay estrategias de formación. Crea la primera con «Nueva estrategia».</p>}
     {editing && <StrategyDialog eyebrow={eyebrow} strategy={editing} usedYears={years.filter((item) => item !== editing.year)} defaultYear={years.length ? Math.max(...years) + 1 : currentYear}
       onSave={save} onClose={() => setEditing(null)} />}
@@ -216,25 +263,40 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
   </section>;
 }
 
-function StrategyDashboard({ strategy, certifications, courses, plan }) {
+function StrategyDashboard({ strategy, certifications, courses, plan, onOpenCertifications, onOpenTrainingSection }) {
+  const [tableQuery, setTableQuery] = useState('');
+  const [tableCategory, setTableCategory] = useState('');
   const summary = summarizeCertifications(certifications, courses);
   const targets = strategyTargets(strategy, summary);
   const investment = investmentSummary(strategy.investmentLines || []);
   const planSummary = planYearSummary(plan, strategy.year);
   const obtainedOf = (category) => summary.byCategory.find((item) => item.category === category)?.obtained || 0;
+  // Local filters affect only the dashboard's list tables, never the charts or the live figures.
+  const shownTargets = filterRecords(targets, tableQuery, ['category']).filter((row) => !tableCategory || row.category === tableCategory);
+  const shownAxes = filterRecords(strategy.strategicAxes || [], tableQuery, ['axis', 'decision']);
+  const shownBusinessCase = filterRecords(strategy.businessCase || [], tableQuery, ['concept', 'detail']);
+  const shownInvestment = filterRecords(investment.rows, tableQuery, ['line', 'priority']);
+  const shownConclusions = filterRecords((strategy.conclusions || []).map((text) => ({ text })), tableQuery, ['text']);
+  const tableCategories = mergeOptions(CERTIFICATION_CATEGORIES, targets.map((row) => row.category));
+  const openPlan = () => onOpenTrainingSection?.('trainingPlan', { year: String(strategy.year) });
+  const openCertifications = (filter) => onOpenCertifications?.(filter);
   return <div className="strategy-dashboard">
     <h3 className="strategy-title">{strategy.title || `Estrategia de formación ${strategy.year}`}</h3>
     <p className="field-hint strategy-note">{LIVE_NOTE}</p>
+    <div className="ops-filters" role="group" aria-label="Filtros de las tablas de la estrategia">
+      <SearchBox value={tableQuery} onChange={setTableQuery} label="Buscar en las tablas de la estrategia" placeholder="Buscar en tablas…" />
+      <label className="filter-select ops-filter-select"><span>Categoría (objetivos)</span><select value={tableCategory} onChange={(event) => setTableCategory(event.target.value)}><option value="">Todas</option>{tableCategories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
+    </div>
     <div className="report-metrics strategy-metrics">
-      <Metric label="Personas analizadas" value={formatNumber(summary.people)} hint="Con alguna certificación registrada" />
-      <Metric label="Certificaciones obtenidas" value={formatNumber(summary.obtained)} tone="green" />
-      <Metric label="Foundation obtenidas" value={formatNumber(obtainedOf('Foundation'))} />
-      <Metric label="Core Advanced obtenidas" value={formatNumber(obtainedOf('Core Advanced'))} />
-      <Metric label="ISTQB Specialist obtenidas" value={formatNumber(obtainedOf('ISTQB Specialist'))} tone="violet" />
-      <Metric label="Certificaciones extras obtenidas" value={formatNumber(obtainedOf('Extras'))} tone="teal" />
-      <Metric label="Certificaciones pendientes" value={formatNumber(summary.pending)} tone="amber" />
-      <Metric label={`Inversión estimada ${strategy.year}`} value={euros(investment.total)} hint="Plan de inversión guardado" />
-      <Metric label={`Plan de formación ${strategy.year}`} value={`${formatNumber(planSummary.rows)} filas`} hint={`${formatNumber(planSummary.people)} personas · ${formatNumber(planSummary.estimatedHours)} h estimadas`} tone="gray" />
+      <Metric label="Personas analizadas" value={formatNumber(summary.people)} hint="Con alguna certificación registrada" onClick={() => openCertifications({})} />
+      <Metric label="Certificaciones obtenidas" value={formatNumber(summary.obtained)} tone="green" onClick={() => openCertifications({ status: 'Obtenida' })} />
+      <Metric label="Foundation obtenidas" value={formatNumber(obtainedOf('Foundation'))} onClick={() => openCertifications({ category: 'Foundation', status: 'Obtenida' })} />
+      <Metric label="Core Advanced obtenidas" value={formatNumber(obtainedOf('Core Advanced'))} onClick={() => openCertifications({ category: 'Core Advanced', status: 'Obtenida' })} />
+      <Metric label="ISTQB Specialist obtenidas" value={formatNumber(obtainedOf('ISTQB Specialist'))} tone="violet" onClick={() => openCertifications({ category: 'ISTQB Specialist', status: 'Obtenida' })} />
+      <Metric label="Certificaciones extras obtenidas" value={formatNumber(obtainedOf('Extras'))} tone="teal" onClick={() => openCertifications({ category: 'Extras', status: 'Obtenida' })} />
+      <Metric label="Certificaciones pendientes" value={formatNumber(summary.pending)} tone="amber" onClick={() => openCertifications({ status: 'Pendiente' })} />
+      <Metric label={`Inversión estimada ${strategy.year}`} value={euros(investment.total)} hint="Plan de inversión guardado" onClick={openPlan} />
+      <Metric label={`Plan de formación ${strategy.year}`} value={`${formatNumber(planSummary.rows)} filas`} hint={`${formatNumber(planSummary.people)} personas · ${formatNumber(planSummary.estimatedHours)} h estimadas`} tone="gray" onClick={openPlan} />
     </div>
     <div className="strategy-charts">
       <ColumnChart title="Certificaciones obtenidas por categoría" subtitle="En vivo" categories={CERTIFICATION_CATEGORIES}
@@ -250,32 +312,33 @@ function StrategyDashboard({ strategy, certifications, courses, plan }) {
       <section className="report-block">
         <h4>Estado objetivos {strategy.year}</h4>
         <table className="report-table"><thead><tr><th scope="col">Categoría</th><th scope="col">Actual / Objetivo</th><th scope="col">Gap</th></tr></thead>
-          <tbody>{targets.map((row) => <tr key={row.category}><th scope="row">{row.category}</th><td>{row.actual}/{row.target ?? '—'}</td><td>{row.gap === null ? '—' : row.gap === 0 ? <span className="status-pill green">Cumplido</span> : `+${row.gap}`}</td></tr>)}</tbody></table>
+          <tbody>{shownTargets.map((row) => <tr key={row.category}><th scope="row">{row.category}</th><td>{row.actual}/{row.target ?? '—'}</td><td>{row.gap === null ? '—' : row.gap === 0 ? <span className="status-pill green">Cumplido</span> : row.gap > 0 ? `+${row.gap}` : row.gap}</td></tr>)}
+            {shownTargets.length === 0 && <tr><td colSpan={3} className="report-empty">Sin objetivos que coincidan con los filtros.</td></tr>}</tbody></table>
       </section>
       <section className="report-block">
         <h4>Ejes estratégicos</h4>
-        {(strategy.strategicAxes || []).length === 0 ? <p className="field-hint">Sin ejes definidos.</p>
+        {shownAxes.length === 0 ? <p className="field-hint">{(strategy.strategicAxes || []).length === 0 ? 'Sin ejes definidos.' : 'Sin ejes que coincidan con el filtro.'}</p>
           : <table className="report-table"><thead><tr><th scope="col">Eje estratégico</th><th scope="col">Decisión</th></tr></thead>
-            <tbody>{strategy.strategicAxes.map((item, index) => <tr key={index}><th scope="row">{item.axis}</th><td>{item.decision}</td></tr>)}</tbody></table>}
+            <tbody>{shownAxes.map((item, index) => <tr key={index}><th scope="row">{item.axis}</th><td>{item.decision}</td></tr>)}</tbody></table>}
       </section>
     </div>
-    {(strategy.conclusions || []).length > 0 && <section className="report-block strategy-block">
+    {shownConclusions.length > 0 && <section className="report-block strategy-block">
       <h4>Conclusiones ejecutivas</h4>
-      <ul className="strategy-conclusions">{strategy.conclusions.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      <ul className="strategy-conclusions">{shownConclusions.map((item, index) => <li key={index}>{item.text}</li>)}</ul>
     </section>}
     <div className="strategy-columns">
       <section className="report-block">
         <h4>Caso de negocio {strategy.year}</h4>
-        {(strategy.businessCase || []).length === 0 ? <p className="field-hint">Sin caso de negocio.</p>
-          : <dl className="strategy-business-case">{strategy.businessCase.map((item, index) => <div key={index}><dt>{item.concept}</dt><dd>{item.detail || '—'}</dd></div>)}</dl>}
+        {shownBusinessCase.length === 0 ? <p className="field-hint">{(strategy.businessCase || []).length === 0 ? 'Sin caso de negocio.' : 'Sin conceptos que coincidan con el filtro.'}</p>
+          : <dl className="strategy-business-case">{shownBusinessCase.map((item, index) => <div key={index}><dt>{item.concept}</dt><dd>{item.detail || '—'}</dd></div>)}</dl>}
       </section>
       <section className="report-block">
         <h4>Plan de inversión {strategy.year}</h4>
-        {investment.rows.length === 0 ? <p className="field-hint">Sin líneas de inversión.</p>
+        {shownInvestment.length === 0 ? <p className="field-hint">{investment.rows.length === 0 ? 'Sin líneas de inversión.' : 'Sin líneas que coincidan con el filtro.'}</p>
           : <div className="report-table-wrap"><table className="report-table">
             <thead><tr><th scope="col">Línea</th><th scope="col">Prioridad</th><th scope="col">Precio unitario estimado</th><th scope="col">Vouchers sugeridos</th><th scope="col">Inversión estimada</th></tr></thead>
-            <tbody>{investment.rows.map((row, index) => <tr key={index}><th scope="row">{row.line}</th><td>{row.priority || '—'}</td><td>{row.unitPrice === null || row.unitPrice === undefined ? '—' : euros(row.unitPrice)}</td><td>{formatNumber(row.vouchers) || '—'}</td><td>{euros(row.amount)}</td></tr>)}</tbody>
-            <tfoot><tr><th scope="row">Total</th><td /><td /><td /><td><strong>{euros(investment.total)}</strong></td></tr></tfoot>
+            <tbody>{shownInvestment.map((row, index) => <tr key={index}><th scope="row">{row.line}</th><td>{row.priority || '—'}</td><td>{row.unitPrice === null || row.unitPrice === undefined ? '—' : euros(row.unitPrice)}</td><td>{formatNumber(row.vouchers) || '—'}</td><td>{euros(row.amount)}</td></tr>)}</tbody>
+            <tfoot><tr><th scope="row">Total (completo)</th><td /><td /><td /><td><strong>{euros(investment.total)}</strong></td></tr></tfoot>
           </table></div>}
         {strategy.investmentNote && <p className="strategy-investment-note"><strong>Nota:</strong> {strategy.investmentNote}</p>}
       </section>

@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { PEOPLE_TABS, TRAINING_TABS, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, resolveNavigationTarget } from './navigation.js';
+import { PEOPLE_TABS, TRAINING_TABS, TEAM_CALENDAR_BOOKMARKLET, VACATIONS_URL, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, isPeopleTab, resolveNavigationTarget } from './navigation.js';
 import { createDefaultAdvancedFilters } from './pipelineFilters.js';
 
 describe('sidebar navigation', () => {
   const operations = NAV_GROUPS.find((group) => group.id === 'operations');
   const masterData = NAV_GROUPS.find((group) => group.id === 'masterData');
 
-  test('operational sections start with home, then initiatives and the opportunities pipeline', () => {
-    assert.deepEqual(operations.items.slice(0, 5).map((item) => item.id), ['home', 'initiatives', 'pipeline', 'crossSelling', 'agreements']);
+  test('operational sections keep home, initiatives and pipeline first and place Proyectos after Acuerdos Marco', () => {
+    assert.deepEqual(operations.items.slice(0, 6).map((item) => item.id), ['home', 'initiatives', 'pipeline', 'crossSelling', 'agreements', 'projects']);
     assert.equal(operations.items.at(-1).id, 'proposals');
   });
 
-  test('the pipeline entry is labelled "Oportunidades" and the account page closes the menu', () => {
+  test('the pipeline entry is labelled "Oportunidades", Cross-selling keeps its stable id, and the account page closes the menu', () => {
     assert.equal(operations.items.find((item) => item.id === 'pipeline').label, 'Oportunidades');
+    assert.equal(operations.items.find((item) => item.id === 'crossSelling').label, 'Cross-selling');
     const account = NAV_GROUPS.at(-1);
     assert.equal(account.id, 'account');
     assert.deepEqual(account.items.map((item) => [item.id, item.label]), [['settings', 'Configuración']]);
@@ -60,23 +61,28 @@ describe('resources group', () => {
     assert.deepEqual(RESOURCE_LINKS.map((item) => item.label), [
       'SharePoint QA Sol&Tech',
       'QA-Aceleradores-Demos',
-      'Lista de vacaciones',
       'Normativa de calidad',
       'Modelo de gobernanza de Quality Gates',
       'Agentic Quality Engineering',
     ]);
   });
 
-  test('the SharePoint and SuccessFactors entries are external links, not pages', () => {
+  test('the external Recursos entries are links, not pages', () => {
     const external = RESOURCE_LINKS.filter((item) => item.href);
-    assert.deepEqual(external.map((item) => item.label), ['SharePoint QA Sol&Tech', 'QA-Aceleradores-Demos', 'Lista de vacaciones']);
+    assert.deepEqual(external.map((item) => item.label), ['SharePoint QA Sol&Tech', 'QA-Aceleradores-Demos']);
     assert.equal(external[0].href, 'https://seidor.sharepoint.com/teams/QASolTech/SitePages/Home.aspx');
     assert.equal(external[1].href, 'https://seidor-my.sharepoint.com/:f:/r/personal/jgonzalez24_seidor_es/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fjgonzalez24%5Fseidor%5Fes%2FDocuments%2F01%2E%20QA%20%2D%20Quality%20Assurance%20Drive%2F99%2E%20SEIDOR%2F00%2E%20QE%20Tower%20Core%2F03%2E%20Aceleradores%20%2D%20Demos%2F01%2E%20QA%2DAceleradores%2DDemos&share=cgpB9Mi1maZqRZbK6VUMHsPkEgUDWZYwmdcEWVCpSUcYiuKjDg');
-    assert.equal(external[2].href, 'https://performancemanager.successfactors.eu/xi/ui/ect/pages/absence/timeOff.xhtml?_s.crb=p%2bUYj8U6P2icWMOQDd2Yo05%2bE6toTfQBmM8gYlqqDUQ%3d');
     for (const item of external) {
       assert.equal(PAGE_ITEMS.includes(item), false);
       assert.deepEqual(resolveNavigationTarget(item.id), { page: 'pipeline', view: null });
     }
+  });
+
+  test('vacations use a token-free SuccessFactors deep link and a separate team-calendar bookmarklet', () => {
+    assert.equal(VACATIONS_URL, 'https://performancemanager.successfactors.eu/sf/timeoff');
+    assert.equal(VACATIONS_URL.includes('_s.crb'), false);
+    assert.equal(TEAM_CALENDAR_BOOKMARKLET, 'javascript:(()=>{sap.ui.getCore().byId("idEssContainer---main--idShowTeamAbsenceCalendar").firePress();setTimeout(()=>{sap.ui.getCore().byId("idTAC---main--idButtonDirectReports-button")?.firePress()},1000)})();');
+    assert.equal(RESOURCE_LINKS.some((item) => item.label === 'Lista de vacaciones'), false);
   });
 
   test('quality standards come before the quality gates governance model', () => {
@@ -164,18 +170,16 @@ describe('navigation with filters', () => {
     assert.equal(Object.hasOwn(resolveNavigationTarget('pipeline'), 'filters'), false);
   });
 
-  test('the calendar sits right after Acuerdos Marco in the operational group', () => {
+  test('the operational menu places Proyectos, Personas, Calendario and Informes in that order after Acuerdos Marco', () => {
     const ids = NAV_GROUPS.find((group) => group.id === 'operations').items.map((item) => item.id);
-    assert.equal(ids[ids.indexOf('agreements') + 1], 'calendar');
+    assert.deepEqual(ids.slice(ids.indexOf('agreements') + 1, ids.indexOf('agreements') + 5), ['projects', 'talents', 'calendar', 'analytics']);
   });
 });
 
 describe('People and Proyectos pages', () => {
   const operations = NAV_GROUPS.find((group) => group.id === 'operations');
 
-  test('People and Proyectos follow Calendario in the operational group', () => {
-    const ids = operations.items.map((item) => item.id);
-    assert.deepEqual(ids.slice(ids.indexOf('calendar'), ids.indexOf('calendar') + 3), ['calendar', 'talents', 'projects']);
+  test('Personas and Proyectos keep their labels after the menu reorder', () => {
     assert.equal(operations.items.find((item) => item.id === 'talents').label, 'Personas');
     assert.equal(operations.items.find((item) => item.id === 'projects').label, 'Proyectos');
   });
@@ -186,7 +190,9 @@ describe('People and Proyectos pages', () => {
   });
 
   test('People tabs and Formación sub-tabs keep their order', () => {
-    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Personas', 'Competencias por talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Evaluación de desempeño']);
+    assert.deepEqual(PEOPLE_TABS.map((tab) => tab.label), ['Personas', 'Competencias por talento', 'Catálogo de actividades por niveles', 'Asignaciones', 'Formación', 'Evaluación de desempeño', 'Vacaciones']);
+    assert.equal(PEOPLE_TABS.at(-1).id, 'vacations');
+    assert.equal(isPeopleTab('vacations'), true);
     assert.deepEqual(TRAINING_TABS.map((tab) => tab.label), ['Catálogo de formación', 'Plan de formación', 'Certificaciones por talento', 'Estrategia de formación']);
   });
 });

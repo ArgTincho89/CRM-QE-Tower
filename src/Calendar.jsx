@@ -3,7 +3,7 @@ import {
   CALENDAR_EVENT_TYPES, CALENDAR_VIEWS, SPANISH_WEEKDAYS, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, filterEventsByType,
   groupEventsByDay, monthGrid, parseIsoDate, periodTitle, shiftAnchor, splitCellEvents, toLocalIsoDate, weekDates,
 } from './calendar.js';
-import { listAllMilestones, listOperationRecords, listScheduledActions } from './api.js';
+import { listAllMilestones, listOperationRecords, listScheduledActions, updateOperationRecord } from './api.js';
 
 // Below this width the month grid is too cramped, so the calendar opens in the agenda.
 const NARROW_SCREEN_QUERY = '(max-width: 720px)';
@@ -18,30 +18,37 @@ function initialView() {
 
 const TYPE_LABELS = Object.fromEntries(CALENDAR_EVENT_TYPES.map((type) => [type.id, type.label]));
 
-function CalendarEvent({ event, onOpen }) {
+function CalendarEvent({ event, onOpen, onToggleCertification }) {
   const overdue = event.overdue;
   const description = event.description || `${TYPE_LABELS[event.type]}: ${event.label}${overdue ? '. Evento vencido' : ''}`;
   const inheritedType = event.type === 'action' && event.entityType ? ` calendar-event-action-${event.entityType}` : '';
-  return <button type="button" className={`calendar-event calendar-event-${event.type}${inheritedType}${event.completed ? ' calendar-event-completed' : ''}${overdue ? ' calendar-event-overdue' : ''}`} onClick={() => onOpen(event)} title={description} aria-label={description}>
+  const openButton = <button type="button" className={`calendar-event calendar-event-${event.type}${inheritedType}${event.completed ? ' calendar-event-completed' : ''}${overdue ? ' calendar-event-overdue' : ''}`} onClick={() => onOpen(event)} title={description} aria-label={description}>
     <span className="calendar-event-dot" aria-hidden="true" />
     <span className="calendar-event-label">{event.label}</span>
   </button>;
+  if (event.type !== 'certification' || !onToggleCertification) return openButton;
+  const action = event.completed ? 'Reabrir' : 'Finalizar';
+  return <div className="calendar-event-with-action">
+    {openButton}
+    <button type="button" className="calendar-event-toggle" onClick={() => onToggleCertification(event)} aria-label={`${action} certificación ${event.label}`} title={`${action} certificación`}>{action}</button>
+  </div>;
 }
 
 /**
  * "Calendario": read-only, all-day view of next action dates (initiatives, opportunities and
  * framework agreements), dated actions, opportunity milestones, framework agreement end dates and the end
- * of People assignments, plus the next action and next milestone of open delivery projects, in month,
+ * of People assignments, plus the next action and every dated milestone of open delivery projects, in month,
  * week or agenda views. Clicking an event opens its record (actions open their record; assignments
- * open People > Asignaciones; projects open Proyectos > Proyectos). `actionsVersion` changes whenever an
- * action is edited elsewhere, so the scheduled actions are reloaded.
+ * open People > Asignaciones; projects open Proyectos > Proyectos); certification events also offer a
+ * reversible completion control. `actionsVersion` changes whenever an action is edited elsewhere, so
+ * the scheduled actions are reloaded.
  */
-export default function CalendarPage({ initiatives, opportunities, agreements, onOpenEvent, actionsVersion = 0 }) {
+export default function CalendarPage({ initiatives, opportunities, agreements, onOpenEvent, onNotice, actionsVersion = 0 }) {
   const today = toLocalIsoDate(new Date());
   const [view, setView] = useState(initialView);
   const [anchor, setAnchor] = useState(today);
   const [enabledTypes, setEnabledTypes] = useState(() => new Set(CALENDAR_EVENT_TYPES.map((type) => type.id)));
-  const [showCompleted, setShowCompleted] = useState(false);
+  const [showCompleted, setShowCompleted] = useState(true);
   // Day opened from a "+N más" link: the agenda scrolls to it and highlights it.
   const [focusDay, setFocusDay] = useState('');
   // Bumped by "Hoy" so the agenda scrolls back to today even when nothing else changed.
@@ -82,9 +89,13 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [milestones, setMilestones] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    listAllMilestones().then((payload) => { if (!cancelled) setMilestones(payload?.milestones || []); }).catch(() => {});
+    Promise.all([listAllMilestones(), listAllMilestones('delivery-projects')])
+      .then(([opportunityMilestones, projectMilestones]) => {
+        if (!cancelled) setMilestones([...(opportunityMilestones?.milestones || []), ...(projectMilestones?.milestones || [])]);
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
-  }, [opportunities, actionsVersion]);
+  }, [opportunities, deliveryProjects, actionsVersion]);
 
   const allEvents = useMemo(
     () => buildCalendarEvents({ initiatives, opportunities, agreements, assignments, actions, milestones, deliveryProjects, certifications }, new Date(), showCompleted),
@@ -127,6 +138,22 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     else next.add(id);
     return next;
   });
+  // Certification completion is reversible and independent of the certification status.
+  const toggleCertification = async (event) => {
+    const finishing = !event.completed;
+    const question = finishing
+      ? `¿Finalizar la certificación ${event.label}? El evento se marcará como completado.`
+      : `¿Reabrir la certificación ${event.label}? El evento volverá a mostrarse pendiente.`;
+    if (!window.confirm(question)) return;
+    try {
+      await updateOperationRecord('talent-certifications', event.certificationId || event.recordId, { completedDate: finishing ? today : '' });
+      const payload = await listOperationRecords('talent-certifications');
+      setCertifications(payload?.records || []);
+      onNotice?.(finishing ? 'Certificación finalizada.' : 'Certificación reabierta.');
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudo actualizar la certificación.', 'error');
+    }
+  };
 
   const { month } = parseIsoDate(anchor);
   const dayNumber = (date) => parseIsoDate(date).day;
@@ -162,7 +189,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
           const { visible, hidden } = splitCellEvents(eventsByDay.get(cell.date));
           return <div role="gridcell" key={cell.date} className={`calendar-cell${cell.inMonth ? '' : ' calendar-cell-outside'}${cell.date === today ? ' calendar-cell-today' : ''}`} aria-label={dayHeading(cell.date)}>
             <span className="calendar-day-number" aria-current={cell.date === today ? 'date' : undefined}>{dayNumber(cell.date)}</span>
-            {visible.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} />)}
+            {visible.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}
             {hidden > 0 && <button type="button" className="calendar-more" onClick={() => openDay(cell.date)} aria-label={`Ver ${hidden} eventos más del ${dayHeading(cell.date)} en la agenda`}>+{hidden} más</button>}
           </div>;
         })}
@@ -172,7 +199,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     {view === 'week' && <div className="calendar-week-view">
       {weekDates(anchor).map((date, index) => <section key={date} className={`calendar-week-day${date === today ? ' calendar-cell-today' : ''}`} aria-label={dayHeading(date)}>
         <header><span>{SPANISH_WEEKDAYS[index]}</span><strong aria-current={date === today ? 'date' : undefined}>{dayNumber(date)}</strong></header>
-        {(eventsByDay.get(date) || []).map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} />)}
+        {(eventsByDay.get(date) || []).map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}
       </section>)}
     </div>}
 
@@ -181,7 +208,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
         <h3 className="calendar-agenda-month-title">{group.title}</h3>
         {group.days.map((day) => <section key={day.date} id={`calendar-agenda-${day.date}`} className={`calendar-agenda-day${day.date === focusDay ? ' calendar-agenda-focus' : ''}${day.date === today ? ' calendar-cell-today' : ''}`}>
           <h4>{dayHeading(day.date)}{day.date === today && <span className="calendar-today-pill">Hoy</span>}</h4>
-          <div className="calendar-agenda-events">{day.events.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} />)}</div>
+          <div className="calendar-agenda-events">{day.events.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}</div>
         </section>)}
       </section>)}
       {agenda.length === 0 && <p className="empty-state">No hay eventos.</p>}

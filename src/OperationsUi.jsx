@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { useNotice } from './NoticeContext.jsx';
 import DataTable from './DataTable.jsx';
 import { WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import MultiSelect from './MultiSelect.jsx';
@@ -118,8 +119,9 @@ function MultiCheckField({ legend, options, selected, onChange, form, field, hin
  * text with suggestions), readonly, checklist, links (Workspace links editor), multicheck (ids from fixed options) and multiselect (the
  * same ids through an accessible dropdown with search).
  * `validate(values)` returns field errors; server errors with a `field` are mapped back too.
+ * Optional `children` render below the fields (for reusable notes/actions panels).
  */
-export function RecordDialog({ eyebrow, title, fields, initialValues, validate, formFields, toPayload = (values) => values, onSave, onClose, submitLabel = 'Guardar', className = '' }) {
+export function RecordDialog({ eyebrow, title, fields, initialValues, validate, formFields, toPayload = (values) => values, onSave, onClose, submitLabel = 'Guardar', className = '', children = null }) {
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -198,6 +200,7 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
           return <FormField key={field.id} form={fieldErrors} field={field.id} label={field.label} required={field.required} className={field.wide ? 'wide' : ''}>{renderControl(field)}{field.hint && <span className="field-hint">{field.hint}</span>}</FormField>;
         })}
       </div>
+      {children}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{submitLabel}</button></div>
     </form>
@@ -205,16 +208,17 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
 }
 
 /**
- * Read-only detail dialog: `{ eyebrow, title, rows: [{ label, value }], onClose }`. Values are
+ * Read-only detail dialog: `{ eyebrow, title, rows: [{ label, value }], onClose, children }`. Values are
  * already rendered (nodes or text); empty ones show as "—". Closes with Escape or the button.
  */
-export function DetailsDialog({ eyebrow, title, rows = [], onClose }) {
+export function DetailsDialog({ eyebrow, title, rows = [], onClose, children = null }) {
   const dialogRef = useRef(null);
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   return <ResizableDialog kind="details" ref={dialogRef} className="opportunity-dialog details-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="dialog-body">
       <div className="dialog-heading"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <dl className="detail-list">{rows.map((row, index) => <div key={`${row.label}-${index}`}><dt>{row.label}</dt><dd>{row.value === null || row.value === undefined || row.value === '' ? '—' : row.value}</dd></div>)}</dl>
+      {children}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cerrar</button></div>
     </div>
   </ResizableDialog>;
@@ -260,13 +264,20 @@ const ofNoun = (noun) => (noun.startsWith('el ') ? `del ${noun.slice(3)}` : `de 
  * `eyebrow` labels the delete dialog (e.g. 'PEOPLE', 'PROYECTOS').
  */
 export function useRecordActions(resource, { reload, onNotice, describe, noun, eyebrow }) {
+  const globalNotice = useNotice();
+  const notice = onNotice || globalNotice;
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const save = async (payload) => {
-    if (editing?.id) await updateOperationRecord(resource, editing.id, payload);
-    else await createOperationRecord(resource, payload);
-    onNotice(editing?.id ? `Se guardaron los cambios ${ofNoun(noun)}.` : `Se creó ${noun}.`);
-    reload();
+    try {
+      if (editing?.id) await updateOperationRecord(resource, editing.id, payload);
+      else await createOperationRecord(resource, payload);
+      notice(editing?.id ? `Se guardaron los cambios ${ofNoun(noun)}.` : `Se creó ${noun}.`);
+      reload();
+    } catch (err) {
+      notice(err?.message || `No se pudo guardar ${noun}.`, 'error');
+      throw err;
+    }
   };
   const checkLinks = async (record) => {
     setDeleting({ record, status: 'loading', links: [] });
@@ -283,7 +294,7 @@ export function useRecordActions(resource, { reload, onNotice, describe, noun, e
     try {
       await deleteOperationRecord(resource, record.id);
       setDeleting(null);
-      onNotice(`Se eliminó ${noun} «${describe(record)}».`);
+      notice(`Se eliminó ${noun} «${describe(record)}».`);
       reload();
     } catch (err) {
       // A link created meanwhile: show the up-to-date list instead of a generic error.

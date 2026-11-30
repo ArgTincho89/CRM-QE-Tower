@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,7 +26,7 @@ const NOTIFICATION_COLUMNS = `id TEXT PRIMARY KEY,
       actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       actor_name TEXT NOT NULL DEFAULT '',
       kind TEXT NOT NULL CHECK(kind IN ('assignment','mention')),
-      entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative','agreement')),
+      entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative','agreement','delivery_project')),
       entity_id TEXT NOT NULL, entity_title TEXT NOT NULL DEFAULT '',
       message TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT`;
 const NOTIFICATION_INDEXES = [
@@ -33,17 +34,28 @@ const NOTIFICATION_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_notifications_entity ON notifications(entity_type, entity_id)',
 ];
 
-// "Notas y acciones" of opportunities, initiatives and framework agreements. `due_date` is the
-// optional ISO date of an action ('' when unset). Shared by the CREATE statement and the rebuild
-// that widens the `entity_type` CHECK (SQLite cannot alter a CHECK constraint in place).
+// "Notas y acciones" of opportunities, initiatives, framework agreements, delivery projects and
+// performance objectives. `due_date` is the optional ISO date of an action ('' when unset).
+// `milestone_id` and `project_milestone_id` keep the two milestone tables separate, so existing
+// opportunity links stay untouched. Shared by the CREATE statement and the rebuild that widens the
+// entity CHECK (SQLite cannot alter a CHECK constraint in place).
 const RECORD_ACTION_COLUMNS = `id TEXT PRIMARY KEY,
-       entity_type TEXT NOT NULL CHECK(entity_type IN ('initiative','opportunity','agreement')),
+       entity_type TEXT NOT NULL CHECK(entity_type IN ('initiative','opportunity','agreement','delivery_project','performance_review')),
        entity_id TEXT NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'action' CHECK(kind IN ('note','action')),
        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','note')),
        user_id TEXT REFERENCES users(id) ON DELETE SET NULL, user_name TEXT NOT NULL,
        created_at TEXT NOT NULL, completed_at TEXT, due_date TEXT NOT NULL DEFAULT '',
-       milestone_id TEXT REFERENCES opportunity_milestones(id) ON DELETE SET NULL`;
+       milestone_id TEXT REFERENCES opportunity_milestones(id) ON DELETE SET NULL,
+       project_milestone_id TEXT REFERENCES project_milestones(id) ON DELETE SET NULL`;
 const RECORD_ACTIONS_INDEX = 'CREATE INDEX IF NOT EXISTS idx_record_actions_entity ON record_actions(entity_type, entity_id, created_at)';
+const ENTITY_COMMENT_COLUMNS = `id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative','agreement','delivery_project')),
+      entity_id TEXT NOT NULL,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      user_name TEXT NOT NULL, body TEXT NOT NULL,
+      mentions TEXT NOT NULL DEFAULT '[]', edited INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL`;
+const ENTITY_COMMENTS_INDEX = 'CREATE INDEX IF NOT EXISTS idx_entity_comments_entity ON entity_comments(entity_type, entity_id, created_at)';
 
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -115,6 +127,10 @@ const SCHEMA_STATEMENTS = [
        id TEXT PRIMARY KEY, opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
        title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
      )`,
+  `CREATE TABLE IF NOT EXISTS project_milestones (
+       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES delivery_projects(id) ON DELETE CASCADE,
+       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+     )`,
   `CREATE TABLE IF NOT EXISTS record_actions (${RECORD_ACTION_COLUMNS})`,
   `CREATE TABLE IF NOT EXISTS record_action_comments (
        id TEXT PRIMARY KEY, action_id TEXT NOT NULL REFERENCES record_actions(id) ON DELETE CASCADE,
@@ -167,19 +183,8 @@ const SCHEMA_STATEMENTS = [
   ...NOTIFICATION_INDEXES,
   // "Comentarios" of opportunities, initiatives and framework agreements. `mentions` is a JSON
   // array of the user ids mentioned in `body`; `user_name` is a snapshot of the author's name.
-  `CREATE TABLE IF NOT EXISTS entity_comments (
-      id TEXT PRIMARY KEY,
-      entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative','agreement')),
-      entity_id TEXT NOT NULL,
-      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-      user_name TEXT NOT NULL,
-      body TEXT NOT NULL,
-      mentions TEXT NOT NULL DEFAULT '[]',
-      edited INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-       updated_at TEXT NOT NULL
-     )`,
-  'CREATE INDEX IF NOT EXISTS idx_entity_comments_entity ON entity_comments(entity_type, entity_id, created_at)',
+  `CREATE TABLE IF NOT EXISTS entity_comments (${ENTITY_COMMENT_COLUMNS})`,
+  ENTITY_COMMENTS_INDEX,
   // Immutable monthly report snapshots ("Informe mensual"): one row per elapsed month 'YYYY-MM',
   // written once by ensureMonthlyReports (server/reports.js) and never updated.
   `CREATE TABLE IF NOT EXISTS monthly_reports (
@@ -231,6 +236,7 @@ const SCHEMA_STATEMENTS = [
       talent_id TEXT NOT NULL REFERENCES talents(id),
       tower_id TEXT REFERENCES towers(id), lob_id TEXT REFERENCES lobs(id), client_id TEXT REFERENCES clients(id),
       percentage REAL NOT NULL CHECK(percentage >= 0 AND percentage <= 100),
+      completed_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
   'CREATE INDEX IF NOT EXISTS idx_assignments_talent ON assignments(talent_id)',
@@ -262,13 +268,15 @@ const SCHEMA_STATEMENTS = [
   // "Certificaciones x talento": catalog certifications a talent holds or is pursuing. status is
   // validated by the API (Obtenida / Pendiente); obtained_date and renewal_date are optional ISO
   // dates and obtained_year the year when only that is known. The expiry derives from the catalog
-  // validity, while renewal_date is the date shown in the calendar.
+  // validity, while renewal_date is the date shown in the calendar. completed_date is independent
+  // of status: it marks the renewal event as done without adding a new status value.
   `CREATE TABLE IF NOT EXISTS talent_certifications (
       id TEXT PRIMARY KEY,
       talent_id TEXT NOT NULL REFERENCES talents(id),
       course_id TEXT NOT NULL REFERENCES training_catalog(id),
       status TEXT NOT NULL DEFAULT 'Obtenida',
       obtained_date TEXT NOT NULL DEFAULT '', renewal_date TEXT NOT NULL DEFAULT '', obtained_year INTEGER,
+      completed_date TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
@@ -298,6 +306,7 @@ const SCHEMA_STATEMENTS = [
       status TEXT NOT NULL DEFAULT 'Pendiente',
       link_title TEXT NOT NULL DEFAULT '', link_url TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
       result_comment TEXT NOT NULL DEFAULT '', result_date TEXT NOT NULL DEFAULT '',
+      next_action_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
   'CREATE INDEX IF NOT EXISTS idx_performance_reviews_talent ON performance_reviews(talent_id)',
@@ -320,7 +329,7 @@ const SCHEMA_STATEMENTS = [
       id TEXT PRIMARY KEY, name TEXT NOT NULL,
       client_id TEXT REFERENCES clients(id), tower_id TEXT REFERENCES towers(id), talent_id TEXT REFERENCES talents(id),
       status TEXT NOT NULL DEFAULT 'Planificado', start_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '', next_milestone TEXT NOT NULL DEFAULT '', next_milestone_date TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '', delivery_type TEXT NOT NULL DEFAULT '',
       next_action_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
@@ -357,6 +366,10 @@ const RECORD_ACTIONS_AGREEMENTS_MARKER = 'record_actions_agreements_v1';
 const WORKSPACE_LINKS_SERVICES_MARKER = 'workspace_links_services_projects_v1';
 const PROJECT_SPANISH_VALUES_MARKER = 'project_spanish_values_v1';
 const TALENT_NAMES_MARKER = 'talent_names_split_v1';
+const RECORD_ACTION_ENTITIES_MARKER = 'record_actions_projects_reviews_v1';
+const ENTITY_COMMENTS_PROJECTS_MARKER = 'entity_comments_projects_v1';
+const NOTIFICATION_PROJECTS_MARKER = 'notifications_projects_v1';
+const DELIVERY_PROJECT_MILESTONES_MARKER = 'delivery_project_milestones_v1';
 
 /** Fiscal year that receives the seeded catalog and every service created before years existed. */
 export const INITIAL_SERVICE_YEAR = 2026;
@@ -421,8 +434,9 @@ export function applySchema(db) {
   // Manual display order of "Listado de personas" (drag and drop); backfilled by migrateTalentSortOrder.
   if (!talentColumns.includes('sort_order')) db.exec('ALTER TABLE talents ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
   // Optional ISO dates of an assignment ('' = open); an assignment counts as active between them.
+  // completed_date marks a finished assignment independently of its dates and is reversible.
   const assignmentColumns = db.prepare('PRAGMA table_info(assignments)').all().map((row) => row.name);
-  for (const name of ['start_date', 'end_date']) {
+  for (const name of ['start_date', 'end_date', 'completed_date']) {
     if (!assignmentColumns.includes(name)) db.exec(`ALTER TABLE assignments ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
   }
   // The activity catalog became editable, so it tracks its last update like the other resources.
@@ -434,13 +448,15 @@ export function applySchema(db) {
   for (const [name, declaration] of [['description', "TEXT NOT NULL DEFAULT ''"], ['approx_price', 'REAL'], ['no_expiry', 'INTEGER NOT NULL DEFAULT 0']]) {
     if (!catalogColumns.includes(name)) db.exec(`ALTER TABLE training_catalog ADD COLUMN ${name} ${declaration}`);
   }
-  // Optional "Fecha de renovación" of a talent certification, used by the calendar.
+  // Optional "Fecha de renovación" of a talent certification, used by the calendar, and the
+  // independent completion date set from that calendar event ('' = still pending).
   const certificationColumns = db.prepare('PRAGMA table_info(talent_certifications)').all().map((row) => row.name);
   if (!certificationColumns.includes('renewal_date')) db.exec("ALTER TABLE talent_certifications ADD COLUMN renewal_date TEXT NOT NULL DEFAULT ''");
+  if (!certificationColumns.includes('completed_date')) db.exec("ALTER TABLE talent_certifications ADD COLUMN completed_date TEXT NOT NULL DEFAULT ''");
   // Performance reviews: optional explanation of a "No cumplido" result and the ISO date on which
   // that result was set. Existing rows keep empty values until the status actually changes.
   const performanceColumns = db.prepare('PRAGMA table_info(performance_reviews)').all().map((row) => row.name);
-  for (const [name, declaration] of [['result_comment', "TEXT NOT NULL DEFAULT ''"], ['result_date', "TEXT NOT NULL DEFAULT ''"]]) {
+  for (const [name, declaration] of [['result_comment', "TEXT NOT NULL DEFAULT ''"], ['result_date', "TEXT NOT NULL DEFAULT ''"], ['next_action_date', "TEXT NOT NULL DEFAULT ''"]]) {
     if (!performanceColumns.includes(name)) db.exec(`ALTER TABLE performance_reviews ADD COLUMN ${name} ${declaration}`);
   }
   // NAQ portfolio "Project URL" is a hyperlink: URL plus an optional display text.
@@ -515,12 +531,16 @@ export function applySchema(db) {
     if (!agreementColumns.includes(name)) db.exec(`ALTER TABLE framework_agreements ADD COLUMN ${name} ${declaration}`);
   }
   if (!agreementColumns.includes('delivery_type')) db.exec("ALTER TABLE framework_agreements ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
+  const deliveryProjectColumns = db.prepare('PRAGMA table_info(delivery_projects)').all().map((row) => row.name);
+  if (!deliveryProjectColumns.includes('delivery_type')) db.exec("ALTER TABLE delivery_projects ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
   // Optional due date of an action; added before runMigrations so the CHECK rebuild copies it.
   const recordActionColumns = db.prepare('PRAGMA table_info(record_actions)').all().map((row) => row.name);
   if (!recordActionColumns.includes('due_date')) db.exec("ALTER TABLE record_actions ADD COLUMN due_date TEXT NOT NULL DEFAULT ''");
   if (!recordActionColumns.includes('milestone_id')) db.exec('ALTER TABLE record_actions ADD COLUMN milestone_id TEXT REFERENCES opportunity_milestones(id) ON DELETE SET NULL');
+  if (!recordActionColumns.includes('project_milestone_id')) db.exec('ALTER TABLE record_actions ADD COLUMN project_milestone_id TEXT REFERENCES project_milestones(id) ON DELETE SET NULL');
   db.exec(RECORD_ACTIONS_INDEX);
   db.exec('CREATE INDEX IF NOT EXISTS idx_opportunity_milestones_opportunity ON opportunity_milestones(opportunity_id, due_date, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_project_milestones_project ON project_milestones(project_id, due_date, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_record_action_comments_action ON record_action_comments(action_id, created_at)');
   for (const statement of [
     'CREATE INDEX IF NOT EXISTS idx_opportunity_towers_tower ON opportunity_towers(tower_id)',
@@ -551,7 +571,11 @@ export function runMigrations(db) {
   migrateWorkspaceLinkAgreements(db);
   migrateWorkspaceLinkServices(db);
   migrateRecordActionAgreements(db);
+  migrateRecordActionEntities(db);
+  migrateEntityCommentProjects(db);
+  migrateNotificationProjects(db);
   migrateNotificationMentionKind(db);
+  migrateDeliveryProjectMilestones(db);
   migrateResolutionDate(db);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_services_year_name ON services(year, name COLLATE NOCASE)');
   migrateLegacyEvolution(db);
@@ -747,6 +771,90 @@ export function migrateRecordActionAgreements(db) {
   } finally {
     if (needsRebuild && foreignKeys) db.exec('PRAGMA foreign_keys = ON');
   }
+}
+
+/** Rebuilds a polymorphic table inside a transaction so a widened CHECK reaches existing databases. */
+function rebuildTableForEntityTypes(db, { marker, table, definition, requiredTokens, indexes, label }) {
+  if (db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(marker)) return;
+  const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)?.sql ?? '';
+  const needsRebuild = requiredTokens.some((token) => !tableSql.includes(token));
+  const foreignKeys = Number(db.prepare('PRAGMA foreign_keys').get().foreign_keys);
+  if (needsRebuild) db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    withTransaction(db, () => {
+      if (needsRebuild) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name).join(', ');
+        db.exec(`CREATE TABLE ${table}_next (${definition})`);
+        db.exec(`INSERT INTO ${table}_next (rowid, ${columns}) SELECT rowid, ${columns} FROM ${table}`);
+        db.exec(`DROP TABLE ${table}`);
+        db.exec(`ALTER TABLE ${table}_next RENAME TO ${table}`);
+        for (const statement of indexes) db.exec(statement);
+        const broken = [table, 'record_action_comments'].flatMap((name) => db.prepare(`PRAGMA foreign_key_check(${name})`).all());
+        if (broken.length > 0) throw new Error(`${label} migration left ${broken.length} broken foreign key reference(s).`);
+      }
+      db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(marker, new Date().toISOString());
+    });
+  } finally {
+    if (needsRebuild && foreignKeys) db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
+/** Lets delivery projects and performance objectives own "Notas y acciones". */
+export function migrateRecordActionEntities(db) {
+  rebuildTableForEntityTypes(db, {
+    marker: RECORD_ACTION_ENTITIES_MARKER,
+    table: 'record_actions',
+    definition: RECORD_ACTION_COLUMNS,
+    requiredTokens: ["'delivery_project'", "'performance_review'"],
+    indexes: [RECORD_ACTIONS_INDEX],
+    label: 'Record action entity',
+  });
+}
+
+/** Lets delivery projects own "Comentarios" and notify their mentions. */
+export function migrateEntityCommentProjects(db) {
+  rebuildTableForEntityTypes(db, {
+    marker: ENTITY_COMMENTS_PROJECTS_MARKER,
+    table: 'entity_comments',
+    definition: ENTITY_COMMENT_COLUMNS,
+    requiredTokens: ["'delivery_project'"],
+    indexes: [ENTITY_COMMENTS_INDEX],
+    label: 'Entity comment',
+  });
+}
+
+/** Lets mention notifications point at a delivery project. */
+export function migrateNotificationProjects(db) {
+  rebuildTableForEntityTypes(db, {
+    marker: NOTIFICATION_PROJECTS_MARKER,
+    table: 'notifications',
+    definition: NOTIFICATION_COLUMNS,
+    requiredTokens: ["'delivery_project'"],
+    indexes: NOTIFICATION_INDEXES,
+    label: 'Notification entity',
+  });
+}
+
+/**
+ * Moves a delivery project's former manual "Próximo hito" into `project_milestones` once, then
+ * drops the two legacy columns. Fresh databases already have the new shape and only get a marker.
+ */
+export function migrateDeliveryProjectMilestones(db) {
+  if (db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(DELIVERY_PROJECT_MILESTONES_MARKER)) return;
+  withTransaction(db, () => {
+    const columns = db.prepare('PRAGMA table_info(delivery_projects)').all().map((row) => row.name);
+    if (columns.includes('next_milestone') && columns.includes('next_milestone_date')) {
+      const now = new Date().toISOString();
+      const insert = db.prepare('INSERT INTO project_milestones (id, project_id, title, due_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+      for (const row of db.prepare('SELECT id, next_milestone, next_milestone_date FROM delivery_projects').all()) {
+        if (!row.next_milestone && !row.next_milestone_date) continue;
+        insert.run(randomUUID(), row.id, row.next_milestone || '', row.next_milestone_date || '', now, now);
+      }
+      db.exec('ALTER TABLE delivery_projects DROP COLUMN next_milestone');
+      db.exec('ALTER TABLE delivery_projects DROP COLUMN next_milestone_date');
+    }
+    db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(DELIVERY_PROJECT_MILESTONES_MARKER, new Date().toISOString());
+  });
 }
 
 /**

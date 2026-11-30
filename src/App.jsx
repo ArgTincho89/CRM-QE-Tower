@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNotice } from './NoticeContext.jsx';
 import { initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses, opportunityContractTypes, opportunityMarketScopes, opportunityOrigins, opportunityOutcomes, opportunityServiceTypes, opportunityTypes, proposals, stages } from './data.js';
 import { REUSABLE_REASON_LIMIT, contractTypeLabel, formatAiScore, marketScopeLabel, parseAiScore, serviceTypeLabel } from './opportunityFields.js';
 import { NO_CLIENT_LABEL, applyOriginChange, describeOpportunityOutcome, describeOpportunityType, isActiveOpportunity, opportunityClientLabel, opportunityNumberLabel, originInitiativeOptions, requiresOriginInitiative } from './opportunities.js';
@@ -7,6 +8,7 @@ import { canNavigateBack, createNavigationEntry, navigationHash, navigationState
 import { COLLAPSED_CARD_LIMIT, getColumnVisibility, moveOpportunityToStage, toggleColumnExpanded } from './kanban.js';
 import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, parseAmount } from './money.js';
 import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, describeInitiativeUrgency, filterInitiativeRecords, initiativeCategoryLabel, initiativeCountLabel, isActiveInitiative, mapInitiativeStage, removeInitiative, toInitiativeRecord } from './initiatives.js';
+import { DELIVERY_TYPES } from './people.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import { filterAgreements } from './agreements.js';
@@ -16,12 +18,12 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
 import { watchSessionActivity } from './sessionTimeout.js';
-import { isScheduledPendingAction } from './recordActions.js';
+import { deriveNextMilestone } from './recordActions.js';
 import CardHistory from './CardHistory.jsx';
 import ReportsPage from './Reports.jsx';
 import PeoplePage from './PeoplePage.jsx';
@@ -38,13 +40,13 @@ import { AGREEMENT_FORM_FIELDS, INITIATIVE_FORM_FIELDS, MASTER_FORM_FIELDS, OPPO
 
 
 const pageTitles = {
-  home: ['Inicio', 'Resumen de actividad comercial y señales de tus cuentas.'],
+  home: ['Inicio'],
   pipeline: ['Oportunidades', 'Gestiona la cartera de oportunidades de calidad e ingeniería.'],
   initiatives: ['Iniciativas', 'Desarrollo de negocio previo o independiente de una oportunidad formal.'],
   clients: ['Clientes', 'Cuentas activas, responsables y oportunidades de desarrollo.'],
   proposals: ['Propuestas / Estimaciones', 'Preventa interna y propuestas externas vinculadas a oportunidades.'],
   agreements: ['Acuerdos Marco', 'Vigencia, responsables y renovaciones de acuerdos comerciales.'],
-  crossSelling: ['Venta cruzada', 'Las iniciativas de venta cruzada se mantienen independientes de las oportunidades.'],
+  crossSelling: ['Cross-selling', 'Las iniciativas de Cross-selling se mantienen independientes de las oportunidades.'],
   towers: ['Towers', 'Gestiona las towers y sus responsables.'],
   services: ['Servicios', 'Catálogo de servicios QE asignables a iniciativas y oportunidades.'],
   lobs: ['LoB', 'Líneas de negocio a las que se asocian las towers y las oportunidades.'],
@@ -62,7 +64,6 @@ const pageTitles = {
 };
 
 const APP_NAME = 'QE Operations Centre';
-const DELIVERY_TYPES = ['LOB', 'Otra LOB', 'Propio'];
 
 // Screen shown on this load: restored from history.state (a reload), the URL hash (a shared link)
 // or the pipeline, the first entry of a fresh session.
@@ -119,6 +120,8 @@ function App() {
   const [initiatives, setInitiatives] = useState([]);
   const [appVersion, setAppVersion] = useState('');
   const [agreements, setAgreements] = useState([]);
+  // Delivery projects feed the "Proyectos" KPI; failures keep the card at zero.
+  const [deliveryProjects, setDeliveryProjects] = useState([]);
   // User accounts for "Asignado a" ({ id, name } only) and the current user's notifications.
   const [users, setUsers] = useState([]);
   const [notifications, setNotifications] = useState({ items: [], unreadCount: 0 });
@@ -161,17 +164,15 @@ function App() {
   const [saveError, setSaveError] = useState('');
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [mobileNav, setMobileNav] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [noticeTone, setNoticeTone] = useState('success');
-  const noticeTimerRef = useRef(null);
-
-  const showNotice = (message, tone = 'success') => {
-    setNotice(message);
-    setNoticeTone(tone);
-    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
-    // Errors (e.g. a blocked delete naming its relations) stay longer so they can be read.
-    noticeTimerRef.current = window.setTimeout(() => setNotice(''), tone === 'error' ? 6000 : 2600);
-  };
+  const [pendingCertificationTarget, setPendingCertificationTarget] = useState(null);
+  // One strategy-card click opens the matching Formación tab with its filter ready to refine.
+  const [trainingNavigation, setTrainingNavigation] = useState(null);
+  // A report card opens Iniciativas with a status filter; any other navigation clears it.
+  const [initiativeNavigation, setInitiativeNavigation] = useState(null);
+  // Milestones published by the open opportunity's "Notas y acciones". `null` until they load,
+  // so legacy saved "Próximo hito" values stay visible in the meantime.
+  const [recordMilestones, setRecordMilestones] = useState(null);
+  const showNotice = useNotice();
 
   // Single version source: package.json, served by GET /api/version.
   useEffect(() => {
@@ -207,6 +208,17 @@ function App() {
       if (err?.status === 401) setSession({ status: 'anonymous', user: null });
       else showNotice(err?.message || 'No se pudieron cargar los datos maestros.', 'error');
     });
+  }, [session.status]);
+
+  useEffect(() => {
+    if (session.status !== 'authenticated') return undefined;
+    let cancelled = false;
+    listOperationRecords('delivery-projects')
+      .then((payload) => { if (!cancelled) setDeliveryProjects(Array.isArray(payload?.records) ? payload.records : []); })
+      .catch((err) => {
+        if (err?.status === 401) setSession({ status: 'anonymous', user: null });
+      });
+    return () => { cancelled = true; };
   }, [session.status]);
 
   useEffect(() => {
@@ -247,8 +259,8 @@ function App() {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       refreshNotifications();
-      Promise.all([getMe(), listOpportunities(), listInitiatives(), listClients(), listTowers(), listServices(), listLobs(), listPeople(), listAgreements(), listServiceYears(), listUsers()])
-        .then(([_session, { opportunities: list }, { initiatives: initiativeList }, clientResult, towerResult, serviceResult, lobResult, peopleResult, agreementResult, yearResult, userResult]) => {
+      Promise.all([getMe(), listOpportunities(), listInitiatives(), listClients(), listTowers(), listServices(), listLobs(), listPeople(), listAgreements(), listServiceYears(), listUsers(), listOperationRecords('delivery-projects')])
+        .then(([_session, { opportunities: list }, { initiatives: initiativeList }, clientResult, towerResult, serviceResult, lobResult, peopleResult, agreementResult, yearResult, userResult, deliveryProjectResult]) => {
           setUsers(userResult.users || []);
           setServiceYears({ years: yearResult.years || [], currentYear: yearResult.currentYear ?? new Date().getFullYear() });
           setOpportunities(Array.isArray(list) ? list : []);
@@ -259,6 +271,7 @@ function App() {
           setLobs(lobResult.records || []);
           setPeople(peopleResult.records || []);
           setAgreements(agreementResult.agreements || []);
+          setDeliveryProjects(Array.isArray(deliveryProjectResult?.records) ? deliveryProjectResult.records : []);
         })
         .catch((err) => {
           if (err?.status === 401) setSession({ status: 'anonymous', user: null });
@@ -340,7 +353,6 @@ function App() {
         setTowerFilter(entry.filters.toolbar.tower);
         setOwnerFilter(entry.filters.toolbar.owner);
         setAdvancedFilters(entry.filters.advanced);
-        setAdvancedFiltersOpen(JSON.stringify(entry.filters.advanced) !== JSON.stringify(createDefaultAdvancedFilters()));
         setArchivedView(false);
       }
       if (entry.view) setView(entry.view);
@@ -387,9 +399,15 @@ function App() {
   // One in-app navigation is one browser history entry, so Back and Forward restore the previous
   // screen (page, pipeline view, filters and search) exactly. Former master data page ids (e.g.
   // "clients" from a KPI or a report) resolve to their new home and view.
-  const navigate = (nextPage, { view: requestedView = null, filters = null } = {}) => {
+  const navigate = (nextPage, { view: requestedView = null, filters = null, statusFilter = null, query: requestedQuery = null } = {}) => {
     const target = resolveNavigationTarget(nextPage, filters);
     const nextView = requestedView || target.view;
+    // Reports may open a list already narrowed by status or search. Only an explicit payload
+    // changes those values; plain navigation always lands on the unfiltered list.
+    if (requestedQuery !== null) setQuery(requestedQuery);
+    if (target.page === 'initiatives' || target.page === 'crossSelling') {
+      setInitiativeNavigation(statusFilter ? { statusFilter, seq: (initiativeNavigation?.seq || 0) + 1 } : null);
+    }
     const currentFilters = { toolbar: { stage: stageFilter, tower: towerFilter, owner: ownerFilter }, advanced: advancedFilters };
     // Before leaving, save the current screen as it is, so Back returns to it unchanged.
     const current = createNavigationEntry({
@@ -414,6 +432,12 @@ function App() {
     window.history.pushState(navigationState(entry), '', navigationHash(entry.page));
   };
   navigateRef.current = navigate;
+
+  const openTrainingNavigation = (tab, filter = {}) => {
+    setTrainingNavigation((current) => ({ tab, filter: { ...filter }, seq: (current?.seq || 0) + 1 }));
+  };
+  const openCertifications = (filter) => openTrainingNavigation('talentCertifications', filter);
+  const openTrainingSection = (tab, filter = {}) => openTrainingNavigation(tab, filter);
 
   // Visible "Back": only walks in-app history, never out of the application.
   const goBack = () => {
@@ -648,7 +672,9 @@ function App() {
         showNotice('Oportunidad guardada correctamente.');
       }
     } catch (err) {
-      setSaveError(err?.message || 'No se pudo guardar la oportunidad.');
+      const message = err?.message || 'No se pudo guardar la oportunidad.';
+      setSaveError(message);
+      showNotice(message, 'error');
       throw err;
     } finally {
       setSaving(false);
@@ -657,20 +683,25 @@ function App() {
 
   const saveMaster = async (kind, record) => {
     const existing = Boolean(record.id);
-    const fn = {
-      clients: existing ? updateClient : createClient,
-      towers: existing ? updateTower : createTower,
-      services: existing ? updateService : createService,
-      lobs: existing ? updateLob : createLob,
-      people: existing ? updatePerson : createPerson,
-    }[kind];
-    const result = await fn(...(existing ? [record.id, record] : [record]));
-    const saved = result.record;
-    const setter = { clients: setClients, towers: setTowers, services: setServices, lobs: setLobs, people: setPeople }[kind];
-    setter((current) => existing ? current.map((item) => item.id === saved.id ? saved : item) : [...current, saved]);
-    setMasterEditing(null);
-    showNotice('Registro guardado correctamente.');
-    return saved;
+    try {
+      const fn = {
+        clients: existing ? updateClient : createClient,
+        towers: existing ? updateTower : createTower,
+        services: existing ? updateService : createService,
+        lobs: existing ? updateLob : createLob,
+        people: existing ? updatePerson : createPerson,
+      }[kind];
+      const result = await fn(...(existing ? [record.id, record] : [record]));
+      const saved = result.record;
+      const setter = { clients: setClients, towers: setTowers, services: setServices, lobs: setLobs, people: setPeople }[kind];
+      setter((current) => existing ? current.map((item) => item.id === saved.id ? saved : item) : [...current, saved]);
+      setMasterEditing(null);
+      showNotice('Registro guardado correctamente.');
+      return saved;
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo guardar el registro.', 'error');
+      throw err;
+    }
   };
 
   const deactivateMaster = async (kind, record) => {
@@ -712,13 +743,31 @@ function App() {
   };
 
   const saveServiceYear = async ({ year, copyFromYear }) => {
-    const result = await createServiceYear({ year, ...(copyFromYear ? { copyFromYear } : {}) });
-    await reloadServiceCatalog();
-    setSelectedServiceYear(year);
-    setCreatingServiceYear(false);
-    showNotice(copyFromYear
-      ? `Ejercicio ${year} creado con ${result.created} ${result.created === 1 ? 'servicio copiado' : 'servicios copiados'} de ${copyFromYear}.`
-      : `Ejercicio ${year} creado.`);
+    try {
+      const result = await createServiceYear({ year, ...(copyFromYear ? { copyFromYear } : {}) });
+      await reloadServiceCatalog();
+      setSelectedServiceYear(year);
+      setCreatingServiceYear(false);
+      showNotice(copyFromYear
+        ? `Ejercicio ${year} creado con ${result.created} ${result.created === 1 ? 'servicio copiado' : 'servicios copiados'} de ${copyFromYear}.`
+        : `Ejercicio ${year} creado.`);
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo crear el ejercicio.', 'error');
+      throw err;
+    }
+  };
+
+  // Physical delete of a whole fiscal year; the server rejects years that still have services.
+  const removeServiceYear = async (year) => {
+    if (!window.confirm(`¿Eliminar definitivamente el ejercicio ${year}? Esta acción no se puede deshacer.`)) return;
+    try {
+      await deleteServiceYear(year);
+      await reloadServiceCatalog();
+      setSelectedServiceYear(null);
+      showNotice(`Ejercicio ${year} eliminado correctamente.`);
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo eliminar el ejercicio.', 'error');
+    }
   };
 
   const removeAgreement = async (record) => {
@@ -733,27 +782,42 @@ function App() {
   };
 
   const saveInitiative = async (record) => {
-    const { initiative } = record.id ? await updateInitiative(record.id, record) : await createInitiative(record);
-    setInitiatives((current) => record.id ? current.map((item) => item.id === initiative.id ? initiative : item) : [initiative, ...current]);
-    setEditingInitiative(null);
-    showNotice('Iniciativa guardada correctamente.');
+    try {
+      const { initiative } = record.id ? await updateInitiative(record.id, record) : await createInitiative(record);
+      setInitiatives((current) => record.id ? current.map((item) => item.id === initiative.id ? initiative : item) : [initiative, ...current]);
+      setEditingInitiative(null);
+      showNotice('Iniciativa guardada correctamente.');
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo guardar la iniciativa.', 'error');
+      throw err;
+    }
   };
 
   // "Crear oportunidad": persist the pending initiative edits first (a failure aborts and
   // surfaces in the dialog), then open the prefilled opportunity form in conversion mode.
   // The initiative is completed only when that opportunity is saved; cancelling leaves it as is.
   const startOpportunityFromInitiative = async (record) => {
-    const { initiative } = await updateInitiative(record.id, record);
-    setInitiatives((current) => current.map((item) => (item.id === initiative.id ? initiative : item)));
-    setEditingInitiative(null);
-    setEditing({ ...buildOpportunityPrefill(initiative, clients, services, serviceYears.currentYear), convertFromInitiativeId: initiative.id });
+    try {
+      const { initiative } = await updateInitiative(record.id, record);
+      setInitiatives((current) => current.map((item) => (item.id === initiative.id ? initiative : item)));
+      setEditingInitiative(null);
+      setEditing({ ...buildOpportunityPrefill(initiative, clients, services, serviceYears.currentYear), convertFromInitiativeId: initiative.id });
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo preparar la oportunidad a partir de la iniciativa.', 'error');
+      throw err;
+    }
   };
 
   const saveAgreement = async (record) => {
-    const { agreement } = record.id ? await updateAgreement(record.id, record) : await createAgreement(record);
-    setAgreements((current) => record.id ? current.map((item) => item.id === agreement.id ? agreement : item) : [agreement, ...current]);
-    setEditingAgreement(null);
-    showNotice('Acuerdo marco guardado correctamente.');
+    try {
+      const { agreement } = record.id ? await updateAgreement(record.id, record) : await createAgreement(record);
+      setAgreements((current) => record.id ? current.map((item) => item.id === agreement.id ? agreement : item) : [agreement, ...current]);
+      setEditingAgreement(null);
+      showNotice('Acuerdo marco guardado correctamente.');
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo guardar el acuerdo marco.', 'error');
+      throw err;
+    }
   };
 
   const markAllRead = async () => {
@@ -827,6 +891,7 @@ function App() {
 
   const openCalendarEvent = (event) => {
     setCommentsFocus('');
+    setPendingCertificationTarget(null);
     // Assignment end dates open People on the Asignaciones tab.
     if (event.type === 'assignment') {
       savePeopleTab('assignments');
@@ -839,10 +904,11 @@ function App() {
       navigate('projects');
       return;
     }
-    // Certification renewals open People on the Certificaciones por talento tab.
+    // Certification renewals open People on the Certificaciones por talento tab and edit that exact record.
     if (event.type === 'certification') {
       savePeopleTab('training');
       saveTrainingTab('talentCertifications');
+      setPendingCertificationTarget({ talentId: event.talentId || '', certificationId: event.certificationId || event.recordId || '' });
       navigate('talents');
       return;
     }
@@ -908,9 +974,9 @@ function App() {
   const kpiInitiatives = kpiRecords(initiatives);
   const kpiAgreements = kpiRecords(agreements);
   const kpiClients = kpiRecords(clients);
-  const kpiProposals = kpiRecords(proposals);
-  const kpiYears = availableYears([kpiOpportunities, kpiInitiatives, kpiAgreements, kpiClients], serviceYears.currentYear, kpiYear);
-  const kpis = computePipelineKpis({ opportunities: kpiOpportunities, initiatives: kpiInitiatives, agreements: kpiAgreements, clients: kpiClients, proposals: kpiProposals }, kpiYear);
+  const kpiProjects = kpiRecords(deliveryProjects);
+  const kpiYears = availableYears([kpiOpportunities, kpiInitiatives, kpiAgreements, kpiClients, kpiProjects], serviceYears.currentYear, kpiYear);
+  const kpis = computePipelineKpis({ opportunities: kpiOpportunities, initiatives: kpiInitiatives, agreements: kpiAgreements, clients: kpiClients, projects: kpiProjects }, kpiYear);
   // Sidebar badges: active records only (completed initiatives, closed opportunities and archived ones excluded).
   const navCounts = { initiatives: initiatives.filter(isActiveInitiative).length, pipeline: opportunities.filter(isActiveOpportunity).length };
   const showingArchivedOpportunities = view === 'table' && archivedView;
@@ -918,7 +984,7 @@ function App() {
     ? advancedFilteredPipelineCards.length
     : showingArchivedOpportunities ? filteredArchivedOpportunities.length : filteredPipelineOpportunities.length;
 
-  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} opportunities={opportunities} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} query={query} onNavigate={navigate} user={user} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
+  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} query={query} onNavigate={navigate} user={user} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
 
   return (
     <div className={`app-shell page-${page}`}>
@@ -961,7 +1027,7 @@ function App() {
 
         <div className="content-wrap">
           <div className="page-heading">
-            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPAÑA <span className="eyebrow-divider">/</span> QUALITY ENGINEERING</div><h1>{title}</h1><p>{subtitle}</p></div>
+            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPAÑA <span className="eyebrow-divider">/</span> QUALITY ENGINEERING</div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
             <div className="heading-actions">{masterKind && <button className="button button-primary" onClick={() => setMasterEditing(masterKind === 'services' ? { kind: masterKind, year: activeServiceYear } : { kind: masterKind })} disabled={masterKind === 'services' && activeServiceYear === null}><Icon name="plus" size={17} /> {{ clients: 'Nuevo cliente', towers: 'Nueva tower', services: 'Nuevo servicio', lobs: 'Nueva LoB', people: 'Nuevo responsable' }[masterKind]}</button>}{resourcePage && <a className="button button-secondary" href={resourcePage.resource} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /> Abrir en pestaña nueva</a>}{['initiatives', 'crossSelling'].includes(page) && <button className="button button-primary" onClick={() => setEditingInitiative(page === 'crossSelling' ? { category: 'Cross-selling' } : {})}><Icon name="plus" size={17} /> Nueva iniciativa</button>}{page === 'agreements' && <button className="button button-primary" onClick={() => setEditingAgreement({})}><Icon name="plus" size={17} /> Nuevo acuerdo</button>}{page === 'pipeline' && <button className="button button-primary" onClick={() => setEditing({})}><Icon name="plus" size={18} /> Nueva oportunidad</button>}</div>
           </div>
 
@@ -972,15 +1038,15 @@ function App() {
               <span className="kpi-toolbar-hint">{kpiYear === ALL_YEARS ? 'Todos los registros' : `Registros creados en ${kpiYear}`}</span>
             </div>
             <section className="kpi-grid" aria-label="Indicadores principales">
-              <Kpi icon="users" color="blue" label="Clientes activos" value={String(kpis.activeClients)} detail="Registros activos" onClick={() => navigate('clients')} actionLabel="Ver clientes" />
+              <Kpi icon="users" color="blue" label="Clientes" value={String(kpis.activeClients)} detail={kpiYear === ALL_YEARS ? 'Cuentas únicas con actividad' : `Cuentas únicas en registros de ${kpiYear}`} onClick={() => navigate('clients')} actionLabel="Ver clientes" />
               <Kpi icon="share" color="teal" label="Iniciativas activas" value={String(kpis.activeInitiatives)} detail="Sin completadas ni archivadas" onClick={() => navigate('initiatives')} actionLabel="Ver iniciativas" />
               <Kpi icon="target" color="violet" label="Oportunidades activas" value={String(kpis.activeOpportunities)} detail={opportunityBreakdownOpen ? 'Desglose por tipo' : 'Pulsa para ver el desglose por tipo'} onClick={() => setOpportunityBreakdownOpen((open) => !open)} expanded={opportunityBreakdownOpen} controlsId="kpi-opportunity-breakdown" actionLabel={opportunityBreakdownOpen ? 'Ocultar desglose por tipo' : 'Ver desglose por tipo'}>
                 {opportunityBreakdownOpen && <ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo">{kpis.opportunityTypes.map((item) => <li key={item.id}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></li>)}</ul>}
               </Kpi>
-              <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigate('agreements')} actionLabel="Ver acuerdos marco" />
-              <Kpi icon="arrow" color="orange" label="Propuestas / estimaciones" value={String(kpis.externalProposals)} detail="Datos de referencia" onClick={() => navigate('proposals')} actionLabel="Ver propuestas" />
               <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} />
               <Kpi icon="check" color="green" label="Importe ganado €" value={formatCurrency(kpis.won.amount)} detail={`${kpis.won.count} Ganadas`} />
+              <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigate('agreements')} actionLabel="Ver acuerdos marco" />
+              <Kpi icon="briefcase" color="teal" label="Proyectos" value={String(kpis.projects)} detail="Proyectos de entrega sin cerrar" onClick={() => navigate('projects')} actionLabel="Ver proyectos" />
             </section>
             <div className="pipeline-toolbar">
               <div className="toolbar-title"><h2>Cartera comercial</h2><span className="live-pill"><span /> Actualizado ahora</span></div>
@@ -993,7 +1059,7 @@ function App() {
               </div>
             </div>
             <AdvancedFilters filters={advancedFilters} people={people} users={users} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} towers={towers} hidden={!advancedFiltersOpen} onChange={(name, value) => setAdvancedFilters((current) => ({ ...current, [name]: value }))} />
-            <div className="results-line"><span><strong>{pipelineResultCount}</strong> {view === 'kanban' ? 'registros encontrados' : showingArchivedOpportunities ? 'oportunidades archivadas encontradas' : 'oportunidades encontradas'}</span><button onClick={clearFilters}>Limpiar filtros <Icon name="close" size={13} /></button></div>
+            <div className="results-line"><span><strong>{pipelineResultCount}</strong> {view === 'kanban' ? 'registros encontrados' : showingArchivedOpportunities ? 'oportunidades archivadas encontradas' : 'oportunidades encontradas'}</span><button type="button" className="clear-filters-button" onClick={clearFilters}>Limpiar filtros <Icon name="close" size={13} /></button></div>
             {view !== 'table' && oppState === 'loading' && <div className="board-state"><p>Cargando oportunidades…</p></div>}
             {view !== 'table' && oppState === 'error' && <div className="board-state"><p>No se pudieron cargar las oportunidades.</p><button className="button button-secondary" onClick={reloadOpportunities}>Reintentar</button></div>}
             {view === 'kanban'
@@ -1002,15 +1068,15 @@ function App() {
                 ? <OpportunityManagementPanel opportunities={showingArchivedOpportunities ? filteredArchivedOpportunities : filteredPipelineOpportunities} onEdit={setEditing} loading={archivedView ? archivedLoading : oppState === 'loading'} error={archivedView ? false : oppState === 'error'} onRetry={archivedView ? loadArchivedOpportunities : reloadOpportunities} filtersActive={pipelineFiltersActive} onClearFilters={clearFilters} archivedView={archivedView} onToggleArchived={toggleArchivedView} onRestore={restoreArchivedOpportunity} onArchive={archiveRecord} onDelete={deleteRecord} />
                 : <OpportunityRows opportunities={filteredPipelineOpportunities} onEdit={setEditing} />}
           </> : page === 'calendar'
-            ? <CalendarPage initiatives={initiatives} opportunities={opportunities} agreements={agreements} onOpenEvent={openCalendarEvent} actionsVersion={actionsVersion} />
+            ? <CalendarPage initiatives={initiatives} opportunities={opportunities} agreements={agreements} onOpenEvent={openCalendarEvent} onNotice={showNotice} actionsVersion={actionsVersion} />
           : page === 'talents'
-            ? <PeoplePage towers={towers} lobs={lobs} clients={clients} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+            ? <PeoplePage towers={towers} lobs={lobs} clients={clients} onNotice={showNotice} certificationTarget={pendingCertificationTarget} onCertificationTargetHandled={() => setPendingCertificationTarget(null)} trainingNavigation={trainingNavigation} onOpenCertifications={openCertifications} onOpenTrainingSection={openTrainingSection} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'projects'
-            ? <ProjectsPage clients={clients} towers={towers} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+            ? <ProjectsPage clients={clients} towers={towers} users={users} currentUserId={user.id} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'analytics'
             ? <ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} currentYear={serviceYears.currentYear} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : (page === 'initiatives' || page === 'crossSelling')
-              ? <InitiativeBoard page={page} initiatives={initiatives} archivedInitiatives={archivedInitiatives} archivedView={initiativesArchivedView} archivedLoading={initiativesArchivedLoading} onToggleArchived={toggleInitiativesArchivedView} onRestore={restoreArchivedInitiative} query={query} expandedColumns={expandedColumns} onToggleColumn={(stageId) => setExpandedColumns((current) => toggleColumnExpanded(current, stageId))} onEdit={setEditingInitiative} onMove={moveBoardCard} onArchive={archiveRecord} onDelete={deleteRecord} />
+              ? <InitiativeBoard page={page} initiatives={initiatives} archivedInitiatives={archivedInitiatives} archivedView={initiativesArchivedView} archivedLoading={initiativesArchivedLoading} onToggleArchived={toggleInitiativesArchivedView} onRestore={restoreArchivedInitiative} query={query} initiativeNavigation={initiativeNavigation} expandedColumns={expandedColumns} onToggleColumn={(stageId) => setExpandedColumns((current) => toggleColumnExpanded(current, stageId))} onEdit={setEditingInitiative} onMove={moveBoardCard} onArchive={archiveRecord} onDelete={deleteRecord} />
             : page === 'masterData'
               ? <MasterDataPage tab={masterTab} onSelectTab={selectMasterTab}>{renderSecondaryPage(masterTab)}</MasterDataPage>
              : page === 'resources'
@@ -1021,12 +1087,11 @@ function App() {
           <footer className="main-footer"><span>{APP_NAME} <b>·</b> Herramienta complementaria al CRM corporativo</span><span>Los importes reflejan oportunidades estimadas, no ingresos contratados.</span></footer>
         </div>
       </main>
-      {editing !== null && <OpportunityDialog onNextActionDateSynced={syncNextActionDate(setOpportunities)} onHistoryChange={() => { setHistoryRefresh((value) => value + 1); setActionsVersion((value) => value + 1); }} record={editing} users={users} clients={clients} towers={towers} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} people={people} initiatives={initiatives} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditing(null); setSaveError(''); setCommentsFocus(''); }} onSave={saveOpportunity} saving={saving} saveError={saveError} historyRefresh={historyRefresh} currentUserId={user.id} focusComments={Boolean(editing.id) && commentsFocus === `opportunity:${editing.id}`} />}
+      {editing !== null && <OpportunityDialog onNextActionDateSynced={syncNextActionDate(setOpportunities)} onHistoryChange={() => { setHistoryRefresh((value) => value + 1); setActionsVersion((value) => value + 1); }} record={editing} milestones={recordMilestones} onMilestonesChange={setRecordMilestones} users={users} clients={clients} towers={towers} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} people={people} initiatives={initiatives} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditing(null); setRecordMilestones(null); setSaveError(''); setCommentsFocus(''); }} onSave={saveOpportunity} saving={saving} saveError={saveError} historyRefresh={historyRefresh} currentUserId={user.id} focusComments={Boolean(editing.id) && commentsFocus === `opportunity:${editing.id}`} />}
       {editingInitiative !== null && <InitiativeDialog onNextActionDateSynced={syncNextActionDate(setInitiatives)} record={editingInitiative} users={users} clients={clients} services={services} lobs={lobs} towers={towers} currentServiceYear={serviceYears.currentYear} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingInitiative(null); setCommentsFocus(''); }} onSave={saveInitiative} onCreateOpportunity={startOpportunityFromInitiative} currentUserId={user.id} focusComments={Boolean(editingInitiative.id) && commentsFocus === `initiative:${editingInitiative.id}`} />}
       {editingAgreement !== null && <AgreementDialog onNextActionDateSynced={syncNextActionDate(setAgreements)} onHistoryChange={() => setHistoryRefresh((value) => value + 1)} historyRefresh={historyRefresh} agreement={editingAgreement} users={users} clients={clients} people={people} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingAgreement(null); setCommentsFocus(''); }} onSave={saveAgreement} currentUserId={user.id} focusComments={Boolean(editingAgreement.id) && commentsFocus === `agreement:${editingAgreement.id}`} />}
       {creatingServiceYear && <ServiceYearDialog years={serviceYears.years} currentYear={serviceYears.currentYear} onClose={() => setCreatingServiceYear(false)} onSave={saveServiceYear} />}
       {masterEditing !== null && <MasterDialog kind={masterEditing.kind} record={masterEditing} people={people} lobs={lobs} onClose={() => setMasterEditing(null)} onSave={saveMaster} onSaved={(record) => masterEditing.onCreated?.(record.id)} />}
-      {notice && <div className={`toast${noticeTone === 'error' ? ' toast-error' : ''}`} role="status"><Icon name="check" size={16} />{notice}</div>}
     </div>
   );
 }
@@ -1387,21 +1452,17 @@ function ResourcePage({ title, src, onBack }) {
   </>;
 }
 
-function SecondaryPage({ page, opportunities, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, lobs, people, initiatives, agreements, query = '', onNavigate, user, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
-  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><div className="eyebrow">ACTIVIDAD COMERCIAL</div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2><p>Resumen de los registros actuales de CRM QE.</p></div><button className="button button-primary" onClick={() => onNavigate('pipeline')}>Ir al pipeline <Icon name="arrow" size={16} /></button></div><div className="secondary-grid"><SummaryCard title="Oportunidades recientes" action="Ver pipeline" onAction={() => onNavigate('pipeline')}><div className="recent-list">{opportunities.slice(0, 4).map((item) => <div className="recent-item" key={item.id}><span className="recent-dot" /><span><strong>{item.title}</strong><small>{item.account || 'Sin cliente'} · {item.tower || 'Sin tower'}</small></span><b>{item.amount}</b></div>)}{opportunities.length === 0 && <p className="empty-state">Todavía no hay oportunidades.</p>}</div></SummaryCard><SummaryCard title="Siguientes pasos" action="Ver iniciativas" onAction={() => onNavigate('initiatives')}><div className="task-list"><p>Las notas y acciones pendientes se registran en cada iniciativa u oportunidad.</p></div></SummaryCard></div></section>;
+function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, query = '', onNavigate, user, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
+  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><div className="eyebrow">ACTIVIDAD COMERCIAL</div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2><p>Resumen de los registros actuales de CRM QE.</p></div><button className="button button-primary" onClick={() => onNavigate('pipeline')}>Ir al pipeline <Icon name="arrow" size={16} /></button></div></section>;
   if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
   if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;
-  if (page === 'services') return <ServicesPanel services={services} serviceYears={serviceYears} activeYear={activeServiceYear} onSelectYear={onSelectServiceYear} onNewYear={onNewServiceYear} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
+  if (page === 'services') return <ServicesPanel services={services} serviceYears={serviceYears} activeYear={activeServiceYear} onSelectYear={onSelectServiceYear} onNewYear={onNewServiceYear} onDeleteYear={onDeleteYear} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'lobs') return <MasterPanel title="LoB" records={lobs} kind="lobs" headers={['LoB', 'Descripción']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'people') return <MasterPanel title="Responsables" records={people} kind="people" headers={['Nombre', 'Correo electrónico']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'proposals') return <DataPanel tableId="proposals" types={['text', 'text', 'text', 'text', 'amount', 'text', 'text']} title="Preventa y estimaciones" description="Cada propuesta conserva su propio estado y queda vinculada a una oportunidad cuando existe." headers={['ID', 'Propuesta / estimación', 'Cliente', 'Tipo', 'Importe', 'Estado', 'Oportunidad vinculada']} rows={proposals.map((item) => [item.id, item.title, item.client, item.type, item.amount, item.status, item.opportunity])} />;
   if (page === 'agreements') return <AgreementPanel agreements={agreements} query={query} clients={clients} people={people} onEdit={onEditAgreement} onDelete={onDeleteAgreement} />;
   return null;
-}
-
-function SummaryCard({ title, action, onAction, children }) {
-  return <section className="panel-card"><div className="panel-heading"><h3>{title}</h3><button onClick={onAction}>{action} <Icon name="arrow" size={14} /></button></div>{children}</section>;
 }
 
 function DataPanel({ tableId, title, description, headers, types = [], rows }) {
@@ -1451,14 +1512,18 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
       { id: 'reusable', label: 'Reutilizable', value: (item) => (item.reusable ? 'Sí' : 'No') },
       { id: 'addedValue', label: 'Valor añadido', type: 'amount', value: (item) => item.addedValue, render: (item) => item.addedValue, cellClassName: 'table-amount' },
       { id: 'servicesAddedValue', label: 'VA Servicios', type: 'amount', value: (item) => item.servicesAddedValue, render: (item) => item.servicesAddedValue, cellClassName: 'table-amount' },
-    ]} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <>{archivedView ? <button className="button button-secondary" onClick={() => onRestore(item)}>Restaurar</button> : <><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary" onClick={() => onArchive(item)}>Archivar</button></>}<button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />
-    {opportunities.length === 0 && <div className="empty-state opportunity-empty-state"><p>{filtersActive ? (archivedView ? 'No hay oportunidades archivadas que coincidan con los filtros.' : 'No hay oportunidades que coincidan con los filtros.') : archivedView ? 'Todavía no hay oportunidades archivadas.' : 'Todavía no hay oportunidades.'}</p>{filtersActive && <button className="button button-secondary" onClick={onClearFilters}>Limpiar filtros</button>}</div>}
+    ]} onRowClick={archivedView ? null : onEdit} rowAriaLabel={archivedView ? null : (item) => `Editar ${item.title}`} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <>{archivedView ? <button className="button button-secondary" onClick={() => onRestore(item)}>Restaurar</button> : <><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary" onClick={() => onArchive(item)}>Archivar</button></>}<button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />
+    {opportunities.length === 0 && <div className="empty-state opportunity-empty-state"><p>{filtersActive ? (archivedView ? 'No hay oportunidades archivadas que coincidan con los filtros.' : 'No hay oportunidades que coincidan con los filtros.') : archivedView ? 'Todavía no hay oportunidades archivadas.' : 'Todavía no hay oportunidades.'}</p>{filtersActive && <button type="button" className="clear-filters-button" onClick={onClearFilters}>Limpiar filtros</button>}</div>}
     </div>}
   </section>;
 }
 
-function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView, archivedLoading, onToggleArchived, onRestore, query, expandedColumns, onToggleColumn, onEdit, onMove, onArchive, onDelete }) {
+function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView, archivedLoading, onToggleArchived, onRestore, query, initiativeNavigation, expandedColumns, onToggleColumn, onEdit, onMove, onArchive, onDelete }) {
   const [statusFilter, setStatusFilter] = useState('all');
+  // A report card supplies the destination filter; every other navigation resets it to "all".
+  useEffect(() => {
+    setStatusFilter(initiativeNavigation?.statusFilter || 'all');
+  }, [initiativeNavigation]);
   // Cross-Selling is always a table; Iniciativas offers Kanban / Lista / Tabla, persisted per page.
   const tableOnly = page === 'crossSelling';
   const [selectedView, setSelectedView] = useState(() => loadViewMode('initiatives'));
@@ -1470,7 +1535,7 @@ function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView,
   const records = archivedView ? archivedInitiatives : initiatives;
   const rows = filterInitiativeRecords(records, { page, statusFilter, query }).map(toInitiativeRecord);
   const searching = Boolean(query.trim());
-  const heading = tableOnly ? 'Iniciativas de venta cruzada' : 'Iniciativas de desarrollo';
+  const heading = tableOnly ? 'Iniciativas de Cross-selling' : 'Iniciativas de desarrollo';
   const title = archivedView ? `${heading} · archivadas` : heading;
   const description = archivedView
     ? 'Registros ocultos del tablero activo. Permanecen íntegros y se pueden restaurar.'
@@ -1525,7 +1590,7 @@ function InitiativeTable({ tableId, rows, archived, emptyMessage, onEdit, onArch
     { id: 'createdAt', label: 'Creada', type: 'date', value: (item) => item.createdAt, render: (item) => (item.createdAt ? new Date(item.createdAt).toLocaleDateString('es-ES') : '—') },
     ...(archived ? [{ id: 'archivedBy', label: 'Archivada por', value: (item) => item.archivedByName }] : []),
   ];
-  return <div className="table-wrap"><DataTable tableId={tableId} className="data-table initiative-table" rows={rows} columns={columns} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <>{archived ? <button className="button button-secondary" onClick={() => onRestore(item)}>Restaurar</button> : <><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary" onClick={() => onArchive(item)}>Archivar</button></>}<button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />{rows.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div>;
+  return <div className="table-wrap"><DataTable tableId={tableId} className="data-table initiative-table" rows={rows} columns={columns} onRowClick={archived ? null : onEdit} rowAriaLabel={archived ? null : (item) => `Editar ${item.title}`} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <>{archived ? <button className="button button-secondary" onClick={() => onRestore(item)}>Restaurar</button> : <><button className="button button-secondary" onClick={() => onEdit(item)}>Editar</button><button className="button button-secondary" onClick={() => onArchive(item)}>Archivar</button></>}<button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button></> }} />{rows.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div>;
 }
 
 /**
@@ -1556,7 +1621,7 @@ function MoneyInput({ value, onChange, placeholder, required = false, disabled, 
   return <span className="amount-field"><input ref={inputRef} value={value} onChange={handleChange} onBlur={handleBlur} inputMode="decimal" autoComplete="off" placeholder={placeholder} required={required} disabled={disabled} {...inputProps} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span>;
 }
 
-function OpportunityDialog({ record, users = [], clients, towers, services, currentServiceYear, lobs, people, initiatives, onQuickCreate, onClose, onSave, saving, saveError, historyRefresh, onHistoryChange, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
+function OpportunityDialog({ record, milestones = null, onMilestonesChange, users = [], clients, towers, services, currentServiceYear, lobs, people, initiatives, onQuickCreate, onClose, onSave, saving, saveError, historyRefresh, onHistoryChange, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
   // True while a pending action has a due date: the server then derives "Fecha de próxima acción".
   const [nextActionDerived, setNextActionDerived] = useState(false);
   const dialogRef = useRef(null);
@@ -1590,6 +1655,12 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
   const [servicesAddedValueText, setServicesAddedValueText] = useState(() => formatAmountInput(record.servicesAddedValue || ''));
   const [error, setError] = useState('');
   const fieldErrors = useFieldErrors();
+  // "Próximo hito" comes from the earliest dated milestone in "Notas y acciones". Until those
+  // milestones load, the legacy saved values stay visible and are preserved on save.
+  const publishedMilestones = milestones?.id === form.id ? milestones.list : null;
+  const derivedMilestone = publishedMilestones === null ? null : deriveNextMilestone(publishedMilestones);
+  const milestone = derivedMilestone ? derivedMilestone.title : form.nextMilestone.trim();
+  const milestoneDate = derivedMilestone ? derivedMilestone.date : form.nextMilestoneDate.trim();
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1632,8 +1703,6 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
     const amount = parseAmount(amountText);
     const optionalMoney = (text) => (/\d/.test(text) ? formatCurrency(parseAmount(text)) : '');
     const selectedTowers = towers.filter((item) => form.towerIds.includes(item.id));
-    const milestone = form.nextMilestone.trim();
-    const milestoneDate = form.nextMilestoneDate.trim();
     try {
       await onSave({
         id: form.id,
@@ -1696,7 +1765,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <FormField form={fieldErrors} field="registryId" label="ICRM"><input value={form.registryId} onChange={(event) => update('registryId', event.target.value)} placeholder="Referencia ICRM" maxLength="120" disabled={saving} {...fieldErrors.fieldProps('registryId')} /><span className="field-hint">Opcional. Referencia del registro en ICRM.</span></FormField>
          <FormField form={fieldErrors} field="clientId" label="Cuenta" required><select value={form.clientId} onChange={(event) => { update('clientId', event.target.value); if (event.target.value) setForm((current) => ({ ...current, account: clients.find((item) => item.id === event.target.value)?.name || current.account })); }} aria-required="true" disabled={saving} {...fieldErrors.fieldProps('clientId')}><option value="">{form.account || 'Selecciona una cuenta'}</option>{clients.filter((item) => item.active || item.id === form.clientId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('clients', (id) => { update('clientId', id); setForm((current) => ({ ...current, clientId: id, account: clients.find((item) => item.id === id)?.name || current.account })); })}>+ Crear cuenta</button></FormField>
         <label className="form-field">Etapa<select value={form.stage} onChange={(event) => { ['resolutionDate', 'outcome', 'closureReason'].forEach(fieldErrors.clear); update('stage', event.target.value); }} disabled={saving}>{stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}</select></label>
-         <label className="form-field">Origen<select value={form.origin} onChange={(event) => { fieldErrors.clear('initiativeId'); setForm((current) => applyOriginChange(current, event.target.value)); }} disabled={saving || isConversion}><option value="">Sin definir</option>{opportunityOrigins.map((origin) => <option key={origin} value={origin}>{origin === 'Cross-selling' ? 'Venta cruzada' : origin}</option>)}</select>{form.initiativeId && !form.origin && <span className="field-hint">Se guardará como «Iniciativa interna».</span>}</label>
+         <label className="form-field">Origen<select value={form.origin} onChange={(event) => { fieldErrors.clear('initiativeId'); setForm((current) => applyOriginChange(current, event.target.value)); }} disabled={saving || isConversion}><option value="">Sin definir</option>{opportunityOrigins.map((origin) => <option key={origin} value={origin}>{origin}</option>)}</select>{form.initiativeId && !form.origin && <span className="field-hint">Se guardará como «Iniciativa interna».</span>}</label>
         {requiresOriginInitiative(form.origin) && <FormField form={fieldErrors} field="initiativeId" label="Iniciativa de origen" required><select value={form.initiativeId} onChange={(event) => update('initiativeId', event.target.value)} aria-required="true" disabled={saving || isConversion} {...fieldErrors.fieldProps('initiativeId')}><option value="">Selecciona una iniciativa</option>{initiativeChoices.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.title}{item.archivedAt ? ' (archivada)' : ''}</option>)}</select><span className="field-hint">{linkedInitiative ? `Vinculada a ${linkedInitiative.id} · ${linkedInitiative.title}. ` : ''}{isConversion ? 'Al guardar esta oportunidad, la iniciativa se marcará como Completada.' : 'Los ciclos de vida de la iniciativa y la oportunidad son independientes.'}</span></FormField>}
          <FormField form={fieldErrors} field="ownerId" label="Responsable" required><select value={form.ownerId} onChange={(event) => update('ownerId', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('ownerId')}><option value="">{form.owner || 'Selecciona un responsable'}</option>{people.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button type="button" className="inline-link" onClick={() => onQuickCreate('people', (id) => update('ownerId', id))}>+ Crear responsable</button></FormField>
         <AssigneeField value={form.assignedUserId} users={users} onChange={(value) => update('assignedUserId', value)} disabled={saving} />
@@ -1710,8 +1779,8 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
         <FormField form={fieldErrors} field="resolutionDate" label="Fecha resolución" required={isResult}><input type="date" value={form.resolutionDate} onChange={(event) => update('resolutionDate', event.target.value)} aria-required={isResult ? 'true' : undefined} disabled={saving} {...fieldErrors.fieldProps('resolutionDate')} /></FormField>
         <FormField form={fieldErrors} field="startDate" label="Fecha inicio"><input type="date" value={form.startDate} onChange={(event) => { fieldErrors.clear('endDate'); update('startDate', event.target.value); }} disabled={saving} {...fieldErrors.fieldProps('startDate')} /></FormField>
         <FormField form={fieldErrors} field="endDate" label="Fecha fin"><input type="date" value={form.endDate} min={form.startDate || undefined} onChange={(event) => update('endDate', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('endDate')} /></FormField>
-        <label className="form-field">Próximo hito<input value={form.nextMilestone} onChange={(event) => update('nextMilestone', event.target.value)} placeholder="Ej. Revisión de propuesta" disabled={saving} /></label>
-        <label className="form-field">Fecha próximo hito<input type="date" value={form.nextMilestoneDate} onChange={(event) => update('nextMilestoneDate', event.target.value)} disabled={saving} /></label>
+        <label className="form-field">Próximo hito<input value={milestone} readOnly placeholder="Sin hito con fecha" /><span className="field-hint">Se calcula desde el hito más próximo de «Notas y acciones».</span></label>
+        <label className="form-field">Fecha próximo hito<input type="date" value={milestoneDate} readOnly /></label>
         <FormField form={fieldErrors} field="nextActionDate" label="Fecha de próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => update('nextActionDate', event.target.value)} disabled={saving || nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Independiente del próximo hito. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField>
         <h3 className="form-section-title">Clasificación comercial</h3>
          <label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => update('deliveryType', event.target.value)} disabled={saving}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
@@ -1733,7 +1802,7 @@ function OpportunityDialog({ record, users = [], clients, towers, services, curr
       <MultiSelect legend="Servicios" hint={`Solo se asignan servicios activos del ejercicio ${currentServiceYear}. Los vínculos de otros ejercicios o inactivos se conservan y se pueden quitar.`} options={buildServiceOptions(services, form.serviceIds, currentServiceYear)} selected={form.serviceIds} onChange={(ids) => update('serviceIds', ids)} disabled={saving} />
       <WorkspaceLinksEditor links={form.links} onChange={(links) => update('links', links)} disabled={saving} />
       {isEditing && <CardHistory opportunityId={form.id} refreshKey={historyRefresh} />}
-       {isEditing && <RecordActions type="opportunities" id={form.id} onScheduledChange={setNextActionDerived} onMutation={onHistoryChange} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(form.id, date); }} />}
+       {isEditing && <RecordActions type="opportunities" id={form.id} onScheduledChange={setNextActionDerived} onMilestonesChange={(list) => onMilestonesChange?.({ id: form.id, list })} onMutation={onHistoryChange} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(form.id, date); }} />}
        <RecordComments kind="opportunities" id={isEditing ? form.id : ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />
       <div className="dialog-hint"><span className="info-mark">i</span> Las propuestas y estimaciones se gestionan como registros independientes vinculados.</div>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -1750,7 +1819,7 @@ function MasterPanel({ title, records, kind, headers, onEdit, onDeactivate, onDe
     : kind === 'lobs'
       ? 'Una LoB no se puede desactivar ni eliminar mientras alguna tower u oportunidad la referencie.'
       : hasLifecycle ? 'Desactivar conserva el registro y sus vínculos. Eliminar solo es posible si no tiene vínculos.' : 'Cada tower tiene un responsable asignado. Las towers vinculadas no se pueden eliminar.';
-  // Services: the description stays on one truncated line (full text in the tooltip) and a row click opens its read-only detail.
+  // Services: the description stays on one truncated line (full text in the tooltip); its detail stays available as an explicit action.
   const isServices = kind === 'services';
   const [detail, setDetail] = useState(null);
   const columnFor = (field, index) => (isServices && field === 'description'
@@ -1760,7 +1829,7 @@ function MasterPanel({ title, records, kind, headers, onEdit, onDeactivate, onDe
     ...columns.map(columnFor),
     ...(isServices ? [{ id: 'links', label: 'Enlaces', value: (record) => (record.links || []).map((link) => link.title).join(', '), render: (record) => <WorkspaceLinkList links={record.links} /> }] : []),
     ...(hasLifecycle ? [{ id: 'status', label: 'Estado', value: (record) => (record.active ? 'Activo' : 'Inactivo') }] : []),
-  ]} onRowClick={isServices ? setDetail : null} rowAriaLabel={isServices ? (record) => `Ver detalle de ${record.name}` : null} actions={{ label: 'Acciones', className: 'master-actions', render: (record) => <><button className="button button-secondary" onClick={() => onEdit(kind, record)}>Editar</button>{hasLifecycle && record.active && <button className="button button-secondary" onClick={() => onDeactivate(kind, record)}>Desactivar</button>}<button className="button button-secondary button-danger" onClick={() => onDelete(kind, record)}>Eliminar</button></> }} />{records.length === 0 && <p className="empty-state">Todavía no hay registros. Crea uno para poder seleccionarlo en iniciativas y oportunidades.</p>}</div></section>{detail && <ServiceDetailsDialog service={detail} onClose={() => setDetail(null)} />}</>;
+  ]} onRowClick={(record) => onEdit(kind, record)} rowAriaLabel={(record) => `Editar ${record.name}`} actions={{ label: 'Acciones', className: 'master-actions', render: (record) => <>{isServices && <button className="button button-secondary" onClick={() => setDetail(record)}>Detalles</button>}<button className="button button-secondary" onClick={() => onEdit(kind, record)}>Editar</button>{hasLifecycle && record.active && <button className="button button-secondary" onClick={() => onDeactivate(kind, record)}>Desactivar</button>}<button className="button button-secondary button-danger" onClick={() => onDelete(kind, record)}>Eliminar</button></> }} />{records.length === 0 && <p className="empty-state">Todavía no hay registros. Crea uno para poder seleccionarlo en iniciativas y oportunidades.</p>}</div></section>{detail && <ServiceDetailsDialog service={detail} onClose={() => setDetail(null)} />}</>;
 }
 
 /** Read-only detail of one service of the Datos Maestros catalog. */
@@ -1778,7 +1847,7 @@ function ServiceDetailsDialog({ service, onClose }) {
 }
 
 /** Services of one fiscal year, with year tabs and the new-year action. */
-function ServicesPanel({ services, serviceYears, activeYear, onSelectYear, onNewYear, onEdit, onDeactivate, onDelete }) {
+function ServicesPanel({ services, serviceYears, activeYear, onSelectYear, onNewYear, onDeleteYear, onEdit, onDeactivate, onDelete }) {
   const years = yearNumbers(serviceYears.years);
   return <div className="service-years">
     <div className="service-year-bar">
@@ -1788,8 +1857,10 @@ function ServicesPanel({ services, serviceYears, activeYear, onSelectYear, onNew
       </div>
       <div className="service-year-actions">
         <button type="button" className="button button-secondary" onClick={onNewYear}><Icon name="plus" size={16} /> Nuevo ejercicio</button>
+        {activeYear !== null && <button type="button" className="button button-secondary button-danger" onClick={() => onDeleteYear(activeYear)}>Eliminar ejercicio {activeYear}</button>}
       </div>
     </div>
+    {activeYear !== null && <p className="field-hint">El ejercicio solo se puede eliminar si no tiene servicios; en ese caso el servidor lo impide y muestra el motivo.</p>}
     {activeYear !== null && !years.includes(serviceYears.currentYear) && <p className="form-error" role="status">No existe el ejercicio {serviceYears.currentYear}: crea el ejercicio (o cópialo del anterior) para poder asignar servicios a iniciativas y oportunidades.</p>}
     <MasterPanel title={activeYear === null ? 'Servicios' : `Servicios ${activeYear}`} records={activeYear === null ? [] : servicesOfYear(services, activeYear)} kind="services" headers={['Servicio', 'Descripción']} onEdit={onEdit} onDeactivate={onDeactivate} onDelete={onDelete} />
   </div>;

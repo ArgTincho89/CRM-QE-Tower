@@ -111,11 +111,7 @@ export function loadReportDataset(db) {
       `SELECT a.entity_type, a.entity_id, c.user_name, c.created_at
          FROM record_action_comments c JOIN record_actions a ON a.id = c.action_id`,
     ).all(),
-    assignments: db.prepare(
-      `SELECT COALESCE(u.name, '') AS user_name, n.created_at
-         FROM notifications n LEFT JOIN users u ON u.id = n.user_id
-        WHERE n.kind = 'assignment'`,
-    ).all(),
+
   };
 }
 
@@ -257,27 +253,6 @@ function pipelineAtPeriodEnd(dataset, period) {
   return { count: open.length, qeAmount: round2(open.reduce((total, item) => total + qeAmountOf(item), 0)), weightedAmount: weighted === null ? null : round2(weighted) };
 }
 
-function countByUser(rows, period) {
-  const counts = new Map();
-  for (const row of rows || []) {
-    if (periodOf(row.created_at) !== period) continue;
-    const name = row.user_name || 'Sistema';
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return counts;
-}
-
-function activityByUser(dataset, period) {
-  const comments = countByUser(dataset.comments, period);
-  const actionRows = [...(dataset.actions || []), ...(dataset.actionComments || [])];
-  const actions = countByUser(actionRows, period);
-  const events = countByUser(dataset.events, period);
-  const names = new Set([...comments.keys(), ...actions.keys(), ...events.keys()]);
-  return [...names].map((userName) => {
-    const row = { userName, comments: comments.get(userName) ?? 0, actions: actions.get(userName) ?? 0, events: events.get(userName) ?? 0 };
-    return { ...row, total: row.comments + row.actions + row.events };
-  }).sort((a, b) => b.total - a.total || a.userName.localeCompare(b.userName, 'es'));
-}
 
 function topClients(items) {
   const byClient = new Map();
@@ -341,11 +316,7 @@ export function buildMonthlyReport(dataset, period, { generatedAt, live = false 
         .sort((a, b) => a.endDate.localeCompare(b.endDate) || a.id.localeCompare(b.id)),
       horizonDays: AGREEMENT_ENDING_HORIZON_DAYS,
     },
-    activity: activityByUser(dataset, period),
     topClients: topClients(createdOpportunities),
-    assignments: [...countByUser(dataset.assignments, period)]
-      .map(([userName, count]) => ({ userName, count }))
-      .sort((a, b) => b.count - a.count || a.userName.localeCompare(b.userName, 'es')),
   };
 }
 

@@ -3,11 +3,11 @@ import {
   createOperationRecord, listActivityCatalog, listOperationRecords, reorderTalents, updateOperationRecord,
 } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
-import { PEOPLE_TABS, TRAINING_TABS } from './navigation.js';
+import { PEOPLE_TABS, TEAM_CALENDAR_BOOKMARKLET, TRAINING_TABS, VACATIONS_URL } from './navigation.js';
 import {
   ACTIVITY_FORM_FIELDS, ASSIGNMENT_FORM_FIELDS, CAREER_LEVELS, COURSE_FORM_FIELDS, DEFAULT_PERFORMANCE_STATUS, PERFORMANCE_FORM_FIELDS, PERFORMANCE_STATUSES,
   PLAN_FORM_FIELDS, PLAN_STATUS_DEFAULTS, SKILL_FORM_FIELDS, SKILL_LEVELS, TALENT_CATEGORIES, TALENT_FORM_FIELDS, TALENT_PROFILES,
-  buildActivityMatrix, composeTalentName, computeAssignmentTotals, computeAvailability, configuredCareerLevels, filterRecords, isAvailable, mergeOptions,
+  buildActivityMatrix, composeTalentName, computeAssignmentTotals, computeAvailability, configuredCareerLevels, filterRecords, groupPerformanceReviews, isAvailable, mergeOptions,
   overAllocatedTalents, performanceYears, safeExternalUrl, skillLevelLabel, syncPrimaryTower, talentAvailability, validateActivityForm, validateAssignmentForm,
   validateCourseForm, validatePerformanceCreateForm, validatePerformanceForm, validatePlanForm, validateSkillForm, validateTalentCreateForm,
 } from './people.js';
@@ -21,6 +21,7 @@ import ResizableDialog from './ResizableDialog.jsx';
 import { formatCurrency } from './money.js';
 import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planYearOptions, validityLabel } from './training.js';
 import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
+import RecordActions from './RecordActions.jsx';
 
 const EYEBROW = 'PERSONAS';
 const TALENT_CATEGORY_LABELS = { 'QA Tester': 'Analista de pruebas QA', 'QA Engineer': 'Ingeniero/a QA', 'QA Otros': 'Otros perfiles QA' };
@@ -33,9 +34,12 @@ const useRecordActions = (resource, options) => useSharedRecordActions(resource,
  * "Personas": talents, competencies, the activity catalog by level, assignments, training and
  * performance reviews. Each tab loads its own data; talents, catalogs and masters feed the selects.
  */
-export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized }) {
+export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, onOpenCertifications, onOpenTrainingSection }) {
   const [tab, setTab] = useState(() => loadPeopleTab());
   const [trainingTab, setTrainingTab] = useState(() => loadTrainingTab());
+  const [certificationFilter, setCertificationFilter] = useState(null);
+  const [planFilter, setPlanFilter] = useState(null);
+  const [catalogFilter, setCatalogFilter] = useState(null);
   const options = { onUnauthorized };
   const talents = useCollection(() => listOperationRecords('talents'), options);
   const activities = useCollection(listActivityCatalog, options);
@@ -48,6 +52,19 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const strategies = useCollection(() => listOperationRecords('training-strategies'), options);
   const selectTab = (id) => { setTab(id); savePeopleTab(id); };
   const selectTrainingTab = (id) => { setTrainingTab(id); saveTrainingTab(id); };
+  // Strategy metrics navigate inside Formación with a ready-made filter.
+  useEffect(() => {
+    const target = trainingNavigation?.tab;
+    if (!TRAINING_TABS.some((item) => item.id === target)) return;
+    const filter = trainingNavigation.filter || {};
+    setTab('training');
+    savePeopleTab('training');
+    setTrainingTab(target);
+    saveTrainingTab(target);
+    if (target === 'talentCertifications') setCertificationFilter({ ...filter });
+    if (target === 'trainingPlan') setPlanFilter({ ...filter });
+    if (target === 'trainingCatalog') setCatalogFilter({ ...filter });
+  }, [trainingNavigation]);
   // Talent names appear in every other table, so a talent change reloads them too.
   const reloadTalents = () => { talents.reload(); skills.reload(); assignments.reload(); plan.reload(); reviews.reload(); certifications.reload(); };
   const reloadActivities = () => { activities.reload(); skills.reload(); };
@@ -59,12 +76,13 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
     {tab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
     {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} {...shared} />}
     {tab === 'training' && <TabStrip tabs={TRAINING_TABS} active={trainingTab} onSelect={selectTrainingTab} label="Formación" className="ops-subtabs">
-      {trainingTab === 'trainingCatalog' && <TrainingCatalogPanel collection={courses} reloadPlan={() => { plan.reload(); certifications.reload(); }} onNotice={onNotice} />}
-      {trainingTab === 'trainingPlan' && <TrainingPlanPanel collection={plan} courses={courses.records} {...shared} />}
-      {trainingTab === 'talentCertifications' && <TalentCertificationsPanel collection={certifications} courses={courses.records} eyebrow={EYEBROW} {...shared} />}
-      {trainingTab === 'trainingStrategy' && <TrainingStrategyPanel collection={strategies} certifications={certifications.records} courses={courses.records} plan={plan.records} eyebrow={EYEBROW} onNotice={onNotice} />}
+      {trainingTab === 'trainingCatalog' && <TrainingCatalogPanel collection={courses} reloadPlan={() => { plan.reload(); certifications.reload(); }} onNotice={onNotice} filter={catalogFilter} />}
+      {trainingTab === 'trainingPlan' && <TrainingPlanPanel collection={plan} courses={courses.records} filter={planFilter} {...shared} />}
+      {trainingTab === 'talentCertifications' && <TalentCertificationsPanel collection={certifications} courses={courses.records} eyebrow={EYEBROW} certificationTarget={certificationTarget} onCertificationTargetHandled={onCertificationTargetHandled} filter={certificationFilter} {...shared} />}
+      {trainingTab === 'trainingStrategy' && <TrainingStrategyPanel collection={strategies} certifications={certifications.records} courses={courses.records} plan={plan.records} eyebrow={EYEBROW} onNotice={onNotice} onOpenCertifications={onOpenCertifications} onOpenTrainingSection={onOpenTrainingSection} />}
     </TabStrip>}
     {tab === 'performanceReview' && <PerformanceReviewPanel collection={reviews} {...shared} />}
+    {tab === 'vacations' && <VacationsPanel onNotice={onNotice} />}
   </TabStrip>;
 }
 
@@ -235,7 +253,7 @@ function SkillsPanel({ collection, activities, talents, onNotice }) {
     return CAREER_LEVELS.filter((level) => levels.includes(level) || keep.includes(level));
   };
   return <>
-      <RecordPanel title="Competencias por talento" description="Nivel actual y objetivo de cada persona en las actividades del catálogo. «Nivel» es el nivel de carrera (L1–L7) de la persona en el catálogo de actividades." tableId="people-skills"
+      <RecordPanel title="Competencias por talento" description="Nivel actual y objetivo de cada persona en las actividades del catálogo. Pulsa una fila para editarla. «Nivel» es el nivel de carrera (L1–L7) de la persona en el catálogo de actividades." tableId="people-skills"
       columns={[
         { id: 'talentName', label: 'Persona', value: (row) => row.talentName },
         { id: 'activityName', label: 'Actividad (competencia)', value: (row) => row.activityName },
@@ -248,6 +266,7 @@ function SkillsPanel({ collection, activities, talents, onNotice }) {
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar competencias"
       createLabel="Nueva competencia" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar competencia de ${row.talentName}`}
       emptyMessage="Todavía no hay competencias registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar competencia' : 'Nueva competencia'}
       fields={[
@@ -289,7 +308,7 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
   const editing = actions.editing;
   const categories = mergeOptions([], collection.records.map((activity) => activity.category));
   return <section className="secondary-panel">
-      <div className="secondary-panel-heading"><div><h2>Catálogo de actividades por niveles</h2><p>Actividades esperadas en cada nivel de carrera. Una actividad usada en «Competencias por talento» no se puede eliminar.</p></div><span className="record-count">{rows.length} actividades</span></div>
+      <div className="secondary-panel-heading"><div><h2>Catálogo de actividades por niveles</h2><p>Actividades esperadas en cada nivel de carrera. Pulsa una fila para editarla. Una actividad usada en «Competencias por talento» no se puede eliminar.</p></div><span className="record-count">{rows.length} actividades</span></div>
     <div className="ops-toolbar">
       <SearchBox value={query} onChange={setQuery} label="Buscar actividades" />
       <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva actividad</button>
@@ -308,7 +327,9 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
           : <table className="data-table secondary-table ops-matrix">
             <caption className="sr-only">Catálogo de actividades por nivel de carrera L1 a L7</caption>
             <thead><tr><th scope="col">ID</th><th scope="col">Actividad (competencia)</th><th scope="col">Competencia - Categoría</th>{CAREER_LEVELS.map((level) => <th key={level} scope="col" className="ops-matrix-level">{level}</th>)}<th scope="col" className="actions-header">Acciones</th></tr></thead>
-            <tbody>{rows.map((row) => <tr key={row.id}><td>{row.id}</td><th scope="row">{row.name}</th><td>{row.category || '—'}</td>{row.cells.map((cell) => <td key={cell.level} className="ops-matrix-level"><MatrixCell cell={cell} /></td>)}
+            <tbody>{rows.map((row) => <tr key={row.id} className="row-clickable" tabIndex={0} aria-label={`Editar ${row.name}`}
+              onClick={(event) => { if (!event.target.closest('button, a, input, select, textarea, label')) actions.setEditing(byId.get(row.id)); }}
+              onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); actions.setEditing(byId.get(row.id)); } }}><td>{row.id}</td><th scope="row">{row.name}</th><td>{row.category || '—'}</td>{row.cells.map((cell) => <td key={cell.level} className="ops-matrix-level"><MatrixCell cell={cell} /></td>)}
               <td className="master-actions"><button type="button" className="button button-secondary" onClick={() => actions.setEditing(byId.get(row.id))} aria-label={`Editar ${row.name}`}>Editar</button><button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(byId.get(row.id))} aria-label={`Eliminar ${row.name}`}>Eliminar</button></td></tr>)}</tbody>
           </table>}
       {!collection.loading && !collection.error && rows.length === 0 && <p className="empty-state">{query.trim() ? 'No hay actividades que coincidan con la búsqueda.' : 'El catálogo de actividades está vacío.'}</p>}
@@ -336,8 +357,24 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, onNotice
   const overAllocated = overAllocatedTalents(collection.records);
   const rows = filterRecords(collection.records, query, ['talentName', 'towerName', 'lobName', 'clientName', 'startDate', 'endDate']);
   const editing = actions.editing;
+  const today = toLocalIsoDate(new Date());
+  // "Finalizar asignacion" is only offered once the end date has been reached; reopening clears the marker.
+  const toggleCompletion = async (row) => {
+    const finishing = !row.completedDate;
+    const question = finishing
+      ? `¿Finalizar la asignación de ${row.talentName}? El evento «Fin de asignación» se marcará como completado.`
+      : `¿Reabrir la asignación de ${row.talentName}? El evento volverá a mostrarse pendiente.`;
+    if (!window.confirm(question)) return;
+    try {
+      await updateOperationRecord('assignments', row.id, { completedDate: finishing ? today : '' });
+      collection.reload();
+      onNotice?.(finishing ? 'Asignación finalizada.' : 'Asignación reabierta.');
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudo actualizar la asignación.', 'error');
+    }
+  };
   return <>
-    <RecordPanel title="Asignaciones" description="Dedicación de cada talento por tower, LoB y cliente, con fechas opcionales de inicio y fin. Se avisa cuando el total de un talento supera el 100 %." tableId="people-assignments"
+    <RecordPanel title="Asignaciones" description="Dedicación de cada talento por tower, LoB y cliente, con fechas opcionales de inicio y fin. Pulsa una fila para editarla. Se avisa cuando el total de un talento supera el 100 %." tableId="people-assignments"
       columns={[
         { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
         { id: 'towerName', label: 'Tower', value: (row) => row.towerName },
@@ -346,10 +383,15 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, onNotice
         { id: 'percentage', label: '% asignación', type: 'number', value: (row) => row.percentage, render: (row) => formatNumber(row.percentage, { suffix: ' %' }) },
         { id: 'startDate', label: 'Fecha inicio', type: 'date', value: (row) => row.startDate },
         { id: 'endDate', label: 'Fecha fin', type: 'date', value: (row) => row.endDate },
+        { id: 'completion', label: 'Finalización', sortable: false, value: (row) => row.completedDate, cellClassName: 'ops-wrap',
+          render: (row) => (row.endDate && row.endDate <= today
+            ? <button type="button" className={row.completedDate ? 'button button-secondary' : 'button button-primary'} onClick={() => void toggleCompletion(row)}>{row.completedDate ? 'Reabrir asignacion' : 'Finalizar asignacion'}</button>
+            : (row.completedDate || '—')) },
         { id: 'total', label: 'Total del talento', type: 'number', value: (row) => totals.get(row.talentId), render: (row) => { const total = totals.get(row.talentId) || 0; return <span className={total > 100 ? 'status-pill orange' : 'status-pill green'}>{formatNumber(total, { suffix: ' %' })}{total > 100 ? ' · supera el 100 %' : ''}</span>; } },
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar asignaciones"
       createLabel="Nueva asignación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar asignación de ${row.talentName}`}
       emptyMessage="Todavía no hay asignaciones." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
       {overAllocated.length > 0 && <p className="ops-warning" role="status">Aviso: {overAllocated.map((item) => `${item.talentName} (${formatNumber(item.total, { suffix: ' %' })})`).join(', ')} {overAllocated.length === 1 ? 'supera' : 'superan'} el 100 % de asignación.</p>}
     </RecordPanel>
@@ -362,8 +404,9 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, onNotice
         { id: 'percentage', label: '% asignación', type: 'number', required: true, hint: 'Entre 0 y 100; se admiten decimales (p. ej. 62,5).' },
         { id: 'startDate', label: 'Fecha inicio', type: 'date', hint: 'Opcional. Vacía = desde siempre.' },
         { id: 'endDate', label: 'Fecha fin', type: 'date', hint: 'Opcional. Aparece en el Calendario.' },
+        { id: 'completedDate', label: 'Fecha de finalización', type: 'date', hint: 'Opcional. Se marca también desde el botón «Finalizar asignacion» de la tabla.' },
       ]}
-      initialValues={{ talentId: editing.talentId || '', towerId: editing.towerId || '', lobId: editing.lobId || '', clientId: editing.clientId || '', percentage: numberToInput(editing.percentage), startDate: editing.startDate || '', endDate: editing.endDate || '' }}
+      initialValues={{ talentId: editing.talentId || '', towerId: editing.towerId || '', lobId: editing.lobId || '', clientId: editing.clientId || '', percentage: numberToInput(editing.percentage), startDate: editing.startDate || '', endDate: editing.endDate || '', completedDate: editing.completedDate || '' }}
       validate={validateAssignmentForm} formFields={ASSIGNMENT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {actions.deleteDialog}
   </>;
@@ -377,18 +420,70 @@ function ExternalLink({ url, label = 'Abrir' }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{label}<span className="sr-only"> (se abre en una pestaña nueva)</span></a> : '—';
 }
 
+/** Vacation deep links; the SAP bookmarklet is a manual one-time setup done by the user. */
+function VacationsPanel({ onNotice }) {
+  const bookmarkletRef = useRef(null);
+  const [copied, setCopied] = useState(false);
+  // React 19 rejects javascript: URLs at render time, so the exact code is set on the DOM node.
+  useEffect(() => { bookmarkletRef.current?.setAttribute('href', TEAM_CALENDAR_BOOKMARKLET); }, []);
+  const copyBookmarklet = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(TEAM_CALENDAR_BOOKMARKLET);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = TEAM_CALENDAR_BOOKMARKLET;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        const ok = document.execCommand('copy');
+        input.remove();
+        if (!ok) throw new Error('copy failed');
+      }
+      setCopied(true);
+      onNotice?.('Bookmarklet copiado. Pégalo como marcador en SAP.');
+    } catch {
+      onNotice?.('No se pudo copiar el bookmarklet. Copia el código manualmente.', 'error');
+    }
+  };
+  return <section className="secondary-panel vacations-panel">
+    <div className="secondary-panel-heading"><div><h2>Vacaciones</h2><p>Consulta de ausencias en SuccessFactors. SAP no expone un parámetro de URL público para filtrar el calendario de equipo: el bookmarklet se configura una sola vez dentro de SAP.</p></div></div>
+    <div className="vacations-actions"><ExternalLink url={VACATIONS_URL} label="Lista de vacaciones" /></div>
+    <h3>Calendario de equipo (reportes directos)</h3>
+    <p>Arrastra este enlace a la barra de marcadores mientras SAP esté abierto. Después pulsa el marcador desde SAP para abrir el calendario de equipo filtrado por reportes directos. El CRM no inyecta scripts en SAP.</p>
+    <p><a ref={bookmarkletRef} href="#" className="bookmarklet-link" draggable onClick={(event) => event.preventDefault()}>Calendario de equipo (reportes directos)</a></p>
+    <p>Si el navegador no permite arrastrar enlaces, copia este código y créalo como marcador manual:</p>
+    <pre className="bookmarklet-code"><code>{TEAM_CALENDAR_BOOKMARKLET}</code></pre>
+    <button type="button" className="button button-secondary" onClick={() => void copyBookmarklet()}>{copied ? 'Bookmarklet copiado' : 'Copiar bookmarklet'}</button>
+  </section>;
+}
+
 const priceText = (value) => (value === null || value === undefined || value === '' ? '' : formatCurrency(value));
 
-function TrainingCatalogPanel({ collection, reloadPlan, onNotice }) {
-  const [query, setQuery] = useState('');
+function TrainingCatalogPanel({ collection, reloadPlan, onNotice, filter = null }) {
+  const [query, setQuery] = useState(filter?.query || '');
+  const [categoryFilter, setCategoryFilter] = useState(filter?.category || '');
+  const [typeFilter, setTypeFilter] = useState(filter?.type || '');
   const [detail, setDetail] = useState(null);
   const reload = () => { collection.reload(); reloadPlan(); };
   const actions = useRecordActions('training-catalog', { reload, onNotice, describe: (row) => row.name, noun: 'la formación' });
-  const rows = filterRecords(collection.records, query, ['name', 'family', 'istqbCategory', 'types', 'provider', 'level', 'description']);
+  useEffect(() => {
+    if (!filter) return;
+    setQuery(filter.query || '');
+    setCategoryFilter(filter.category || '');
+    setTypeFilter(filter.type || '');
+  }, [filter]);
+  const rows = filterRecords(collection.records, query, ['name', 'family', 'istqbCategory', 'types', 'provider', 'level', 'description'])
+    .filter((row) => !categoryFilter || row.istqbCategory === categoryFilter)
+    .filter((row) => !typeFilter || row.types === typeFilter);
   const editing = actions.editing;
   const suggestions = (key) => mergeOptions([], collection.records.map((row) => row[key]));
+  const categoryOptions = mergeOptions([], collection.records.map((row) => row.istqbCategory));
+  const typeOptions = mergeOptions([], collection.records.map((row) => row.types));
   return <>
-      <RecordPanel title="Catálogo de formación" description="Formaciones y certificaciones disponibles. Pulsa una fila para ver su detalle. No se puede eliminar una formación usada en el plan de formación o en «Certificaciones por talento»." tableId="people-training-catalog"
+      <RecordPanel title="Catálogo de formación" description="Formaciones y certificaciones disponibles. Pulsa una fila para editar su ficha. No se puede eliminar una formación usada en el plan de formación o en «Certificaciones por talento»." tableId="people-training-catalog"
       columns={[
         { id: 'name', label: 'Formación', value: (row) => row.name, cellClassName: 'ops-wrap' },
         ...COURSE_TEXT_FIELDS.map(([key, label]) => ({ id: key, label, value: (row) => row[key] })),
@@ -400,9 +495,14 @@ function TrainingCatalogPanel({ collection, reloadPlan, onNotice }) {
         { id: 'validityMonths', label: 'Vigencia/Meses', type: 'number', value: (row) => (row.noExpiry ? 100000 : row.validityMonths), render: (row) => (row.noExpiry ? 'No expira' : formatNumber(row.validityMonths) || '—') },
       ]}
       rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar formaciones"
-      createLabel="Crear certificación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
-      onRowClick={setDetail} rowAriaLabel={(row) => `Ver detalle de ${row.name}`}
-      emptyMessage="Todavía no hay formaciones en el catálogo." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
+      createLabel="Crear certificación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar ${row.name}`}
+      emptyMessage="Todavía no hay formaciones en el catálogo." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
+      <div className="ops-filters" role="group" aria-label="Filtros del catálogo de formación">
+        <label className="filter-select ops-filter-select"><span>Categoría ISTQB</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="">Todas</option>{categoryOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label className="filter-select ops-filter-select"><span>Tipos</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="">Todos</option>{typeOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+      </div>
+    </RecordPanel>
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar formación' : 'Crear certificación'}
       fields={[
         { id: 'name', label: 'Formación', required: true, wide: true },
@@ -437,20 +537,30 @@ function TrainingCatalogPanel({ collection, reloadPlan, onNotice }) {
   </>;
 }
 
-function TrainingPlanPanel({ collection, courses, talents, onNotice }) {
+function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = null }) {
   const currentYear = new Date().getFullYear();
   const [query, setQuery] = useState('');
-  const [yearFilter, setYearFilter] = useState(String(currentYear));
+  const [yearFilter, setYearFilter] = useState(filter?.year || String(currentYear));
+  const [statusFilter, setStatusFilter] = useState(filter?.status || '');
   const actions = useRecordActions('training-plan', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${row.courseLabel}`, noun: 'la fila del plan' });
-  const yearOptions = planYearOptions(collection.records, currentYear);
+  useEffect(() => {
+    if (!filter) return;
+    setYearFilter(filter.year || String(currentYear));
+    setStatusFilter(filter.status || '');
+  }, [filter, currentYear]);
+  const statusOptions = mergeOptions(PLAN_STATUS_DEFAULTS, collection.records.map((row) => row.status));
+  const baseYearOptions = planYearOptions(collection.records, currentYear);
+  const yearOptions = yearFilter && !baseYearOptions.some((option) => option.value === yearFilter)
+    ? [{ value: yearFilter, label: yearFilter }, ...baseYearOptions]
+    : baseYearOptions;
   const yearRows = filterPlanByYear(collection.records, yearFilter);
-  const rows = filterRecords(yearRows, query, ['talentName', 'task', 'courseLabel', 'family', 'status', 'evidence', 'nextStep']);
+  const rows = filterRecords(yearRows, query, ['talentName', 'task', 'courseLabel', 'family', 'status', 'evidence', 'nextStep'])
+    .filter((row) => !statusFilter || row.status === statusFilter);
   const editing = actions.editing;
   const courseById = new Map(courses.map((course) => [course.id, course]));
-  const statusOptions = mergeOptions(PLAN_STATUS_DEFAULTS, collection.records.map((row) => row.status));
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
   return <>
-    <RecordPanel title="Plan de formación" description="Formación planificada por persona. El curso puede venir del catálogo o escribirse libremente." tableId="people-training-plan"
+    <RecordPanel title="Plan de formación" description="Formación planificada por persona. Pulsa una fila para editarla. El curso puede venir del catálogo o escribirse libremente." tableId="people-training-plan"
       columns={[
         { id: 'talentName', label: 'QA', value: (row) => row.talentName },
         { id: 'task', label: 'Tarea', value: (row) => row.task },
@@ -469,11 +579,13 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice }) {
       ]}
       rows={rows} totalCount={yearRows.length} query={query} onQueryChange={setQuery} searchLabel="Buscar en el plan de formación"
       createLabel="Nueva fila del plan" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar fila del plan de ${row.talentName}`}
       emptyMessage={collection.records.length === 0 ? 'Todavía no hay formación planificada.' : 'No hay filas del plan en el año seleccionado.'} loading={collection.loading} error={collection.error} onRetry={collection.reload}>
       <div className="ops-filters" role="group" aria-label="Filtros del plan de formación">
         <label className="filter-select ops-filter-select"><span>Año (fecha inicio)</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
           {yearOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select></label>
+        <label className="filter-select ops-filter-select"><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">Todos</option>{statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
         {yearFilter !== ALL_YEARS && <span className="field-hint">Filas cuya «Fecha Inicio» es de ese año; «Sin fecha» agrupa las filas sin fecha de inicio.</span>}
       </div>
     </RecordPanel>
@@ -511,19 +623,70 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice }) {
 const ALL_YEARS_FILTER = 'all';
 const STATUS_TONES = { Pendiente: 'gray', Cumplido: 'green', 'No cumplido': 'orange' };
 
-/** Evaluación de desempeño: yearly objectives per talent with a quick status change per row. */
+const isTerminalPerformanceStatus = (status) => status === 'Cumplido' || status === 'No cumplido';
+
+/** Counts per status, so a person/year row summarises its objectives without a single status. */
+function performanceStatusSummary(group) {
+  const parts = PERFORMANCE_STATUSES.map((status) => {
+    const count = group.objectives.filter((objective) => objective.status === status).length;
+    return count ? `${count} ${status}` : '';
+  }).filter(Boolean);
+  return parts.join(' · ') || '—';
+}
+
+/** Group detail: every objective of one person and year, including its notes and actions. */
+function PerformanceGroupDialog({ group, reviewActions, collection, updatingId, setStatus, onClose }) {
+  return <DetailsDialog eyebrow={EYEBROW} title={`${group.talentName} · ${group.year}`} onClose={onClose} rows={[
+    { label: 'Talento', value: group.talentName },
+    { label: 'Año', value: group.year },
+    { label: 'Objetivos', value: group.objectives.length },
+    { label: 'Índice de cumplimiento', value: <span className={`status-pill ${group.tone}`}>{group.complianceIndex}%</span> },
+    { label: 'Estado de los objetivos', value: performanceStatusSummary(group) },
+  ]}>
+    <ol className="performance-objectives">
+      {group.objectives.map((objective) => <li key={objective.id} className="performance-objective">
+        <div className="performance-objective-heading">
+          <strong>{objective.objective}</strong>
+          <span className="performance-objective-controls">
+            <button type="button" className="inline-link" onClick={() => reviewActions.setEditing(objective)}>Editar</button>
+            <button type="button" className="inline-link comment-delete" onClick={() => reviewActions.remove(objective)}>Eliminar</button>
+          </span>
+        </div>
+        <span className="ops-status-cell">
+          <span className={`status-pill ${STATUS_TONES[objective.status] || 'gray'}`} aria-hidden="true">{objective.status}</span>
+          <select className="ops-status-select" value={objective.status} disabled={updatingId === objective.id} onChange={(event) => setStatus(objective, event.target.value)} aria-label={`Estado de «${objective.objective}»`}>
+            {PERFORMANCE_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+        </span>
+        <dl className="detail-list">
+          {isTerminalPerformanceStatus(objective.status) && <>
+            <div><dt>Comentario del resultado</dt><dd>{objective.resultComment || '—'}</dd></div>
+            <div><dt>Fecha del resultado</dt><dd>{objective.resultDate || '—'}</dd></div>
+          </>}
+          <div><dt>Enlace</dt><dd>{objective.linkUrl ? <ExternalLink url={objective.linkUrl} label={objective.linkTitle || 'Abrir'} /> : '—'}</dd></div>
+          <div><dt>Notas</dt><dd>{objective.notes || '—'}</dd></div>
+        </dl>
+        <RecordActions type="performance-reviews" id={objective.id} onMutation={collection.reload} />
+      </li>)}
+    </ol>
+  </DetailsDialog>;
+}
+
+/** Evaluación de desempeño: one row per person and year, with every objective in its detail dialog. */
 function PerformanceReviewPanel({ collection, talents, onNotice }) {
   const currentYear = new Date().getFullYear();
   const [query, setQuery] = useState('');
   const [yearFilter, setYearFilter] = useState(String(currentYear));
   const [talentFilter, setTalentFilter] = useState('');
   const [creating, setCreating] = useState(false);
+  const [detailKey, setDetailKey] = useState('');
   const [updatingId, setUpdatingId] = useState('');
   const actions = useRecordActions('performance-reviews', { reload: collection.reload, onNotice, describe: (row) => row.objective, noun: 'el objetivo' });
-  const rows = filterRecords(collection.records, query, ['talentName', 'objective', 'status', 'resultComment', 'resultDate', 'linkTitle', 'notes'])
+  const allGroups = groupPerformanceReviews(collection.records);
+  const rows = filterRecords(allGroups, query, ['talentName', 'year', (row) => row.objectives.map((objective) => objective.objective).join(' ')])
     .filter((row) => yearFilter === ALL_YEARS_FILTER || String(row.year) === yearFilter)
     .filter((row) => !talentFilter || row.talentId === talentFilter);
-  const editing = actions.editing;
+  const detail = allGroups.find((group) => group.key === detailKey) || null;
   const setStatus = async (row, status) => {
     if (status === row.status) return;
     setUpdatingId(row.id);
@@ -544,24 +707,18 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
     collection.reload();
   };
   return <>
-    <RecordPanel title="Evaluación de desempeño" description="Objetivos anuales de cada talento y su estado. Cambia el estado directamente desde la tabla." tableId="people-performance-review"
+    <RecordPanel title="Evaluación de desempeño" description="Objetivos anuales de cada talento, agrupados por persona y año. Pulsa una fila para ver todos los objetivos y sus notas y acciones." tableId="people-performance-review"
       columns={[
         { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
         { id: 'year', label: 'Año', type: 'number', value: (row) => row.year },
-        { id: 'objective', label: 'Objetivo', value: (row) => row.objective, cellClassName: 'ops-wrap' },
-        { id: 'status', label: 'Estado', value: (row) => row.status, render: (row) => <span className="ops-status-cell">
-          <span className={`status-pill ${STATUS_TONES[row.status] || 'gray'}`} aria-hidden="true">{row.status}</span>
-          <select className="ops-status-select" value={row.status} disabled={updatingId === row.id} onChange={(event) => setStatus(row, event.target.value)} aria-label={`Estado de «${row.objective}» (${row.talentName})`}>
-            {PERFORMANCE_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-          </select>
-        </span> },
-        { id: 'resultComment', label: 'Comentario del resultado', value: (row) => row.resultComment, cellClassName: 'ops-wrap' },
-        { id: 'resultDate', label: 'Fecha del resultado', type: 'date', value: (row) => row.resultDate },
-        { id: 'link', label: 'Enlace', value: (row) => row.linkTitle || row.linkUrl, render: (row) => (row.linkUrl ? <ExternalLink url={row.linkUrl} label={row.linkTitle || 'Abrir'} /> : '—') },
-        { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
+        { id: 'objectives', label: 'Objetivos', type: 'number', value: (row) => row.objectives.length },
+        { id: 'statusSummary', label: 'Estado de los objetivos', value: performanceStatusSummary, cellClassName: 'ops-wrap' },
+        { id: 'complianceIndex', label: 'Índice de cumplimiento', type: 'number', value: (row) => row.complianceIndex,
+          render: (row) => <span className={`status-pill ${row.tone}`}>{row.complianceIndex}%</span> },
       ]}
-      rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar objetivos"
-      createLabel="Nuevos objetivos" onCreate={() => setCreating(true)} onEdit={actions.setEditing} onDelete={actions.remove}
+      rows={rows} totalCount={allGroups.length} query={query} onQueryChange={setQuery} searchLabel="Buscar evaluaciones"
+      createLabel="Nuevos objetivos" onCreate={() => setCreating(true)} onDetails={(group) => setDetailKey(group.key)}
+      onRowClick={(group) => setDetailKey(group.key)} rowAriaLabel={(group) => `Ver evaluación de ${group.talentName} (${group.year})`}
       emptyMessage="Todavía no hay objetivos de evaluación de desempeño." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
       <div className="ops-filters" role="group" aria-label="Filtros de evaluación de desempeño">
         <label className="filter-select ops-filter-select"><span>Año</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
@@ -574,21 +731,22 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
       </div>
     </RecordPanel>
     {creating && <PerformanceCreateDialog talents={talents} defaultTalentId={talentFilter} defaultYear={yearFilter === ALL_YEARS_FILTER ? currentYear : Number(yearFilter)} onSave={createMany} onClose={() => setCreating(false)} />}
-    {editing && <RecordDialog eyebrow={EYEBROW} title="Editar objetivo"
+    {detail && <PerformanceGroupDialog group={detail} reviewActions={actions} collection={collection} updatingId={updatingId} setStatus={setStatus} onClose={() => setDetailKey('')} />}
+    {actions.editing && <RecordDialog eyebrow={EYEBROW} title="Editar objetivo"
       fields={[
         { id: 'talentId', label: 'Talento', type: 'select', required: true, wide: true, placeholder: 'Selecciona un talento', options: talentOptions(talents) },
         { id: 'year', label: 'Año', type: 'number', required: true },
         { id: 'status', label: 'Estado', type: 'select', options: PERFORMANCE_STATUSES, placeholder: DEFAULT_PERFORMANCE_STATUS },
         { id: 'objective', label: 'Objetivo', type: 'textarea', required: true, wide: true },
         { id: 'resultComment', label: 'Comentario del resultado', type: 'textarea', wide: true,
-          visible: (values) => values.status === 'No cumplido', hint: 'Opcional. Explica por qué no se cumplió el objetivo.' },
+          visible: (values) => isTerminalPerformanceStatus(values.status), hint: 'Opcional. Explica el resultado del objetivo.' },
         { id: 'resultDate', label: 'Fecha del resultado', type: 'readonly', compute: (values) => values.resultDate || '',
-          visible: (values) => Boolean(values.resultDate), hint: 'Se registra automáticamente al marcar «No cumplido».' },
+          visible: (values) => isTerminalPerformanceStatus(values.status), hint: 'Se registra automáticamente al marcar «Cumplido» o «No cumplido».' },
         { id: 'linkTitle', label: 'Título del enlace' },
         { id: 'linkUrl', label: 'Enlace', type: 'url' },
         { id: 'notes', label: 'Notas', type: 'textarea', wide: true },
       ]}
-      initialValues={{ talentId: editing.talentId || '', year: editing.year ? String(editing.year) : '', status: editing.status || '', objective: editing.objective || '', resultComment: editing.resultComment || '', resultDate: editing.resultDate || '', linkTitle: editing.linkTitle || '', linkUrl: editing.linkUrl || '', notes: editing.notes || '' }}
+      initialValues={{ talentId: actions.editing.talentId || '', year: actions.editing.year ? String(actions.editing.year) : '', status: actions.editing.status || '', objective: actions.editing.objective || '', resultComment: actions.editing.resultComment || '', resultDate: actions.editing.resultDate || '', linkTitle: actions.editing.linkTitle || '', linkUrl: actions.editing.linkUrl || '', notes: actions.editing.notes || '' }}
       validate={validatePerformanceForm} formFields={PERFORMANCE_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {actions.deleteDialog}
   </>;

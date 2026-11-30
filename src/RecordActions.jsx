@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
+import { useNotice } from './NoticeContext.jsx';
 import {
   createAction, createActionComment, createMilestone, deleteAction, deleteMilestone, listActions, listMilestones,
   updateAction, updateMilestone,
 } from './api.js';
-import { isScheduledPendingAction } from './recordActions.js';
+import { MILESTONE_ENTITY_PATHS, isScheduledPendingAction } from './recordActions.js';
 import { toLocalIsoDate } from './calendar.js';
 
-/** Notes, actions, and opportunity-owned milestones for one persisted CRM record. */
-export default function RecordActions({ type, id, onNextActionDateChange, onScheduledChange, onMutation }) {
+/** Notes, actions, and milestones (opportunities and delivery projects) for one persisted CRM record. */
+export default function RecordActions({ type, id, onNextActionDateChange, onScheduledChange, onMilestonesChange, onMutation, onNotice }) {
+  const globalNotice = useNotice();
+  const notice = onNotice || globalNotice;
   const [items, setItems] = useState([]);
   const [milestones, setMilestones] = useState([]);
   const [kind, setKind] = useState('action');
@@ -24,16 +27,21 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
   const [editTextError, setEditTextError] = useState('');
   const [editMilestoneTitleError, setEditMilestoneTitleError] = useState('');
   const today = toLocalIsoDate(new Date());
-  const supportsMilestones = type === 'opportunities';
+  const supportsMilestones = Boolean(MILESTONE_ENTITY_PATHS[type]);
 
+  // Milestones are announced only after a successful load, so legacy saved values stay visible
+  // until the real list is known.
+  const publishMilestones = (list) => onMilestonesChange?.(list);
   const refresh = async () => {
     try {
       const [{ actions }, milestoneResult] = await Promise.all([
         listActions(type, id),
-        supportsMilestones ? listMilestones(id) : Promise.resolve({ milestones: [] }),
+        supportsMilestones ? listMilestones(type, id) : Promise.resolve({ milestones: [] }),
       ]);
+      const loadedMilestones = milestoneResult.milestones || [];
       setItems(actions || []);
-      setMilestones(milestoneResult.milestones || []);
+      setMilestones(loadedMilestones);
+      publishMilestones(loadedMilestones);
       setError('');
     } catch (err) {
       setError(err?.message || 'No se pudieron cargar las notas y acciones.');
@@ -59,7 +67,8 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setDueDate('');
       setMilestoneId('');
       finishMutation(payload);
-    } catch (err) { setError(err?.message || 'No se pudo guardar.'); }
+      notice(kind === 'note' ? 'Nota guardada.' : 'Acción guardada.');
+    } catch (err) { setError(err?.message || 'No se pudo guardar.'); notice(err?.message || 'No se pudo guardar.', 'error'); }
   };
 
   const saveEdit = async () => {
@@ -74,7 +83,8 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setEditing(null);
       setEditTextError('');
       finishMutation(payload);
-    } catch (err) { setError(err?.message || 'No se pudo guardar el cambio.'); }
+      notice('Cambio guardado.');
+    } catch (err) { setError(err?.message || 'No se pudo guardar el cambio.'); notice(err?.message || 'No se pudo guardar el cambio.', 'error'); }
   };
 
   const toggle = async (item) => {
@@ -82,7 +92,8 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       const payload = await updateAction(item.id, { status: item.status === 'completed' ? 'pending' : 'completed' });
       setItems((current) => current.map((entry) => entry.id === item.id ? payload.action : entry));
       finishMutation(payload);
-    } catch (err) { setError(err?.message || 'No se pudo actualizar la acción.'); }
+      notice(item.status === 'completed' ? 'Acción reabierta.' : 'Acción completada.');
+    } catch (err) { setError(err?.message || 'No se pudo actualizar la acción.'); notice(err?.message || 'No se pudo actualizar la acción.', 'error'); }
   };
 
   const remove = async (item) => {
@@ -93,18 +104,22 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setItems((current) => current.filter((entry) => entry.id !== item.id));
       if (editing?.id === item.id) setEditing(null);
       finishMutation(payload);
-    } catch (err) { setError(err?.message || 'No se pudo eliminar el registro.'); }
+      notice(noun === 'esta nota' ? 'Nota eliminada.' : 'Acción eliminada.');
+    } catch (err) { setError(err?.message || 'No se pudo eliminar el registro.'); notice(err?.message || 'No se pudo eliminar el registro.', 'error'); }
   };
 
   const addMilestone = async () => {
     if (!newMilestone.title.trim()) { setMilestoneTitleError('Este campo es obligatorio'); return; }
     try {
-      const { milestone } = await createMilestone(id, { title: newMilestone.title.trim(), dueDate: newMilestone.dueDate });
-      setMilestones((current) => [...current, milestone].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title)));
+      const { milestone } = await createMilestone(type, id, { title: newMilestone.title.trim(), dueDate: newMilestone.dueDate });
+      const next = [...milestones, milestone].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title));
+      setMilestones(next);
+      publishMilestones(next);
       setNewMilestone({ title: '', dueDate: '' });
       setMilestoneTitleError('');
       finishMutation();
-    } catch (err) { setError(err?.message || 'No se pudo crear el hito.'); }
+      notice('Hito creado.');
+    } catch (err) { setError(err?.message || 'No se pudo crear el hito.'); notice(err?.message || 'No se pudo crear el hito.', 'error'); }
   };
 
   const saveMilestone = async () => {
@@ -112,22 +127,28 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
     if (!editingMilestone.title.trim()) { setEditMilestoneTitleError('Este campo es obligatorio'); return; }
     try {
       const { milestone } = await updateMilestone(editingMilestone.id, { title: editingMilestone.title.trim(), dueDate: editingMilestone.dueDate });
-      setMilestones((current) => current.map((item) => item.id === milestone.id ? milestone : item));
+      const next = milestones.map((item) => item.id === milestone.id ? milestone : item);
+      setMilestones(next);
+      publishMilestones(next);
       setEditingMilestone(null);
       setEditMilestoneTitleError('');
       finishMutation();
-    } catch (err) { setError(err?.message || 'No se pudo actualizar el hito.'); }
+      notice('Hito actualizado.');
+    } catch (err) { setError(err?.message || 'No se pudo actualizar el hito.'); notice(err?.message || 'No se pudo actualizar el hito.', 'error'); }
   };
 
   const removeMilestone = async (milestone) => {
     if (!window.confirm(`¿Eliminar el hito «${milestone.title}»? Las acciones vinculadas quedarán sin hito.`)) return;
     try {
       await deleteMilestone(milestone.id);
-      setMilestones((current) => current.filter((item) => item.id !== milestone.id));
+      const next = milestones.filter((item) => item.id !== milestone.id);
+      setMilestones(next);
+      publishMilestones(next);
       setItems((current) => current.map((item) => item.milestoneId === milestone.id ? { ...item, milestoneId: '', milestoneTitle: '' } : item));
       setEditing((current) => current?.milestoneId === milestone.id ? { ...current, milestoneId: '' } : current);
       finishMutation();
-    } catch (err) { setError(err?.message || 'No se pudo eliminar el hito.'); }
+      notice('Hito eliminado.');
+    } catch (err) { setError(err?.message || 'No se pudo eliminar el hito.'); notice(err?.message || 'No se pudo eliminar el hito.', 'error'); }
   };
 
   const addComment = async (item) => {
@@ -138,7 +159,8 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, comments: [...(entry.comments || []), comment] } : entry));
       setCommentTexts((current) => ({ ...current, [item.id]: '' }));
       finishMutation();
-    } catch (err) { setError(err?.message || 'No se pudo guardar el comentario.'); }
+      notice('Comentario publicado.');
+    } catch (err) { setError(err?.message || 'No se pudo guardar el comentario.'); notice(err?.message || 'No se pudo guardar el comentario.', 'error'); }
   };
 
   const handleEnter = (event, submit) => {

@@ -9,12 +9,12 @@ export const NAV_GROUPS = [
       { id: 'home', label: 'Inicio', icon: 'home' },
       { id: 'initiatives', label: 'Iniciativas', icon: 'share' },
       { id: 'pipeline', label: 'Oportunidades', icon: 'briefcase' },
-      { id: 'crossSelling', label: 'Venta cruzada', icon: 'share' },
+      { id: 'crossSelling', label: 'Cross-selling', icon: 'share' },
       { id: 'agreements', label: 'Acuerdos Marco', icon: 'layers' },
-      { id: 'calendar', label: 'Calendario', icon: 'calendar' },
+      { id: 'projects', label: 'Proyectos', icon: 'layers' },
       // "People" uses the `talents` id: `people` is the former "Responsables" page (a Datos Maestros tab).
       { id: 'talents', label: 'Personas', icon: 'users' },
-      { id: 'projects', label: 'Proyectos', icon: 'layers' },
+      { id: 'calendar', label: 'Calendario', icon: 'calendar' },
       { id: 'analytics', label: 'Informes', icon: 'chart' },
       { id: 'proposals', label: 'Propuestas / Estimaciones', icon: 'file' },
     ],
@@ -50,7 +50,6 @@ export const NAV_GROUPS = [
 export const RESOURCE_LINKS = [
   { id: 'sharepointQaSolTech', label: 'SharePoint QA Sol&Tech', icon: 'external', href: 'https://seidor.sharepoint.com/teams/QASolTech/SitePages/Home.aspx' },
   { id: 'qaAcceleratorsDemos', label: 'QA-Aceleradores-Demos', icon: 'external', href: 'https://seidor-my.sharepoint.com/:f:/r/personal/jgonzalez24_seidor_es/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fjgonzalez24%5Fseidor%5Fes%2FDocuments%2F01%2E%20QA%20%2D%20Quality%20Assurance%20Drive%2F99%2E%20SEIDOR%2F00%2E%20QE%20Tower%20Core%2F03%2E%20Aceleradores%20%2D%20Demos%2F01%2E%20QA%2DAceleradores%2DDemos&share=cgpB9Mi1maZqRZbK6VUMHsPkEgUDWZYwmdcEWVCpSUcYiuKjDg' },
-  { id: 'vacationList', label: 'Lista de vacaciones', icon: 'external', href: 'https://performancemanager.successfactors.eu/xi/ui/ect/pages/absence/timeOff.xhtml?_s.crb=p%2bUYj8U6P2icWMOQDd2Yo05%2bE6toTfQBmM8gYlqqDUQ%3d' },
   { id: 'resource-normativa-calidad', label: 'Normativa de calidad', icon: 'book', resource: '/resources/normativa-calidad.html' },
   { id: 'resource-quality-gates', label: 'Modelo de gobernanza de Quality Gates', icon: 'book', resource: '/resources/quality-gates.html' },
   { id: 'resource-agentic-quality-engineering', label: 'Agentic Quality Engineering', icon: 'book', resource: '/resources/agentic-quality-engineering.html' },
@@ -81,6 +80,16 @@ export function isMasterDataTab(tabId) {
   return MASTER_DATA_TABS.some((tab) => tab.id === tabId);
 }
 
+/** Stable SAP SuccessFactors deep link to absences; no session token is embedded in the URL. */
+export const VACATIONS_URL = 'https://performancemanager.successfactors.eu/sf/timeoff';
+
+/**
+ * Bookmarklet for SAP's team absence calendar filtered to direct reports. SAP exposes no official
+ * URL parameter for that filter, and a different-origin CRM cannot inject script into SAP. The
+ * user adds this bookmarklet once and clicks it while signed in to SAP.
+ */
+export const TEAM_CALENDAR_BOOKMARKLET = 'javascript:(()=>{sap.ui.getCore().byId("idEssContainer---main--idShowTeamAbsenceCalendar").firePress();setTimeout(()=>{sap.ui.getCore().byId("idTAC---main--idButtonDirectReports-button")?.firePress()},1000)})();';
+
 /** Tabs of the "People" page, in display order. */
 export const PEOPLE_TABS = [
   { id: 'talentList', label: 'Personas' },
@@ -89,6 +98,7 @@ export const PEOPLE_TABS = [
   { id: 'assignments', label: 'Asignaciones' },
   { id: 'training', label: 'Formación' },
   { id: 'performanceReview', label: 'Evaluación de desempeño' },
+  { id: 'vacations', label: 'Vacaciones' },
 ];
 export const DEFAULT_PEOPLE_TAB = PEOPLE_TABS[0].id;
 

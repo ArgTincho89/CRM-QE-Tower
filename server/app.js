@@ -24,7 +24,8 @@ import { COMPLETED_INITIATIVE_STAGE, initiativeCategories, initiativePriorities,
 import { formatCurrency } from '../src/money.js';
 import { isIsoDate, parseAiScore, validateOpportunityFields } from '../src/opportunityFields.js';
 import { extractMentionIds, newMentionIds } from '../src/mentions.js';
-import { earliestPendingDueDate, RECORD_ACTION_ENTITY_TYPES } from '../src/recordActions.js';
+import { earliestPendingDueDate, MILESTONE_ENTITY_PATHS, RECORD_ACTION_ENTITY_TYPES } from '../src/recordActions.js';
+import { DELIVERY_TYPES } from '../src/people.js';
 import { buildAssignmentMessage, buildMentionMessage } from '../src/notifications.js';
 import {
   HttpError,
@@ -44,7 +45,7 @@ const OPPORTUNITY_ORIGINS = new Set(opportunityOrigins);
 const OUTCOMES = new Set(['won', 'lost', 'discarded']);
 const OPPORTUNITY_TYPE_IDS = new Set(opportunityTypes.map(({ id }) => id));
 const RESULT_STAGE = 'result';
-const DELIVERY_TYPES = new Set(['LOB', 'Otra LOB', 'Propio']);
+const DELIVERY_TYPE_VALUES = new Set(DELIVERY_TYPES);
 const INITIATIVE_STAGE_IDS = new Set(initiativeStages.map(({ id }) => id));
 const INITIATIVE_CATEGORIES = new Set(initiativeCategories);
 const INITIATIVE_PRIORITIES = new Set(initiativePriorities);
@@ -167,14 +168,16 @@ function deleteOwnedRecordRows(db, type, id) {
  * generated opportunities (archived ones included) cannot be deleted.
  */
 function auditOwnedRowsBeforeDelete(db, type, id, user, now) {
-  for (const item of db.prepare('SELECT id, text, kind, due_date, status, milestone_id FROM record_actions WHERE entity_type = ? AND entity_id = ?').all(type, id)) {
-    appendEntityEvent(db, { type, id, user, action: item.kind === 'note' ? 'note_deleted' : 'action_deleted', detail: { actionId: item.id, text: item.text, dueDate: item.due_date, status: item.status, milestoneId: item.milestone_id || '', removedWithRecord: true }, now });
+  for (const item of db.prepare('SELECT id, text, kind, due_date, status, milestone_id, project_milestone_id FROM record_actions WHERE entity_type = ? AND entity_id = ?').all(type, id)) {
+    const milestoneId = item.milestone_id || item.project_milestone_id || '';
+    appendEntityEvent(db, { type, id, user, action: item.kind === 'note' ? 'note_deleted' : 'action_deleted', detail: { actionId: item.id, text: item.text, dueDate: item.due_date, status: item.status, milestoneId, removedWithRecord: true }, now });
   }
   for (const item of db.prepare('SELECT id, body FROM entity_comments WHERE entity_type = ? AND entity_id = ?').all(type, id)) {
     appendEntityEvent(db, { type, id, user, action: 'comment_deleted', detail: { commentId: item.id, body: item.body, removedWithRecord: true }, now });
   }
-  if (type === 'opportunity') {
-    for (const item of db.prepare('SELECT id, title, due_date FROM opportunity_milestones WHERE opportunity_id = ?').all(id)) {
+  const milestoneTable = { opportunity: ['opportunity_milestones', 'opportunity_id'], delivery_project: ['project_milestones', 'project_id'] }[type];
+  if (milestoneTable) {
+    for (const item of db.prepare(`SELECT id, title, due_date FROM ${milestoneTable[0]} WHERE ${milestoneTable[1]} = ?`).all(id)) {
       appendEntityEvent(db, { type, id, user, action: 'milestone_deleted', detail: { milestoneId: item.id, title: item.title, dueDate: item.due_date, removedWithRecord: true }, now });
     }
   }
@@ -652,7 +655,7 @@ function parseOutcome(value) {
 
 function parseDeliveryType(value) {
   if (value === undefined || value === null || value === '') return '';
-  if (typeof value !== 'string' || !DELIVERY_TYPES.has(value.trim())) {
+  if (typeof value !== 'string' || !DELIVERY_TYPE_VALUES.has(value.trim())) {
     throw validationError('El Tipo de Delivery debe ser LOB, Otra LOB o Propio.', 'deliveryType');
   }
   return value.trim();
@@ -2199,14 +2202,65 @@ async function updateAgreement(ctx, req, res, rawId) {
 }
 
 /** Table of each entity type that owns record actions ("Notas y acciones"). */
-const ACTION_ENTITY_TABLES = { opportunity: 'opportunities', initiative: 'initiatives', agreement: 'framework_agreements' };
+const ACTION_ENTITY_TABLES = {
+  opportunity: 'opportunities', initiative: 'initiatives', agreement: 'framework_agreements',
+  delivery_project: 'delivery_projects', performance_review: 'performance_reviews',
+};
+
+/** Milestone owners: one dedicated table per record type, with the same title/due-date shape. */
+const MILESTONE_ENTITIES = {
+  opportunity: {
+    table: 'opportunity_milestones', ownerTable: 'opportunities', ownerColumn: 'opportunity_id',
+    ownerTitleColumn: 'title', ownerIdKey: 'opportunityId', ownerTitleKey: 'opportunityTitle',
+    missing: 'La oportunidad no existe.', wrongOwner: 'El hito seleccionado no pertenece a esta oportunidad.',
+  },
+  delivery_project: {
+    table: 'project_milestones', ownerTable: 'delivery_projects', ownerColumn: 'project_id',
+    ownerTitleColumn: 'name', ownerIdKey: 'projectId', ownerTitleKey: 'projectTitle',
+    missing: 'El proyecto no existe.', wrongOwner: 'El hito seleccionado no pertenece a este proyecto.',
+  },
+};
+const MILESTONE_COLLECTION_PATHS = { '/api/opportunity-milestones': 'opportunity', '/api/project-milestones': 'delivery_project' };
+const MILESTONE_COLUMNS = { opportunity: 'milestone_id', delivery_project: 'project_milestone_id' };
+const MILESTONE_COLUMN_TYPES = { milestone_id: 'opportunity', project_milestone_id: 'delivery_project' };
+const MILESTONE_JOIN = `LEFT JOIN opportunity_milestones AS opportunity_milestone ON opportunity_milestone.id = record_actions.milestone_id
+  LEFT JOIN project_milestones AS project_milestone ON project_milestone.id = record_actions.project_milestone_id`;
+const MILESTONE_TITLE = 'COALESCE(opportunity_milestone.title, project_milestone.title) AS milestone_title';
+const MILESTONE_ACTION_SELECT = `SELECT record_actions.*, ${MILESTONE_TITLE} FROM record_actions ${MILESTONE_JOIN}`;
+
+function milestoneConfig(type) {
+  return MILESTONE_ENTITIES[type] || null;
+}
+
+function mapMilestone(row, type) {
+  const config = milestoneConfig(type);
+  const mapped = { id: row.id, title: row.title || '', dueDate: row.due_date || '', createdAt: row.created_at, updatedAt: row.updated_at };
+  mapped[config.ownerIdKey] = row[config.ownerColumn];
+  mapped[config.ownerTitleKey] = row.owner_title || '';
+  return mapped;
+}
+
+/** Locates a milestone id in either dedicated table, so `/api/milestones/:id` stays type-agnostic. */
+function findMilestone(db, id) {
+  for (const [type, config] of Object.entries(MILESTONE_ENTITIES)) {
+    const row = db.prepare(`SELECT * FROM ${config.table} WHERE id = ?`).get(id);
+    if (row) return { type, config, row };
+  }
+  return null;
+}
 
 function assertActionEntity(db, type, id) {
   if (!db.prepare(`SELECT id FROM ${ACTION_ENTITY_TABLES[type]} WHERE id = ?`).get(id)) throw new HttpError(404, 'not_found', 'El registro no existe.');
 }
 
 function mapRecordAction(row, comments = []) {
-  return { id: row.id, text: row.text, kind: row.kind, status: row.status, dueDate: row.due_date || '', milestoneId: row.milestone_id || '', milestoneTitle: row.milestone_title || '', userName: row.user_name, createdAt: row.created_at, completedAt: row.completed_at, comments };
+  const column = MILESTONE_COLUMNS[row.entity_type]
+    || (row.milestone_id ? 'milestone_id' : row.project_milestone_id ? 'project_milestone_id' : '');
+  return {
+    id: row.id, text: row.text, kind: row.kind, status: row.status, dueDate: row.due_date || '',
+    milestoneId: (column && row[column]) || '', milestoneTitle: row.milestone_title || '',
+    userName: row.user_name, createdAt: row.created_at, completedAt: row.completed_at, comments,
+  };
 }
 
 function appendRecordHistory(db, { type, id, user, action, detail = {}, now }) {
@@ -2218,9 +2272,10 @@ function appendRecordHistory(db, { type, id, user, action, detail = {}, now }) {
 
 function validateMilestoneAssociation(db, type, entityId, milestoneId) {
   if (!milestoneId) return null;
-  if (type !== 'opportunity' || !db.prepare('SELECT id FROM opportunity_milestones WHERE id = ? AND opportunity_id = ?').get(milestoneId, entityId)) {
-    throw validationError('El hito seleccionado no pertenece a esta oportunidad.', 'milestoneId');
-  }
+  const config = milestoneConfig(type);
+  if (!config) throw validationError('Este registro no admite hitos.', 'milestoneId');
+  const exists = db.prepare(`SELECT id FROM ${config.table} WHERE id = ? AND ${config.ownerColumn} = ?`).get(milestoneId, entityId);
+  if (!exists) throw validationError(config.wrongOwner, 'milestoneId');
   return milestoneId;
 }
 
@@ -2260,41 +2315,53 @@ function parseActionDueDate(value) {
 /** Dated actions, pending or completed, across every record, for the calendar. */
 function listScheduledActions(ctx, req, res) {
   requireUser(ctx, req);
-  const rows = ctx.db.prepare(`SELECT record_actions.*, opportunity_milestones.title AS milestone_title FROM record_actions
-    LEFT JOIN opportunity_milestones ON opportunity_milestones.id = record_actions.milestone_id
-    WHERE record_actions.kind = 'action' AND record_actions.due_date <> '' ORDER BY record_actions.due_date, record_actions.created_at, record_actions.id`).all();
+  const rows = ctx.db.prepare(`${MILESTONE_ACTION_SELECT}
+    WHERE record_actions.kind = 'action' AND record_actions.due_date <> ''
+    ORDER BY record_actions.due_date, record_actions.created_at, record_actions.id`).all();
   sendJson(res, 200, { actions: rows.map((row) => ({ ...mapRecordAction(row), entityType: row.entity_type, entityId: row.entity_id })) });
 }
 
-function listOpportunityMilestones(ctx, req, res) {
+/** Every milestone of one owner type, for the calendar; only type-specific fields are exposed. */
+function listAllMilestones(ctx, req, res, type) {
   requireUser(ctx, req);
-  const rows = ctx.db.prepare(`SELECT m.*, o.title AS opportunity_title FROM opportunity_milestones m
-    JOIN opportunities o ON o.id = m.opportunity_id ORDER BY m.due_date, m.created_at, m.id`).all();
-  sendJson(res, 200, { milestones: rows.map((row) => ({ id: row.id, opportunityId: row.opportunity_id, opportunityTitle: row.opportunity_title, title: row.title, dueDate: row.due_date, createdAt: row.created_at, updatedAt: row.updated_at })) });
+  const config = milestoneConfig(type);
+  const rows = ctx.db.prepare(`SELECT m.*, owner.${config.ownerTitleColumn} AS owner_title FROM ${config.table} m
+    JOIN ${config.ownerTable} owner ON owner.id = m.${config.ownerColumn}
+    ORDER BY m.due_date, m.created_at, m.id`).all();
+  sendJson(res, 200, { milestones: rows.map((row) => mapMilestone(row, type)) });
 }
 
-function listMilestones(ctx, req, res, rawId) {
+/** Milestones of one record, oldest due date first. */
+function listMilestones(ctx, req, res, type, rawId) {
   requireUser(ctx, req);
-  const opportunityId = decodeId(rawId);
-  if (!ctx.db.prepare('SELECT id FROM opportunities WHERE id = ?').get(opportunityId)) throw notFoundError();
-  const milestones = ctx.db.prepare('SELECT * FROM opportunity_milestones WHERE opportunity_id = ? ORDER BY due_date, created_at, id').all(opportunityId)
-    .map((row) => ({ id: row.id, opportunityId: row.opportunity_id, title: row.title, dueDate: row.due_date, createdAt: row.created_at, updatedAt: row.updated_at }));
-  sendJson(res, 200, { milestones });
+  const config = milestoneConfig(type);
+  const ownerId = decodeId(rawId);
+  if (!ctx.db.prepare(`SELECT id FROM ${config.ownerTable} WHERE id = ?`).get(ownerId)) {
+    throw new HttpError(404, 'not_found', config.missing);
+  }
+  const rows = ctx.db.prepare(`SELECT m.*, owner.${config.ownerTitleColumn} AS owner_title FROM ${config.table} m
+    JOIN ${config.ownerTable} owner ON owner.id = m.${config.ownerColumn}
+    WHERE m.${config.ownerColumn} = ? ORDER BY m.due_date, m.created_at, m.id`).all(ownerId);
+  sendJson(res, 200, { milestones: rows.map((row) => mapMilestone(row, type)) });
 }
 
-async function createMilestone(ctx, req, res, rawId) {
+async function createMilestone(ctx, req, res, type, rawId) {
   const user = requireUser(ctx, req);
-  const opportunityId = decodeId(rawId);
+  const config = milestoneConfig(type);
+  const ownerId = decodeId(rawId);
   const body = await readJson(req);
   const title = parseTextField(body.title, 'title', 200);
   const dueDate = parseOptionalDate(body.dueDate, 'dueDate');
   const id = randomUUID();
   const now = ctx.now().toISOString();
   const milestone = withTransaction(ctx.db, () => {
-    if (!ctx.db.prepare('SELECT id FROM opportunities WHERE id = ?').get(opportunityId)) throw notFoundError();
-    ctx.db.prepare('INSERT INTO opportunity_milestones (id, opportunity_id, title, due_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, opportunityId, title, dueDate, now, now);
-    appendRecordHistory(ctx.db, { type: 'opportunity', id: opportunityId, user, action: 'milestone_created', detail: { milestoneId: id, title, dueDate }, now });
-    return { id, opportunityId, title, dueDate, createdAt: now, updatedAt: now };
+    if (!ctx.db.prepare(`SELECT id FROM ${config.ownerTable} WHERE id = ?`).get(ownerId)) {
+      throw new HttpError(404, 'not_found', config.missing);
+    }
+    ctx.db.prepare(`INSERT INTO ${config.table} (id, ${config.ownerColumn}, title, due_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(id, ownerId, title, dueDate, now, now);
+    appendRecordHistory(ctx.db, { type, id: ownerId, user, action: 'milestone_created', detail: { milestoneId: id, title, dueDate }, now });
+    return { id, dueDate, title, createdAt: now, updatedAt: now, [config.ownerIdKey]: ownerId };
   });
   sendJson(res, 201, { milestone });
 }
@@ -2305,16 +2372,16 @@ async function updateMilestone(ctx, req, res, rawId) {
   const body = await readJson(req);
   const now = ctx.now().toISOString();
   const milestone = withTransaction(ctx.db, () => {
-    const existing = ctx.db.prepare('SELECT * FROM opportunity_milestones WHERE id = ?').get(id);
-    if (!existing) throw new HttpError(404, 'not_found', 'El hito no existe.');
+    const found = findMilestone(ctx.db, id);
+    if (!found) throw new HttpError(404, 'not_found', 'El hito no existe.');
+    const { type, config, row: existing } = found;
     const title = Object.hasOwn(body, 'title') ? parseTextField(body.title, 'title', 200) : existing.title;
     const dueDate = Object.hasOwn(body, 'dueDate') ? parseOptionalDate(body.dueDate, 'dueDate') : existing.due_date;
     if (title !== existing.title || dueDate !== existing.due_date) {
-      ctx.db.prepare('UPDATE opportunity_milestones SET title = ?, due_date = ?, updated_at = ? WHERE id = ?').run(title, dueDate, now, id);
-      appendRecordHistory(ctx.db, { type: 'opportunity', id: existing.opportunity_id, user, action: 'milestone_updated', detail: { milestoneId: id, from: { title: existing.title, dueDate: existing.due_date }, to: { title, dueDate } }, now });
+      ctx.db.prepare(`UPDATE ${config.table} SET title = ?, due_date = ?, updated_at = ? WHERE id = ?`).run(title, dueDate, now, id);
+      appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: 'milestone_updated', detail: { milestoneId: id, from: { title: existing.title, dueDate: existing.due_date }, to: { title, dueDate } }, now });
     }
-    const row = ctx.db.prepare('SELECT * FROM opportunity_milestones WHERE id = ?').get(id);
-    return { id: row.id, opportunityId: row.opportunity_id, title: row.title, dueDate: row.due_date, createdAt: row.created_at, updatedAt: row.updated_at };
+    return mapMilestone(ctx.db.prepare(`SELECT * FROM ${config.table} WHERE id = ?`).get(id), type);
   });
   sendJson(res, 200, { milestone });
 }
@@ -2324,15 +2391,17 @@ function deleteMilestone(ctx, req, res, rawId) {
   const id = decodeId(rawId);
   const now = ctx.now().toISOString();
   withTransaction(ctx.db, () => {
-    const existing = ctx.db.prepare('SELECT * FROM opportunity_milestones WHERE id = ?').get(id);
-    if (!existing) throw new HttpError(404, 'not_found', 'El hito no existe.');
-    const actions = ctx.db.prepare('SELECT id FROM record_actions WHERE milestone_id = ?').all(id).map((row) => row.id);
+    const found = findMilestone(ctx.db, id);
+    if (!found) throw new HttpError(404, 'not_found', 'El hito no existe.');
+    const { type, config, row: existing } = found;
+    const column = MILESTONE_COLUMNS[type];
+    const actions = ctx.db.prepare(`SELECT id FROM record_actions WHERE ${column} = ?`).all(id).map((row) => row.id);
     for (const actionId of actions) {
-      appendRecordHistory(ctx.db, { type: 'opportunity', id: existing.opportunity_id, user, action: 'action_milestone_unlinked', detail: { actionId, milestoneId: id }, now });
+      appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: 'action_milestone_unlinked', detail: { actionId, milestoneId: id }, now });
     }
-    ctx.db.prepare('UPDATE record_actions SET milestone_id = NULL WHERE milestone_id = ?').run(id);
-    ctx.db.prepare('DELETE FROM opportunity_milestones WHERE id = ?').run(id);
-    appendRecordHistory(ctx.db, { type: 'opportunity', id: existing.opportunity_id, user, action: 'milestone_deleted', detail: { milestoneId: id, title: existing.title, dueDate: existing.due_date, unlinkedActionIds: actions }, now });
+    ctx.db.prepare(`UPDATE record_actions SET ${column} = NULL WHERE ${column} = ?`).run(id);
+    ctx.db.prepare(`DELETE FROM ${config.table} WHERE id = ?`).run(id);
+    appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: 'milestone_deleted', detail: { milestoneId: id, title: existing.title, dueDate: existing.due_date, unlinkedActionIds: actions }, now });
   });
   sendJson(res, 200, { deleted: true });
 }
@@ -2341,9 +2410,8 @@ function listActions(ctx, req, res, type, rawId) {
   requireUser(ctx, req);
   const id = decodeId(rawId);
   assertActionEntity(ctx.db, type, id);
-  const rows = ctx.db.prepare(`SELECT record_actions.*, opportunity_milestones.title AS milestone_title FROM record_actions
-    LEFT JOIN opportunity_milestones ON opportunity_milestones.id = record_actions.milestone_id
-    WHERE entity_type = ? AND entity_id = ? ORDER BY created_at DESC`).all(type, id);
+  const rows = ctx.db.prepare(`${MILESTONE_ACTION_SELECT}
+    WHERE record_actions.entity_type = ? AND record_actions.entity_id = ? ORDER BY record_actions.created_at DESC`).all(type, id);
   const comments = ctx.db.prepare(`SELECT c.id, c.action_id, c.text, c.user_name, c.created_at
     FROM record_action_comments c JOIN record_actions a ON a.id = c.action_id
     WHERE a.entity_type = ? AND a.entity_id = ? ORDER BY c.created_at, c.id`).all(type, id);
@@ -2359,7 +2427,8 @@ function listActions(ctx, req, res, type, rawId) {
 function listEntityEvents(ctx, req, res, type, rawId) {
   requireUser(ctx, req);
   const id = decodeId(rawId);
-  const table = { initiative: 'initiatives', opportunity: 'opportunities', agreement: 'framework_agreements' }[type];
+  const table = ACTION_ENTITY_TABLES[type];
+  if (!table) throw new HttpError(404, 'not_found', 'El registro no existe.');
   const rows = ctx.db.prepare('SELECT id, action, detail, user_name, created_at FROM entity_events WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT 100').all(type, id);
   if (!ctx.db.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(id) && rows.length === 0) throw new HttpError(404, 'not_found', 'El registro no existe.');
   sendJson(res, 200, { events: rows.map((row) => ({ id: Number(row.id), action: row.action, detail: safeParseJson(row.detail, {}), userName: row.user_name, createdAt: row.created_at })) });
@@ -2374,16 +2443,23 @@ async function createAction(ctx, req, res, type, rawId) {
   const status = kind === 'note' ? 'note' : 'pending';
   const dueDate = kind === 'action' ? parseActionDueDate(body.dueDate) : '';
   const milestoneId = kind === 'action' ? validateMilestoneAssociation(ctx.db, type, id, body.milestoneId || '') : null;
+  const milestoneColumn = MILESTONE_COLUMNS[type] || '';
   const now = ctx.now().toISOString();
   const actionId = randomUUID();
   const nextActionDate = withTransaction(ctx.db, () => {
     assertActionEntity(ctx.db, type, id);
-    ctx.db.prepare('INSERT INTO record_actions (id,entity_type,entity_id,text,kind,status,user_id,user_name,created_at,due_date,milestone_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(actionId, type, id, text, kind, status, user.id, user.name, now, dueDate, milestoneId);
+    const columns = ['id', 'entity_type', 'entity_id', 'text', 'kind', 'status', 'user_id', 'user_name', 'created_at', 'due_date'];
+    const values = [actionId, type, id, text, kind, status, user.id, user.name, now, dueDate];
+    if (milestoneColumn) {
+      columns.push(milestoneColumn);
+      values.push(milestoneId);
+    }
+    ctx.db.prepare(`INSERT INTO record_actions (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...values);
     appendRecordHistory(ctx.db, { type, id, user, action: kind === 'note' ? 'note_created' : 'action_created', detail: { actionId, text, dueDate, milestoneId }, now });
     if (milestoneId) appendRecordHistory(ctx.db, { type, id, user, action: 'action_milestone_linked', detail: { actionId, milestoneId }, now });
     return syncNextActionDate(ctx.db, type, id, user, now);
   });
-  const milestoneTitle = milestoneId ? ctx.db.prepare('SELECT title FROM opportunity_milestones WHERE id = ?').get(milestoneId)?.title || '' : '';
+  const milestoneTitle = milestoneId ? findMilestone(ctx.db, milestoneId)?.row.title || '' : '';
   sendJson(res, 201, { action: { id: actionId, text, kind, status, dueDate, milestoneId: milestoneId || '', milestoneTitle, userName: user.name, createdAt: now, completedAt: null, comments: [] }, nextActionDate });
 }
 
@@ -2410,26 +2486,28 @@ async function updateAction(ctx, req, res, rawActionId) {
     const existing = ctx.db.prepare('SELECT * FROM record_actions WHERE id = ?').get(actionId);
     if (!existing) throw new HttpError(404, 'not_found', 'La acción no existe.');
     if (existing.kind !== 'action' && (hasStatus || hasDueDate || hasMilestone)) throw validationError('Las notas solo permiten editar el texto.', 'text');
+    const milestoneColumn = MILESTONE_COLUMNS[existing.entity_type] || '';
+    const existingMilestoneId = milestoneColumn ? existing[milestoneColumn] || '' : '';
     const nextStatus = status || existing.status;
-    const nextMilestoneId = hasMilestone ? validateMilestoneAssociation(ctx.db, existing.entity_type, existing.entity_id, body.milestoneId || '') : existing.milestone_id;
+    const nextMilestoneId = hasMilestone ? validateMilestoneAssociation(ctx.db, existing.entity_type, existing.entity_id, body.milestoneId || '') : existingMilestoneId;
     const changes = {
       text: nextText ?? existing.text,
       status: nextStatus,
       due_date: dueDate ?? existing.due_date,
-      milestone_id: nextMilestoneId,
       completed_at: nextStatus === 'completed' ? (existing.completed_at || now) : null,
     };
+    if (milestoneColumn) changes[milestoneColumn] = nextMilestoneId || null;
     const fields = Object.keys(changes).filter((field) => changes[field] !== existing[field]);
     if (fields.length) {
       ctx.db.prepare(`UPDATE record_actions SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE id = ?`).run(...fields.map((field) => changes[field]), actionId);
       const eventName = existing.kind === 'note' ? 'note_updated' : (status && status !== existing.status ? (status === 'completed' ? 'action_completed' : 'action_reopened') : 'action_updated');
       appendRecordHistory(ctx.db, { type: existing.entity_type, id: existing.entity_id, user, action: eventName, detail: { actionId, fields, from: Object.fromEntries(fields.map((field) => [field, existing[field]])), to: Object.fromEntries(fields.map((field) => [field, changes[field]])) }, now });
-      if (fields.includes('milestone_id')) {
-        appendRecordHistory(ctx.db, { type: existing.entity_type, id: existing.entity_id, user, action: changes.milestone_id ? 'action_milestone_linked' : 'action_milestone_unlinked', detail: { actionId, from: existing.milestone_id || '', to: changes.milestone_id || '' }, now });
+      if (milestoneColumn && fields.includes(milestoneColumn)) {
+        appendRecordHistory(ctx.db, { type: existing.entity_type, id: existing.entity_id, user, action: changes[milestoneColumn] ? 'action_milestone_linked' : 'action_milestone_unlinked', detail: { actionId, from: existingMilestoneId, to: changes[milestoneColumn] || '' }, now });
       }
     }
     return {
-      row: ctx.db.prepare('SELECT record_actions.*, opportunity_milestones.title AS milestone_title FROM record_actions LEFT JOIN opportunity_milestones ON opportunity_milestones.id = record_actions.milestone_id WHERE record_actions.id = ?').get(actionId),
+      row: ctx.db.prepare(`${MILESTONE_ACTION_SELECT} WHERE record_actions.id = ?`).get(actionId),
       nextActionDate: syncNextActionDate(ctx.db, existing.entity_type, existing.entity_id, user, now),
     };
   });
@@ -2446,7 +2524,9 @@ function deleteAction(ctx, req, res, rawActionId) {
     const existing = ctx.db.prepare('SELECT * FROM record_actions WHERE id = ?').get(actionId);
     if (!existing) throw new HttpError(404, 'not_found', 'La acción o nota no existe.');
     ctx.db.prepare('DELETE FROM record_actions WHERE id = ?').run(actionId);
-    appendRecordHistory(ctx.db, { type: existing.entity_type, id: existing.entity_id, user, action: existing.kind === 'note' ? 'note_deleted' : 'action_deleted', detail: { actionId, text: existing.text, dueDate: existing.due_date, status: existing.status, milestoneId: existing.milestone_id || '' }, now });
+    const milestoneColumn = MILESTONE_COLUMNS[existing.entity_type] || '';
+    const milestoneId = milestoneColumn ? existing[milestoneColumn] || '' : '';
+    appendRecordHistory(ctx.db, { type: existing.entity_type, id: existing.entity_id, user, action: existing.kind === 'note' ? 'note_deleted' : 'action_deleted', detail: { actionId, text: existing.text, dueDate: existing.due_date, status: existing.status, milestoneId }, now });
     nextActionDate = syncNextActionDate(ctx.db, existing.entity_type, existing.entity_id, user, now);
   });
   sendJson(res, 200, { deleted: true, nextActionDate });
@@ -2477,15 +2557,17 @@ const COMMENT_MAX_LENGTH = 4000;
 
 /** Table and "missing" message of each entity type that has comments. */
 const COMMENT_ENTITIES = {
-  opportunity: { table: 'opportunities', missing: 'La oportunidad no existe.' },
-  initiative: { table: 'initiatives', missing: 'La iniciativa no existe.' },
-  agreement: { table: 'framework_agreements', missing: 'El acuerdo marco no existe.' },
+  opportunity: { table: 'opportunities', titleColumn: 'title', missing: 'La oportunidad no existe.' },
+  initiative: { table: 'initiatives', titleColumn: 'title', missing: 'La iniciativa no existe.' },
+  agreement: { table: 'framework_agreements', titleColumn: 'title', missing: 'El acuerdo marco no existe.' },
+  delivery_project: { table: 'delivery_projects', titleColumn: 'name', missing: 'El proyecto no existe.' },
 };
 
 /** The commented record (`{ id, title }`) or a 404 for its entity type. */
 function requireCommentEntity(db, type, id) {
   const entity = COMMENT_ENTITIES[type];
-  const row = db.prepare(`SELECT id, title FROM ${entity.table} WHERE id = ?`).get(id);
+  if (!entity) throw new HttpError(404, 'not_found', 'El registro no existe.');
+  const row = db.prepare(`SELECT id, ${entity.titleColumn} AS title FROM ${entity.table} WHERE id = ?`).get(id);
   if (!row) throw new HttpError(404, 'not_found', entity.missing);
   return row;
 }
@@ -2756,11 +2838,11 @@ function liveMonthlyReport(ctx, req, res) {
 const OPPORTUNITY_ITEM_PATTERN = /^\/api\/opportunities\/([^/]+)$/;
 const OPPORTUNITY_ARCHIVE_PATTERN = /^\/api\/opportunities\/([^/]+)\/(archive|restore)$/;
 const OPPORTUNITY_EVENTS_PATTERN = /^\/api\/opportunities\/([^/]+)\/events$/;
-const OPPORTUNITY_MILESTONES_PATTERN = /^\/api\/opportunities\/([^/]+)\/milestones$/;
+const MILESTONES_PATTERN = /^\/api\/(opportunities|delivery-projects)\/([^/]+)\/milestones$/;
 const MASTER_ITEM_PATTERN = /^\/api\/(clients|towers|people|services|lobs)\/([^/]+)$/;
 const SERVICE_YEAR_ITEM_PATTERN = /^\/api\/service-years\/([^/]+)$/;
 const SERVICE_YEAR_COPY_PATTERN = /^\/api\/service-years\/([^/]+)\/copy-from\/([^/]+)$/;
-const ACTIONS_PATTERN = /^\/api\/(initiatives|opportunities|agreements)\/([^/]+)\/actions$/;
+const ACTIONS_PATTERN = /^\/api\/(initiatives|opportunities|agreements|delivery-projects|performance-reviews)\/([^/]+)\/actions$/;
 const ACTION_ITEM_PATTERN = /^\/api\/actions\/([^/]+)$/;
 const MILESTONE_ITEM_PATTERN = /^\/api\/milestones\/([^/]+)$/;
 const ACTION_COMMENTS_PATTERN = /^\/api\/actions\/([^/]+)\/comments$/;
@@ -2770,11 +2852,12 @@ const INITIATIVE_CONVERT_PATTERN = /^\/api\/initiatives\/([^/]+)\/convert$/;
 const INITIATIVE_EVENTS_PATTERN = /^\/api\/initiatives\/([^/]+)\/events$/;
 const AGREEMENT_ITEM_PATTERN = /^\/api\/agreements\/([^/]+)$/;
 const AGREEMENT_EVENTS_PATTERN = /^\/api\/agreements\/([^/]+)\/events$/;
+const OWNED_EVENTS_PATTERN = /^\/api\/(delivery-projects|performance-reviews)\/([^/]+)\/events$/;
 const NOTIFICATION_READ_PATTERN = /^\/api\/notifications\/([^/]+)\/read$/;
-const ENTITY_COMMENTS_PATTERN = /^\/api\/(opportunities|initiatives|agreements)\/([^/]+)\/comments$/;
+const ENTITY_COMMENTS_PATTERN = /^\/api\/(opportunities|initiatives|agreements|delivery-projects)\/([^/]+)\/comments$/;
 const COMMENT_ITEM_PATTERN = /^\/api\/comments\/([^/]+)$/;
 const REPORT_SNAPSHOT_PATTERN = /^\/api\/reports\/monthly-snapshots\/([^/]+)$/;
-const COMMENT_ENTITY_TYPES ={ opportunities: 'opportunity', initiatives: 'initiative', agreements: 'agreement' };
+const COMMENT_ENTITY_TYPES = { opportunities: 'opportunity', initiatives: 'initiative', agreements: 'agreement', 'delivery-projects': 'delivery_project' };
 
 async function handleApi(ctx, req, res, pathname, query) {
   // CSRF guard runs before any handler, including the auth routes.
@@ -2938,14 +3021,15 @@ async function handleApi(ctx, req, res, pathname, query) {
     if (req.method === 'POST') return createAction(ctx, req, res, type, actionList[2]);
     return rejectMethod(res, 'GET', 'POST');
   }
-  if (pathname === '/api/opportunity-milestones') {
+  if (Object.hasOwn(MILESTONE_COLLECTION_PATHS, pathname)) {
     if (req.method !== 'GET') return rejectMethod(res, 'GET');
-    return listOpportunityMilestones(ctx, req, res);
+    return listAllMilestones(ctx, req, res, MILESTONE_COLLECTION_PATHS[pathname]);
   }
-  const opportunityMilestones = OPPORTUNITY_MILESTONES_PATTERN.exec(pathname);
-  if (opportunityMilestones) {
-    if (req.method === 'GET') return listMilestones(ctx, req, res, opportunityMilestones[1]);
-    if (req.method === 'POST') return createMilestone(ctx, req, res, opportunityMilestones[1]);
+  const ownerMilestones = MILESTONES_PATTERN.exec(pathname);
+  if (ownerMilestones) {
+    const type = MILESTONE_ENTITY_PATHS[ownerMilestones[1]];
+    if (req.method === 'GET') return listMilestones(ctx, req, res, type, ownerMilestones[2]);
+    if (req.method === 'POST') return createMilestone(ctx, req, res, type, ownerMilestones[2]);
     return rejectMethod(res, 'GET', 'POST');
   }
   const milestoneItem = MILESTONE_ITEM_PATTERN.exec(pathname);
@@ -2958,6 +3042,11 @@ async function handleApi(ctx, req, res, pathname, query) {
   if (initiativeEvents) {
     if (req.method !== 'GET') return rejectMethod(res, 'GET');
     return listEntityEvents(ctx, req, res, 'initiative', initiativeEvents[1]);
+  }
+  const ownedEvents = OWNED_EVENTS_PATTERN.exec(pathname);
+  if (ownedEvents) {
+    if (req.method !== 'GET') return rejectMethod(res, 'GET');
+    return listEntityEvents(ctx, req, res, RECORD_ACTION_ENTITY_TYPES[ownedEvents[1]], ownedEvents[2]);
   }
   if (pathname === '/api/actions') {
     if (req.method !== 'GET') return rejectMethod(res, 'GET');

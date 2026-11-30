@@ -34,6 +34,8 @@ export const PROJECT_PHASES = ['Pressales', 'Win', 'Lost'];
 export const RISK_LEVELS = ['Low', 'Medium', 'High', 'Critical'];
 export const AUTOMATION_STATES = ['Not Required', 'Planned', 'In Progress', 'Implemented'];
 export const PROJECT_STATUSES = ['Planned', 'In Progress', 'On Hold', 'Completed', 'Cancelled'];
+/** "Tipo de delivery" shared by every screen and API that stores a delivery type. */
+export const DELIVERY_TYPES = ['LOB', 'Otra LOB', 'Propio'];
 
 const PROJECT_OPTION_LABELS = {
   Functional: 'Funcional', Performance: 'Rendimiento', Security: 'Seguridad', Accessibility: 'Accesibilidad',
@@ -274,7 +276,7 @@ export const TALENT_CREATE_FORM_FIELDS = ['firstName', 'lastName', 'secondLastNa
 /** Create and edit forms share the three persisted name components. */
 export const TALENT_FORM_FIELDS = TALENT_CREATE_FORM_FIELDS;
 export const SKILL_FORM_FIELDS = ['talentId', 'activityId', 'currentLevel', 'targetLevel', 'careerLevel', 'certificate', 'comment'];
-export const ASSIGNMENT_FORM_FIELDS = ['talentId', 'towerId', 'lobId', 'clientId', 'percentage', 'startDate', 'endDate'];
+export const ASSIGNMENT_FORM_FIELDS = ['talentId', 'towerId', 'lobId', 'clientId', 'percentage', 'startDate', 'endDate', 'completedDate'];
 export const ACTIVITY_FORM_FIELDS = ['name', 'category', ...CAREER_LEVELS.map((level) => level.toLowerCase())];
 export const PERFORMANCE_FORM_FIELDS = ['talentId', 'year', 'objective', 'status', 'resultComment', 'resultDate', 'linkTitle', 'linkUrl', 'notes'];
 export const PERFORMANCE_MAX_OBJECTIVES = 50;
@@ -432,7 +434,39 @@ export function validatePlanForm(form) {
   return errors;
 }
 
-export const DELIVERY_PROJECT_FORM_FIELDS = ['name', 'clientId', 'towerId', 'talentId', 'status', 'startDate', 'endDate', 'description', 'nextMilestoneDate', 'nextMilestone', 'nextActionDate', 'links'];
+export const DELIVERY_PROJECT_FORM_FIELDS = ['name', 'clientId', 'towerId', 'talentId', 'deliveryType', 'status', 'startDate', 'endDate', 'description', 'links'];
+
+/**
+ * Fulfilled objectives as a rounded percentage of all objectives of a person and year.
+ * An empty group has no denominator, so it reports 0 % instead of NaN.
+ */
+export function complianceIndex(objectives = []) {
+  const items = objectives || [];
+  if (items.length === 0) return 0;
+  const fulfilled = items.filter((item) => item?.status === 'Cumplido').length;
+  return Math.round((fulfilled / items.length) * 100);
+}
+
+/** `status-pill` tone of a compliance index: red below 75, orange below 100, green at 100. */
+export function complianceTone(value) {
+  const index = Number(value);
+  if (!Number.isFinite(index) || index < 75) return 'red';
+  return index >= 100 ? 'green' : 'orange';
+}
+
+/** One row per talent and year, with the objectives needed to show and edit the whole group. */
+export function groupPerformanceReviews(records = []) {
+  const groups = new Map();
+  for (const row of records || []) {
+    const key = `${row?.talentId ?? ''}|${row?.year ?? ''}`;
+    if (!groups.has(key)) groups.set(key, { key, talentId: row?.talentId || '', talentName: row?.talentName || '', year: row?.year ?? '', objectives: [] });
+    groups.get(key).objectives.push(row);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, objectives: group.objectives.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), complianceIndex: complianceIndex(group.objectives) }))
+    .map((group) => ({ ...group, tone: complianceTone(group.complianceIndex) }))
+    .sort((a, b) => Number(b.year) - Number(a.year) || a.talentName.localeCompare(b.talentName, 'es'));
+}
 
 export function validateDeliveryProjectForm(form) {
   const errors = {};

@@ -155,7 +155,7 @@ test('cross-selling scope keeps the current and the legacy category only', () =>
 });
 
 test('initiative category labels resolve legacy ids and fall back to Otros', () => {
-  assert.equal(initiativeCategoryLabel('cross_selling'), 'Venta cruzada');
+  assert.equal(initiativeCategoryLabel('cross_selling'), 'Cross-selling');
   assert.equal(initiativeCategoryLabel('Prospección externa'), 'Prospección externa');
   assert.equal(initiativeCategoryLabel(''), 'Otros');
 });
@@ -190,7 +190,7 @@ test('initiative display records carry the list and table fields', () => {
   };
   const record = toInitiativeRecord(source);
   assert.equal(record.account, 'Sin cliente');
-  assert.equal(record.categoryLabel, 'Venta cruzada');
+  assert.equal(record.categoryLabel, 'Cross-selling');
   assert.equal(record.stage, 'completed');
   assert.equal(record.stageLabel, 'Completada');
   assert.equal(record.statusLabel, 'Pausada');

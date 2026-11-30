@@ -78,13 +78,13 @@ export function scopeInitiativesToPage(list, page) {
 
 const LEGACY_INITIATIVE_CATEGORIES = {
   internal: 'Desarrollo de negocio interno (Seidor/Towers)',
-  cross_selling: 'Venta cruzada',
+  cross_selling: 'Cross-selling',
   external: 'Prospección externa',
 };
 
 /** Display label of an initiative category; legacy ids map to their current label. */
 export function initiativeCategoryLabel(value) {
-  if (value === 'Cross-selling') return 'Venta cruzada';
+  if (value === 'Cross-selling') return 'Cross-selling';
   return LEGACY_INITIATIVE_CATEGORIES[value] || (initiativeCategories.includes(value) ? value : (value || 'Otros'));
 }
 

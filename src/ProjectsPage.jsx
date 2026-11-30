@@ -2,13 +2,15 @@ import { useState } from 'react';
 import { listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
-  AUTOMATION_STATES, DEFAULT_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_FORM_FIELDS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, NAQ_LEVELS, PROJECT_FORM_FIELDS, PROJECT_PHASES,
+  AUTOMATION_STATES, DEFAULT_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_FORM_FIELDS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, DELIVERY_TYPES, NAQ_LEVELS, PROJECT_FORM_FIELDS, PROJECT_PHASES,
   PROJECT_STATUSES, PROJECT_TYPES, QA_SERVICE_TYPES, RISK_LEVELS, TESTING_SCOPE_DEFAULTS, filterRecords, mergeOptions, projectOptionLabel, safeExternalUrl, validateDeliveryProjectForm, validateProjectForm,
 } from './people.js';
 import { loadProjectTab, saveProjectTab } from './preferences.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList } from './WorkspaceLinks.jsx';
 import { DetailsDialog, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
+import RecordActions from './RecordActions.jsx';
+import RecordComments from './RecordComments.jsx';
 
 const EYEBROW = 'PROYECTOS';
 
@@ -30,12 +32,12 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ clients = [], towers = [], onNotice, onUnauthorized }) {
+export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', onNotice, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadProjectTab());
   const selectTab = (id) => { setTab(id); saveProjectTab(id); };
   return <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
     {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} users={users} currentUserId={currentUserId} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
   </TabStrip>;
 }
 
@@ -128,7 +130,7 @@ const masterOptions = (records, selected) => records
   .filter((item) => item.active !== false || item.id === selected)
   .map((item) => ({ value: item.id, label: item.name }));
 
-function DeliveryProjectsPanel({ clients, towers, onNotice, onUnauthorized }) {
+function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = '', onNotice, onUnauthorized }) {
   const collection = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -136,65 +138,70 @@ function DeliveryProjectsPanel({ clients, towers, onNotice, onUnauthorized }) {
   const actions = useRecordActions('delivery-projects', { reload: collection.reload, onNotice, describe: (row) => row.name, noun: 'el proyecto', eyebrow: EYEBROW });
   const records = collection.records;
   const editing = actions.editing;
-  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'status', 'description', 'nextMilestone', (row) => (row.links || []).map((link) => link.title)]);
+  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'description', (row) => (row.links || []).map((link) => link.title)]);
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
 
   return <>
-    <RecordPanel title="Proyectos" description="Proyectos en curso por cliente. La fecha próxima acción y la del próximo hito aparecen en el Calendario mientras el proyecto no está cerrado." tableId="delivery-projects"
+    <RecordPanel title="Proyectos" description="Proyectos en curso por cliente. Pulsa una fila para editar su ficha. La fecha próxima acción y todos los hitos con fecha aparecen en el Calendario mientras el proyecto no está cerrado." tableId="delivery-projects"
       columns={[
         textColumn('name', 'Nombre'), textColumn('clientName', 'Cliente'), textColumn('towerName', 'Tower'), textColumn('talentName', 'Responsable'),
+        { id: 'deliveryType', label: 'Tipo de delivery', value: (row) => row.deliveryType },
         { id: 'status', label: 'Estado', value: (row) => row.status, render: (row) => <span className={`status-pill ${row.status === 'Cerrado' ? 'gray' : row.status === 'En pausa' ? 'orange' : 'green'}`}>{row.status}</span> },
         dateColumn('startDate', 'Fecha inicio'), dateColumn('endDate', 'Fecha fin'),
-        dateColumn('nextMilestoneDate', 'Fecha próximo hito'),
-        { id: 'nextMilestone', label: 'Próximo hito', value: (row) => row.nextMilestone, cellClassName: 'ops-wrap' },
         dateColumn('nextActionDate', 'Fecha próxima acción'),
         { id: 'links', label: 'Enlaces', value: (row) => (row.links || []).map((link) => link.title).join(', '), render: (row) => <WorkspaceLinkList links={row.links} /> },
         { id: 'description', label: 'Descripción', value: (row) => row.description, cellClassName: 'cell-truncate-wrap', render: (row) => (row.description ? <span className="cell-truncate" title={row.description}>{row.description}</span> : '—') },
       ]}
       rows={rows} totalCount={records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar proyectos"
-      createLabel="Nuevo proyecto" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
-      onRowClick={setDetail} rowAriaLabel={(row) => `Ver detalle de ${row.name}`}
+      createLabel="Nuevo proyecto" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar ${row.name}`}
       emptyMessage="Todavía no hay proyectos." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar proyecto' : 'Nuevo proyecto'}
       fields={[
         { id: 'name', label: 'Nombre', required: true, wide: true },
         { id: 'clientId', label: 'Cliente', type: 'select', required: true, placeholder: 'Selecciona un cliente', options: masterOptions(clients, editing.clientId) },
+        { id: 'deliveryType', label: 'Tipo de delivery', type: 'select', placeholder: 'Sin definir', options: DELIVERY_TYPES, hint: 'LOB, Otra LOB o Propio.' },
         { id: 'status', label: 'Estado', type: 'select', required: true, placeholder: 'Selecciona un estado', options: DELIVERY_PROJECT_STATUSES },
         { id: 'towerId', label: 'Tower', type: 'select', placeholder: 'Sin tower', options: masterOptions(towers, editing.towerId), hint: 'Opcional.' },
         { id: 'talentId', label: 'Responsable', type: 'select', placeholder: 'Sin responsable', options: masterOptions(talents.records, editing.talentId), hint: 'Opcional. Talento de la sección Personas.' },
         { id: 'startDate', label: 'Fecha inicio', type: 'date' },
         { id: 'endDate', label: 'Fecha fin', type: 'date' },
-        { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'date', hint: 'Aparece en el Calendario con el texto del hito.' },
-        { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', hint: 'Aparece en el Calendario.' },
-        { id: 'nextMilestone', label: 'Próximo hito', wide: true },
+        { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', hint: 'Aparece en el Calendario. Las acciones pendientes con fecha pueden actualizarla.' },
         { id: 'description', label: 'Descripción', type: 'textarea', wide: true },
         { id: 'links', label: 'Enlaces', type: 'links' },
       ]}
       initialValues={{
         name: editing.name || '', clientId: editing.clientId || '', towerId: editing.towerId || '', talentId: editing.talentId || '',
-        status: editing.status || DEFAULT_DELIVERY_PROJECT_STATUS, startDate: editing.startDate || '', endDate: editing.endDate || '',
-        description: editing.description || '', nextMilestoneDate: editing.nextMilestoneDate || '', nextMilestone: editing.nextMilestone || '',
-        nextActionDate: editing.nextActionDate || '', links: toWorkspaceLinkForm(editing.links),
+        deliveryType: editing.deliveryType || '', status: editing.status || DEFAULT_DELIVERY_PROJECT_STATUS,
+        startDate: editing.startDate || '', endDate: editing.endDate || '',
+        description: editing.description || '', nextActionDate: editing.nextActionDate || '', links: toWorkspaceLinkForm(editing.links),
       }}
       toPayload={(values) => ({ ...values, links: normalizeWorkspaceLinks(values.links) })}
-      validate={validateDeliveryProjectForm} formFields={DELIVERY_PROJECT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
+      validate={validateDeliveryProjectForm} formFields={DELIVERY_PROJECT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)}>
+        {editing.id && <>
+          <RecordActions type="delivery-projects" id={editing.id} onMutation={collection.reload} />
+          <RecordComments kind="delivery-projects" id={editing.id} users={users} currentUserId={currentUserId} onMutation={collection.reload} />
+        </>}
+      </RecordDialog>}
     {detail && <DetailsDialog eyebrow={EYEBROW} title={detail.name} onClose={() => setDetail(null)} rows={[
       { label: 'Nombre', value: detail.name },
       { label: 'Cliente', value: detail.clientName },
       { label: 'Tower', value: detail.towerName },
       { label: 'Responsable', value: detail.talentName },
+      { label: 'Tipo de delivery', value: detail.deliveryType },
       { label: 'Estado', value: detail.status },
       { label: 'Fecha inicio', value: detail.startDate },
       { label: 'Fecha fin', value: detail.endDate },
-      { label: 'Fecha próximo hito', value: detail.nextMilestoneDate },
-      { label: 'Próximo hito', value: detail.nextMilestone },
       { label: 'Fecha próxima acción', value: detail.nextActionDate },
       { label: 'Descripción', value: detail.description },
       { label: 'Enlaces', value: <WorkspaceLinkList links={detail.links} /> },
       { label: 'Creado', value: formatDateTime(detail.createdAt) },
       { label: 'Actualizado', value: formatDateTime(detail.updatedAt) },
-    ]} />}
+    ]}>
+      <RecordActions type="delivery-projects" id={detail.id} onMutation={collection.reload} />
+      <RecordComments kind="delivery-projects" id={detail.id} users={users} currentUserId={currentUserId} onMutation={collection.reload} />
+    </DetailsDialog>}
     {actions.deleteDialog}
   </>;
 }

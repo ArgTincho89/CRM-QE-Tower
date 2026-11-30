@@ -191,10 +191,12 @@ describe('calendar events', () => {
       ],
     }, today);
     // OP-1's own event on 2026-11-18 is replaced by the action of that day; IN-1 keeps its event.
+    // Completed actions are visible by default, so a8 (2026-11-22) is listed too.
     assert.deepEqual(events.map((event) => [event.key, event.date]), [
       ['action:a1', '2026-11-18'],
       ['action:a3', '2026-11-19'],
       ['action:a4', '2026-11-21'],
+      ['action:a8', '2026-11-22'],
       ['initiative:IN-1', '2026-11-25'],
       ['action:a2', '2026-11-30'],
     ]);
@@ -204,18 +206,19 @@ describe('calendar events', () => {
     assert.equal(events[0].label, 'Acción: Llamar al cliente para revisar la propu… — Renovación');
     assert.equal(events[0].description, 'Acción: Llamar al cliente para revisar la propuesta final — Oportunidad OP-1 · Renovación');
     assert.equal(events[2].label, 'Acción: Renovar — Marco');
-    assert.deepEqual(filterEventsByType(events, ['action']).map((event) => event.key), ['action:a1', 'action:a3', 'action:a4', 'action:a2']);
+    assert.deepEqual(filterEventsByType(events, ['action']).map((event) => event.key), ['action:a1', 'action:a3', 'action:a4', 'action:a8', 'action:a2']);
   });
 
-  test('completed actions are opt-in, inherit their record type, and opportunity milestones remain separate events', () => {
+  test('completed actions show by default and can be hidden; milestones remain separate events', () => {
     const input = {
       opportunities: [{ id: 'OP-1', title: 'Renovación', stage: 'proposal', nextActionDate: '2026-11-22', nextMilestone: 'Propuesta', nextMilestoneDate: '2026-11-22' }],
       actions: [{ id: 'a1', text: 'Enviar propuesta', dueDate: '2026-11-22', status: 'completed', entityType: 'opportunity', entityId: 'OP-1', milestoneTitle: 'Propuesta' }],
       milestones: [{ id: 'm1', opportunityId: 'OP-1', title: 'Aprobación', dueDate: '2026-11-23' }],
     };
-    const pendingOnly = buildCalendarEvents(input, today);
+    const includingCompleted = buildCalendarEvents(input, today);
+    assert.equal(includingCompleted.some((event) => event.key === 'action:a1'), true);
+    const pendingOnly = buildCalendarEvents(input, today, false);
     assert.equal(pendingOnly.some((event) => event.key === 'action:a1'), false);
-    const includingCompleted = buildCalendarEvents(input, today, true);
     assert.deepEqual(includingCompleted.filter((event) => event.type === 'opportunity').map((event) => event.key), ['opportunity:milestone:OP-1', 'opportunity:OP-1', 'milestone:m1']);
     const completed = includingCompleted.find((event) => event.key === 'action:a1');
     assert.equal(completed.completed, true);
@@ -270,13 +273,39 @@ describe('calendar events', () => {
 
   test('certification renewals appear as their own type with the talent and course', () => {
     const events = buildCalendarEvents({ certifications: [
-      { id: 'TC-1', talentName: 'Ana Pérez', courseName: 'ISTQB Foundation', renewalDate: '2026-11-20' },
+      { id: 'TC-1', talentId: 't1', talentName: 'Ana Pérez', courseName: 'ISTQB Foundation', renewalDate: '2026-11-20' },
       { id: 'TC-2', talentName: 'Leo Ruiz', courseName: 'CTAL-TA', renewalDate: '2026-02-30' },
     ] }, today);
     assert.deepEqual(events.map((event) => [event.key, event.type, event.date]), [['certification:TC-1', 'certification', '2026-11-20']]);
     assert.equal(events[0].label, 'Renovación: ISTQB Foundation — Ana Pérez');
     assert.equal(events[0].recordId, 'TC-1');
+    assert.equal(events[0].entityType, 'talent_certification');
+    assert.equal(events[0].talentId, 't1');
+    assert.equal(events[0].certificationId, 'TC-1');
     assert.deepEqual(filterEventsByType(events, ['certification']).map((event) => event.recordId), ['TC-1']);
+  });
+
+  test('completion marks assignments and certifications as done and removes the overdue flag', () => {
+    const events = buildCalendarEvents({
+      assignments: [
+        { id: 'AS-1', talentName: 'Ana Pérez', clientName: 'Cliente Uno', endDate: '2026-10-01' },
+        { id: 'AS-2', talentName: 'Leo Ruiz', clientName: 'Cliente Uno', endDate: '2026-10-01', completedDate: '2026-10-02' },
+      ],
+      certifications: [
+        { id: 'TC-1', talentName: 'Ana Pérez', courseName: 'ISTQB Foundation', renewalDate: '2026-10-31' },
+        { id: 'TC-2', talentName: 'Leo Ruiz', courseName: 'CTAL-TA', renewalDate: '2026-10-30', completedDate: '2026-11-01' },
+      ],
+    }, today);
+    const byKey = new Map(events.map((event) => [event.key, event]));
+    assert.equal(byKey.get('assignment:AS-1').completed, false);
+    assert.equal(byKey.get('assignment:AS-1').overdue, true);
+    assert.equal(byKey.get('assignment:AS-2').completed, true);
+    assert.equal(byKey.get('assignment:AS-2').overdue, false);
+    assert.equal(byKey.get('certification:TC-1').completedDate, '');
+    assert.equal(byKey.get('certification:TC-1').overdue, true);
+    assert.equal(byKey.get('certification:TC-2').completed, true);
+    assert.equal(byKey.get('certification:TC-2').completedDate, '2026-11-01');
+    assert.equal(byKey.get('certification:TC-2').overdue, false);
   });
 
   test('events on the first and last day of a month land in that month', () => {

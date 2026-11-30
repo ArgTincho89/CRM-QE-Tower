@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildCalendarEvents, CALENDAR_EVENT_TYPES } from './calendar.js';
 import { DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, PROJECT_TABS, REPORT_TABS, isProjectTab, isReportTab } from './navigation.js';
 import {
-  DELIVERY_TARGETS, NAQ_LEVELS, PROJECT_TYPES, normalizeDeliveryTarget, normalizeNaq, projectOptionLabel, validateDeliveryProjectForm,
+  DELIVERY_TARGETS, DELIVERY_TYPES, NAQ_LEVELS, PROJECT_TYPES, normalizeDeliveryTarget, normalizeNaq, projectOptionLabel, validateDeliveryProjectForm,
 } from './people.js';
 import { loadProjectTab, loadReportTab, saveProjectTab, saveReportTab } from './preferences.js';
 
@@ -13,6 +13,7 @@ test('project catalogs follow the Quality Gates model', () => {
   assert.equal(PROJECT_TYPES[3], 'Hotfix / Emergencia (QG-Exprés)');
   assert.deepEqual(NAQ_LEVELS, ['Bajo', 'Medio', 'Alto']);
   assert.deepEqual(DELIVERY_TARGETS, ['Tradicional', 'Integrado', 'Continuo']);
+  assert.deepEqual(DELIVERY_TYPES, ['LOB', 'Otra LOB', 'Propio']);
 });
 
 test('NAQ and delivery target accept legacy English values and keep unknown ones', () => {
@@ -39,20 +40,26 @@ test('delivery project form needs a name and a client and dates in order', () =>
   assert.deepEqual(validateDeliveryProjectForm({ name: 'P', clientId: 'c', startDate: '2026-01-01', endDate: '2026-01-01' }), {});
 });
 
-test('open delivery projects show their next action and next milestone in the calendar', () => {
+test('open delivery projects show their next action, actions and dated milestones in the calendar', () => {
   assert.ok(CALENDAR_EVENT_TYPES.some((type) => type.id === 'project' && type.label === 'Proyecto'));
   const events = buildCalendarEvents({
     deliveryProjects: [
-      { id: 'p1', name: 'Proyecto Uno', status: 'En curso', nextActionDate: '2026-11-20', nextMilestoneDate: '2026-12-01', nextMilestone: 'Go live' },
-      { id: 'p2', name: 'Proyecto Cerrado', status: 'Cerrado', nextActionDate: '2026-11-20', nextMilestoneDate: '2026-12-01' },
-      { id: 'p3', name: 'Proyecto Sin Fechas', status: 'Planificado', nextActionDate: '', nextMilestoneDate: 'no-date' },
+      { id: 'p1', name: 'Proyecto Uno', status: 'En curso', nextActionDate: '2026-11-20' },
+      { id: 'p2', name: 'Proyecto Cerrado', status: 'Cerrado', nextActionDate: '2026-11-20' },
+      { id: 'p3', name: 'Proyecto Sin Fechas', status: 'Planificado', nextActionDate: '' },
+    ],
+    actions: [{ id: 'a1', entityType: 'delivery_project', entityId: 'p1', kind: 'action', status: 'pending', text: 'Llamar al cliente', dueDate: '2026-11-25' }],
+    milestones: [
+      { id: 'm1', projectId: 'p1', title: 'Go live', dueDate: '2026-12-01' },
+      { id: 'm2', projectId: 'p3', title: 'Sin fecha', dueDate: 'no-date' },
     ],
   });
   assert.deepEqual(events.map((event) => [event.key, event.type, event.date, event.label]), [
     ['project:p1:action', 'project', '2026-11-20', 'Próxima acción: Proyecto Uno'],
-    ['project:p1:milestone', 'project', '2026-12-01', 'Hito: Go live — Proyecto Uno'],
+    ['action:a1', 'action', '2026-11-25', 'Acción: Llamar al cliente — Proyecto Uno'],
+    ['project:milestone:m1', 'project', '2026-12-01', 'Hito: Go live — Proyecto Uno'],
   ]);
-  assert.equal(events[1].recordId, 'p1');
+  assert.deepEqual(events.map((event) => event.recordId), ['p1', 'p1', 'p1']);
 });
 
 function memoryStorage() {
