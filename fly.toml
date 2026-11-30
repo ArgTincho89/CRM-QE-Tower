@@ -26,7 +26,7 @@ primary_region = 'ams'
   processes = ['app']
 
 [[mounts]]
-  source = 'crm_data_ams'
+  source = 'crm_data_sync'
   destination = '/data'
 
 [[vm]]
