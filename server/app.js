@@ -279,6 +279,8 @@ const MASTER_DELETE_RULES = {
     checks: [
       ['SELECT COUNT(*) AS count FROM opportunity_services WHERE service_id = $id', 'oportunidad', 'oportunidades'],
       ['SELECT COUNT(*) AS count FROM initiative_services WHERE service_id = $id', 'iniciativa', 'iniciativas'],
+      ['SELECT COUNT(*) AS count FROM project_services WHERE service_id = $id', 'aplicación NAQ', 'aplicaciones NAQ'],
+      ['SELECT COUNT(*) AS count FROM delivery_project_services WHERE service_id = $id', 'proyecto', 'proyectos'],
     ],
   },
   people: {
@@ -2088,6 +2090,32 @@ function setInitiativeArchive(ctx, req, res, rawId, archived) {
   sendJson(res, 200, { initiative: mapInitiative(getInitiativeForDisplay(ctx.db, id), ctx.db) });
 }
 
+function unlinkInitiativeOpportunity(ctx, req, res, rawInitiativeId, rawOpportunityId) {
+  const user = requireUser(ctx, req);
+  const initiativeId = decodeId(rawInitiativeId);
+  const opportunityId = decodeId(rawOpportunityId);
+  const now = ctx.now().toISOString();
+  withTransaction(ctx.db, () => {
+    const linked = ctx.db.prepare('SELECT id FROM opportunities WHERE id = ? AND initiative_id = ?').get(opportunityId, initiativeId);
+    if (!linked) throw new HttpError(404, 'not_found', 'La oportunidad no está vinculada a esta iniciativa.');
+    // Detaching changes only the relationship; archived opportunities are intentionally allowed.
+    ctx.db.prepare('UPDATE opportunities SET initiative_id = NULL WHERE id = ? AND initiative_id = ?').run(opportunityId, initiativeId);
+    appendEntityEvent(ctx.db, {
+      type: 'initiative',
+      id: initiativeId,
+      user,
+      action: 'opportunity_unlinked',
+      detail: { opportunityId },
+      now,
+    });
+  });
+  const opportunity = getOpportunityForDisplay(ctx.db, opportunityId);
+  sendJson(res, 200, {
+    initiative: mapInitiative(getInitiativeForDisplay(ctx.db, initiativeId), ctx.db),
+    opportunity: mapOpportunity(opportunity, ctx.db),
+  });
+}
+
 const AGREEMENT_DISPLAY_SELECT = `SELECT framework_agreements.*, assigned_users.name AS assigned_user_name
     FROM framework_agreements LEFT JOIN users AS assigned_users ON assigned_users.id = framework_agreements.assigned_user_id`;
 
@@ -2849,6 +2877,7 @@ const ACTION_COMMENTS_PATTERN = /^\/api\/actions\/([^/]+)\/comments$/;
 const INITIATIVE_ITEM_PATTERN = /^\/api\/initiatives\/([^/]+)$/;
 const INITIATIVE_ARCHIVE_PATTERN = /^\/api\/initiatives\/([^/]+)\/(archive|restore)$/;
 const INITIATIVE_CONVERT_PATTERN = /^\/api\/initiatives\/([^/]+)\/convert$/;
+const INITIATIVE_OPPORTUNITY_LINK_PATTERN = /^\/api\/initiatives\/([^/]+)\/opportunities\/([^/]+)$/;
 const INITIATIVE_EVENTS_PATTERN = /^\/api\/initiatives\/([^/]+)\/events$/;
 const AGREEMENT_ITEM_PATTERN = /^\/api\/agreements\/([^/]+)$/;
 const AGREEMENT_EVENTS_PATTERN = /^\/api\/agreements\/([^/]+)\/events$/;
@@ -2986,6 +3015,11 @@ async function handleApi(ctx, req, res, pathname, query) {
   if (initiativeConvertMatch) {
     if (req.method !== 'POST') return rejectMethod(res, 'POST');
     return createOpportunity(ctx, req, res, initiativeConvertMatch[1]);
+  }
+  const initiativeOpportunityLink = INITIATIVE_OPPORTUNITY_LINK_PATTERN.exec(pathname);
+  if (initiativeOpportunityLink) {
+    if (req.method !== 'DELETE') return rejectMethod(res, 'DELETE');
+    return unlinkInitiativeOpportunity(ctx, req, res, initiativeOpportunityLink[1], initiativeOpportunityLink[2]);
   }
   if (pathname === '/api/agreements') {
     if (req.method === 'GET') return listAgreements(ctx, req, res);

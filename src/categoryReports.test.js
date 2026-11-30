@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  EMPTY_LABEL, countBy, planRowYear, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport,
+  EMPTY_LABEL, countBy, filterDeliveryProjectsByPeriod, planRowYear, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport,
 } from './categoryReports.js';
 
 // Synthetic data only.
@@ -84,18 +84,32 @@ test('training report groups plan rows by status and year with hours', () => {
   assert.deepEqual(summary.byYear.map((row) => [row.label, row.rows, row.completed, row.estimatedHours]), [['2026', 2, 1, 14], ['2025', 1, 0, 0], ['Sin fecha', 1, 0, 0]]);
 });
 
-test('project report summarises the NAQ portfolio and delivery projects', () => {
-  const summary = summarizeProjectReport(
-    [{ projectType: 'Nuevo desarrollo', naq: 'Alto', deliveryTarget: 'Integrado' }, { projectType: 'Consultoría', naq: 'Alto', deliveryTarget: '' }, { projectType: 'Otro tipo', naq: 'Bajo' }],
-    [{ status: 'En curso' }, { status: 'Cerrado' }, { status: 'En curso' }],
-  );
-  assert.equal(summary.applications, 3);
-  assert.deepEqual(summary.byType.map((row) => [row.label, row.count]), [['Nuevo desarrollo', 1], ['Consultoría', 1], ['Otro tipo', 1]]);
-  assert.deepEqual(summary.byNaq.map((row) => [row.label, row.count]), [['Bajo', 1], ['Medio', 0], ['Alto', 2]]);
-  assert.deepEqual(summary.byDeliveryTarget.map((row) => [row.label, row.count]), [['Tradicional', 0], ['Integrado', 1], ['Continuo', 0], [EMPTY_LABEL, 2]]);
-  assert.equal(summary.projects, 3);
-  assert.equal(summary.openProjects, 2);
-  assert.deepEqual(summary.byProjectStatus.map((row) => [row.label, row.count]), [['Planificado', 0], ['En curso', 2], ['En pausa', 0], ['Cerrado', 1]]);
+test('project report counts only delivery projects and exposes only delivery metrics', () => {
+  const summary = summarizeProjectReport([
+    { status: 'Planificado', naq: 'Alto', projectType: 'Nuevo desarrollo' },
+    { status: 'En curso' },
+    { status: 'En pausa' },
+    { status: 'Cerrado' },
+  ]);
+  assert.deepEqual(summary, {
+    projects: 4,
+    openProjects: 3,
+    byProjectStatus: [{ label: 'Planificado', count: 1 }, { label: 'En curso', count: 1 }, { label: 'En pausa', count: 1 }, { label: 'Cerrado', count: 1 }],
+  });
+});
+
+test('project report year and month filters use delivery-project start dates only', () => {
+  const deliveryProjects = [
+    { id: 'jan', startDate: '2026-01-01' },
+    { id: 'feb-end', startDate: '2026-02-28' },
+    { id: 'mar', startDate: '2026-03-01' },
+    { id: 'other-year', startDate: '2025-02-15' },
+    { id: 'no-date' },
+  ];
+  assert.deepEqual(filterDeliveryProjectsByPeriod(deliveryProjects, 'all').map((item) => item.id), ['jan', 'feb-end', 'mar', 'other-year', 'no-date']);
+  assert.deepEqual(filterDeliveryProjectsByPeriod(deliveryProjects, 2026).map((item) => item.id), ['jan', 'feb-end', 'mar']);
+  assert.deepEqual(filterDeliveryProjectsByPeriod(deliveryProjects, 2026, '02').map((item) => item.id), ['feb-end']);
+  assert.deepEqual(filterDeliveryProjectsByPeriod(deliveryProjects, 2026, '03').map((item) => item.id), ['mar']);
 });
 
 test('opportunity report excludes archived rows and counts open QE by the active CRM rules', () => {
@@ -113,25 +127,62 @@ test('opportunity report excludes archived rows and counts open QE by the active
   assert.deepEqual(summary.byType.map((item) => [item.id, item.count]), [['tender', 1], ['offer', 1], ['staffing', 1], ['none', 0]]);
 });
 
-test('services report uses the active service year when provided and excludes inactive rows from counts', () => {
+test('services report counts distinct links across every year and retains zero-link and inactive services', () => {
   const summary = summarizeServicesReport([
-    { year: 2026, name: 'Automation', active: true },
-    { year: 2026, name: 'Performance', active: false },
-    { year: 2027, name: 'Security', active: true },
-  ], 2026);
-  assert.deepEqual({ year: summary.year, active: summary.active, inactive: summary.inactive }, { year: 2026, active: 1, inactive: 1 });
-  assert.deepEqual(summary.byCategory, [{ label: 'Automation', count: 1 }]);
+    { id: 'old', year: 2024, name: 'Automation', active: false },
+    { id: 'current', year: 2026, name: 'Performance', active: true },
+    { id: 'unused', year: 2027, name: 'Security', active: true },
+  ], [
+    { id: 'opp-1', services: [{ id: 'old' }, { id: 'old' }, { id: 'current' }] },
+    { id: 'opp-2', serviceIds: ['old'], archivedAt: '2025-12-01T00:00:00.000Z' },
+  ], [
+    { id: 'naq-1', serviceIds: ['old', 'old', 'current'] },
+  ], [
+    { id: 'delivery-1', services: [{ id: 'current' }] },
+  ]);
+  assert.deepEqual({ services: summary.services, opportunityLinks: summary.opportunityLinks, projectLinks: summary.projectLinks, totalLinks: summary.totalLinks, linkedServices: summary.linkedServices }, {
+    services: 3, opportunityLinks: 3, projectLinks: 3, totalLinks: 6, linkedServices: 2,
+  });
+  assert.deepEqual(summary.rows, [
+    { id: 'unused', name: 'Security', year: 2027, opportunities: 0, projects: 0, total: 0 },
+    { id: 'current', name: 'Performance', year: 2026, opportunities: 1, projects: 2, total: 3 },
+    { id: 'old', name: 'Automation', year: 2024, opportunities: 2, projects: 1, total: 3 },
+  ]);
+});
+
+test('services report origin filter changes summary and per-service rows consistently', () => {
+  const services = [{ id: 's1', year: 2025, name: 'Service' }, { id: 's2', year: 2026, name: 'Unused' }];
+  const input = [services, [{ serviceIds: ['s1', 's1'] }, { services: [{ id: 's1' }] }], [{ serviceIds: ['s1'] }], [{ serviceIds: ['s1', 's1'] }]];
+  const opportunities = summarizeServicesReport(...input, 'opportunities');
+  assert.deepEqual({ opportunityLinks: opportunities.opportunityLinks, projectLinks: opportunities.projectLinks, totalLinks: opportunities.totalLinks }, { opportunityLinks: 2, projectLinks: 0, totalLinks: 2 });
+  assert.deepEqual(opportunities.rows.map(({ opportunities: count, projects, total }) => [count, projects, total]), [[0, 0, 0], [2, 0, 2]]);
+  const projects = summarizeServicesReport(...input, 'projects');
+  assert.deepEqual({ opportunityLinks: projects.opportunityLinks, projectLinks: projects.projectLinks, totalLinks: projects.totalLinks }, { opportunityLinks: 0, projectLinks: 2, totalLinks: 2 });
+  assert.deepEqual(projects.rows.map(({ opportunities: count, projects: projectCount, total }) => [count, projectCount, total]), [[0, 0, 0], [0, 2, 2]]);
 });
 
 test('report metrics navigate through accessible controls with destination filters', () => {
   const categoryReports = readFileSync(new URL('./CategoryReports.jsx', import.meta.url), 'utf8');
+  const projectReport = categoryReports.slice(categoryReports.indexOf('export function ProjectsReport('));
   const reports = readFileSync(new URL('./Reports.jsx', import.meta.url), 'utf8');
+  const projectsPage = readFileSync(new URL('./ProjectsPage.jsx', import.meta.url), 'utf8');
   assert.match(categoryReports, /function Figures\([\s\S]*?<button type="button" className="report-figure-button"/);
   assert.match(categoryReports, /initiativeFilters: filters/);
   assert.match(categoryReports, /agreementFilters: filters/);
   assert.match(categoryReports, /peopleFilter: \{ tab, filter \}/);
   assert.match(categoryReports, /projectFilter: \{ tab, filter \}/);
+  assert.match(categoryReports, /aria-label="Filtrar vínculos de servicios por origen"/);
+  assert.match(categoryReports, /listArchivedOpportunities\(\)/);
+  assert.match(categoryReports, /Se incluyen todos los ejercicios y los vínculos históricos/);
+  assert.doesNotMatch(categoryReports, /Servicios inactivos/);
+  assert.match(projectsPage, /serviceIds/);
+  assert.match(projectsPage, /buildServiceOptions\(services/);
   assert.match(reports, /recordIds: opportunityIds\(items\)/);
   assert.match(reports, /recordIds: items\.map\(\(item\) => item\.id\)/);
   assert.match(reports, /initiativesWorkedIds/);
+  assert.doesNotMatch(projectReport, /NAQ|portfolio|naqPortfolio/i);
+  assert.match(projectReport, /createdAt: item\.startDate/);
+  assert.match(projectReport, /availableYears\(\[startDateRecords\]/);
+  assert.match(projectReport, /summarizeProjectReport\(deliveryRecords\)/);
+  assert.match(projectReport, /filterDeliveryProjectsByPeriod\(delivery\.records, year, month\)/);
 });

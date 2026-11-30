@@ -1823,6 +1823,50 @@ describe('CRM API', () => {
     assert.equal((await app.json('POST', `/api/initiatives/${id}/convert`, { body: OPPORTUNITY_PAYLOAD })).status, 401);
   });
 
+  test('DELETE /api/initiatives/:id/opportunities/:id detaches but preserves an archived opportunity', async () => {
+    const createdInitiative = await app.json('POST', '/api/initiatives', {
+      body: { title: 'Iniciativa para desvincular', stage: 'following' }, cookie: session,
+    });
+    const initiativeId = createdInitiative.body.initiative.id;
+    const converted = await app.json('POST', `/api/initiatives/${initiativeId}/convert`, {
+      body: OPPORTUNITY_PAYLOAD, cookie: session,
+    });
+    assert.equal(converted.status, 201);
+    const opportunityId = converted.body.opportunity.id;
+    await app.json('POST', `/api/opportunities/${opportunityId}/archive`, { cookie: session });
+
+    const otherInitiative = await app.json('POST', '/api/initiatives', {
+      body: { title: 'Otra iniciativa' }, cookie: session,
+    });
+    const before = app.db.prepare('SELECT * FROM opportunities WHERE id = ?').get(opportunityId);
+    const wrongPair = await app.json('DELETE', `/api/initiatives/${otherInitiative.body.initiative.id}/opportunities/${opportunityId}`, { cookie: session });
+    assert.equal(wrongPair.status, 404);
+    assert.equal(app.db.prepare('SELECT initiative_id FROM opportunities WHERE id = ?').get(opportunityId).initiative_id, initiativeId);
+
+    const missingPair = await app.json('DELETE', `/api/initiatives/${initiativeId}/opportunities/OP-999999`, { cookie: session });
+    assert.equal(missingPair.status, 404);
+    assert.equal((await app.json('DELETE', `/api/initiatives/IN-999999/opportunities/${opportunityId}`, { cookie: session })).status, 404);
+
+    const detached = await app.json('DELETE', `/api/initiatives/${initiativeId}/opportunities/${opportunityId}`, { cookie: session });
+    assert.equal(detached.status, 200);
+    assert.equal(detached.body.initiative.id, initiativeId);
+    assert.equal(detached.body.initiative.linkedOpportunityCount, 0);
+    assert.deepEqual(detached.body.initiative.opportunities, []);
+    assert.equal(detached.body.opportunity.id, opportunityId);
+    assert.equal(detached.body.opportunity.initiativeId, '');
+    assert.equal(detached.body.opportunity.origin, 'Iniciativa interna');
+    assert.ok(detached.body.opportunity.archivedAt);
+    const after = app.db.prepare('SELECT * FROM opportunities WHERE id = ?').get(opportunityId);
+    const expectedAfter = Object.fromEntries(Object.entries(before));
+    expectedAfter.initiative_id = null;
+    assert.deepEqual(Object.fromEntries(Object.entries(after)), expectedAfter);
+    assert.equal(after.initiative_id, null);
+
+    const events = await app.json('GET', `/api/initiatives/${initiativeId}/events`, { cookie: session });
+    assert.ok(events.body.events.some((event) => event.action === 'opportunity_unlinked' && event.detail.opportunityId === opportunityId));
+    assert.equal((await app.json('DELETE', `/api/initiatives/${initiativeId}/opportunities/${opportunityId}`, { cookie: session })).status, 404);
+  });
+
   test('master records and agreements delete physically only when nothing references them', async () => {
     const del = (kind, id) => app.json('DELETE', `/api/${kind}/${id}`, { cookie: session });
     const make = async (kind, body) => (await app.json('POST', `/api/${kind}`, { body, cookie: session })).body.record;

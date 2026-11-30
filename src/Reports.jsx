@@ -161,7 +161,7 @@ class ReportErrorBoundary extends Component {
  * (Iniciativas, Acuerdos Marco, People, Formación, Proyectos). One shared control prints the
  * active tab.
  */
-export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], activeServiceYear = null, currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
+export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadReportTab());
   const selectTab = (id) => { setTab(id); saveReportTab(id); onTabChange?.(id); };
   useEffect(() => {
@@ -313,7 +313,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
     {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} onNavigate={navigateTo} />}
     {tab === 'opportunities' && <OpportunitiesReport opportunities={opportunities} onNavigate={navigateTo} />}
     {tab === 'agreements' && <AgreementsReport agreements={agreements} clients={clients} onNavigate={navigateTo} />}
-    {tab === 'services' && <ServicesReport services={services} activeServiceYear={activeServiceYear} />}
+    {tab === 'services' && <ServicesReport services={services} opportunities={opportunities} onUnauthorized={onUnauthorized} />}
     {tab === 'people' && <PeopleReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
     {tab === 'training' && <TrainingReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} />}
     {tab === 'projects' && <ProjectsReport onUnauthorized={onUnauthorized} onNavigate={navigateTo} currentYear={currentYear} />}

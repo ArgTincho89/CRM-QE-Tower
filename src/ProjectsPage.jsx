@@ -3,7 +3,7 @@ import { listAllMilestones, listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
   AUTOMATION_STATES, DEFAULT_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_FORM_FIELDS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, DELIVERY_TYPES, NAQ_LEVELS, PROJECT_FORM_FIELDS, PROJECT_PHASES,
-  PROJECT_STATUSES, PROJECT_TYPES, QA_SERVICE_TYPES, RISK_LEVELS, TESTING_SCOPE_DEFAULTS, filterRecords, mergeOptions, projectOptionLabel, safeExternalUrl, validateDeliveryProjectForm, validateProjectForm,
+  PROJECT_STATUSES, PROJECT_TYPES, QA_SERVICE_TYPES, RISK_LEVELS, TESTING_SCOPE_DEFAULTS, deliveryProjectOpportunityLabel, filterRecords, mergeOptions, projectOptionLabel, safeExternalUrl, validateDeliveryProjectForm, validateProjectForm,
 } from './people.js';
 import { loadProjectTab, saveProjectTab } from './preferences.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
@@ -12,6 +12,8 @@ import { DetailsDialog, RecordDialog, RecordPanel, TabStrip, formatDateTime, use
 import RecordActions from './RecordActions.jsx';
 import RecordComments from './RecordComments.jsx';
 import { deriveNextMilestone } from './recordActions.js';
+import { buildServiceOptions } from './serviceYears.js';
+import { formatAmountInput, formatOptionalCurrency } from './money.js';
 
 const EYEBROW = 'PROYECTOS';
 
@@ -33,7 +35,7 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
+export default function ProjectsPage({ clients = [], towers = [], services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadProjectTab());
   const selectTab = (id) => { setTab(id); saveProjectTab(id); onTabChange?.(id); };
   useEffect(() => {
@@ -42,8 +44,8 @@ export default function ProjectsPage({ clients = [], towers = [], users = [], cu
     saveProjectTab(projectNavigation.tab);
   }, [projectNavigation]);
   return <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
-    {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} services={services} currentServiceYear={currentServiceYear} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={currentServiceYear} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
   </TabStrip>;
 }
 
@@ -52,7 +54,7 @@ function clientNameOptions(clients, current) {
   return mergeOptions(clients.filter((client) => client.active !== false).map((client) => client.name), [current]);
 }
 
-function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthorized }) {
+function NaqPortfolioPanel({ clients, services = [], currentServiceYear, reportFilter = null, onNotice, onUnauthorized }) {
   const collection = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -74,6 +76,7 @@ function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthori
       columns={[
         textColumn('code', 'ID'), textColumn('applicationName', 'Aplicación'), textColumn('version', 'Versión'), textColumn('client', 'Cliente'), textColumn('naq', 'NAQ'),
         textColumn('projectType', 'Tipo de proyecto'), { id: 'deliveryTarget', label: 'Objetivo de delivery', value: (row) => row.deliveryTarget, render: (row) => projectOptionLabel(row.deliveryTarget) },
+        { id: 'serviceNames', label: 'Servicios', value: (row) => (row.serviceNames || []).join(', ') },
         { id: 'testingScope', label: 'Alcance de pruebas', sortable: false, value: scopeText, render: (row) => (row.testingScope?.length ? <span className="ops-chips">{row.testingScope.map((item) => <span key={item} className="status-pill ops-chip">{item}</span>)}</span> : '—') },
         ...CHOICE_FIELDS.map(([id, label]) => ({ id, label, value: (row) => row[id], render: (row) => projectOptionLabel(row[id]) })),
         { id: 'projectUrl', label: 'URL del proyecto', value: (row) => row.projectUrlText || row.projectUrl, render: (row) => <ProjectLink url={row.projectUrl} text={row.projectUrlText} /> },
@@ -97,6 +100,7 @@ function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthori
         { id: 'naq', label: 'NAQ', type: 'select', placeholder: 'Sin NAQ', options: mergeOptions(NAQ_LEVELS, [editing.naq]) },
         { id: 'projectType', label: 'Tipo de proyecto', type: 'select', placeholder: 'Sin tipo', options: mergeOptions(PROJECT_TYPES, [editing.projectType]), hint: 'Tipologías del modelo de Quality Gates.' },
         { id: 'deliveryTarget', label: 'Objetivo de delivery', type: 'select', placeholder: 'Sin definir', options: mergeOptions(DELIVERY_TARGETS, [editing.deliveryTarget]) },
+        { id: 'serviceIds', label: 'Servicios', type: 'multiselect', options: (values) => buildServiceOptions(services, values.serviceIds || [], currentServiceYear), hint: `Se pueden asignar servicios activos del ejercicio ${currentServiceYear}. Los vínculos históricos se conservan y se pueden quitar.` },
         ...CHOICE_FIELDS.map(([id, label, options]) => ({ id, label, type: 'select', placeholder: 'Sin valor', options: mergeOptions(options, [editing[id]]).map((value) => ({ value, label: projectOptionLabel(value) })) })),
         { id: 'testingScope', label: 'Alcance de pruebas', type: 'checklist', options: mergeOptions(TESTING_SCOPE_DEFAULTS, editing.testingScope || []).map((value) => ({ value, label: projectOptionLabel(value) })) },
         { id: 'qaOwner', label: 'Responsable QA', type: 'combo', options: ownerOptions, hint: 'Talento de la sección Personas o nombre/correo.' },
@@ -108,7 +112,7 @@ function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthori
         { id: 'attachments', label: 'Adjuntos' },
         { id: 'comments', label: 'Comentarios', type: 'textarea', wide: true },
       ]}
-      initialValues={Object.fromEntries(PROJECT_FORM_FIELDS.map((field) => [field, field === 'testingScope' ? [...(editing.testingScope || [])] : (editing[field] ?? '')]))}
+      initialValues={Object.fromEntries(PROJECT_FORM_FIELDS.map((field) => [field, field === 'testingScope' || field === 'serviceIds' ? [...(editing[field] || [])] : (editing[field] ?? '')]))}
       validate={validateProjectForm} formFields={PROJECT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)} />}
     {detail && <DetailsDialog eyebrow={EYEBROW} title={detail.applicationName} onClose={() => setDetail(null)} rows={[
       { label: 'ID', value: detail.code },
@@ -118,6 +122,7 @@ function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthori
       { label: 'NAQ', value: detail.naq },
       { label: 'Tipo de proyecto', value: detail.projectType },
       { label: 'Objetivo de delivery', value: projectOptionLabel(detail.deliveryTarget) },
+      { label: 'Servicios', value: (detail.serviceNames || []).join(', ') },
       { label: 'Alcance de pruebas', value: scopeText(detail) },
       ...CHOICE_FIELDS.map(([id, label]) => ({ label, value: projectOptionLabel(detail[id]) })),
       { label: 'URL del proyecto', value: detail.projectUrl ? <ProjectLink url={detail.projectUrl} text={detail.projectUrlText} /> : '' },
@@ -139,7 +144,7 @@ const masterOptions = (records, selected) => records
   .filter((item) => item.active !== false || item.id === selected)
   .map((item) => ({ value: item.id, label: item.name }));
 
-function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
+function DeliveryProjectsPanel({ clients, towers, services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
   const collection = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -163,19 +168,29 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
     const record = records.find((item) => item.id === reportFilter.recordId);
     if (record) actions.setEditing(record);
   }, [reportFilter?.recordId, collection.loading, records]);
-  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'description', (row) => (row.links || []).map((link) => link.title)])
+  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'opportunityNumber', 'opportunityTitle', 'description', (row) => (row.links || []).map((link) => link.title)])
     .filter((row) => !reportFilter?.status || (reportFilter.status === 'open' ? row.status !== 'Cerrado' : reportFilter.status === 'none' ? !row.status : row.status === reportFilter.status));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
+  const projectOpportunityLabel = (row) => deliveryProjectOpportunityLabel({ id: row.opportunityId, number: row.opportunityNumber, title: row.opportunityTitle });
+  const projectMoney = formatOptionalCurrency;
+  const opportunityChoices = [...opportunities];
+  if (editing?.opportunityId && !opportunityChoices.some((item) => item.id === editing.opportunityId)) {
+    opportunityChoices.push({ id: editing.opportunityId, number: editing.opportunityNumber, title: editing.opportunityTitle });
+  }
 
   return <>
     <RecordPanel title="Proyectos" description="Proyectos en curso por cliente. Pulsa una fila para editar su ficha. La fecha próxima acción y todos los hitos con fecha aparecen en el Calendario mientras el proyecto no está cerrado." tableId="delivery-projects"
       columns={[
         textColumn('name', 'Nombre'), textColumn('clientName', 'Cliente'), textColumn('towerName', 'Tower'), textColumn('talentName', 'Responsable'),
         { id: 'deliveryType', label: 'Tipo de delivery', value: (row) => row.deliveryType },
+        { id: 'opportunity', label: 'Oportunidad', value: projectOpportunityLabel },
+        { id: 'soldAmount', label: 'Importe vendido', value: (row) => row.soldAmount, render: (row) => projectMoney(row.soldAmount) },
+        { id: 'actualCost', label: 'Coste real', value: (row) => row.actualCost, render: (row) => projectMoney(row.actualCost) },
         { id: 'status', label: 'Estado', value: (row) => row.status, render: (row) => <span className={`status-pill ${row.status === 'Cerrado' ? 'gray' : row.status === 'En pausa' ? 'orange' : 'green'}`}>{row.status}</span> },
         dateColumn('startDate', 'Fecha inicio'), dateColumn('endDate', 'Fecha fin'),
         dateColumn('nextActionDate', 'Fecha próxima acción'),
+        { id: 'serviceNames', label: 'Servicios', value: (row) => (row.serviceNames || []).join(', ') },
         { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'date', value: (row) => milestoneDate(row.id) },
         { id: 'links', label: 'Enlaces', value: (row) => (row.links || []).map((link) => link.title).join(', '), render: (row) => <WorkspaceLinkList links={row.links} /> },
         { id: 'description', label: 'Descripción', value: (row) => row.description, cellClassName: 'cell-truncate-wrap', render: (row) => (row.description ? <span className="cell-truncate" title={row.description}>{row.description}</span> : '—') },
@@ -192,18 +207,24 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
         { id: 'status', label: 'Estado', type: 'select', required: true, placeholder: 'Selecciona un estado', options: DELIVERY_PROJECT_STATUSES },
         { id: 'towerId', label: 'Tower', type: 'select', placeholder: 'Sin tower', options: masterOptions(towers, editing.towerId), hint: 'Opcional.' },
         { id: 'talentId', label: 'Responsable', type: 'select', placeholder: 'Sin responsable', options: masterOptions(talents.records, editing.talentId), hint: 'Opcional. Talento de la sección Personas.' },
+        { id: 'opportunityId', label: 'Oportunidad', type: 'select', placeholder: 'Sin oportunidad', options: opportunityChoices.map((item) => ({ value: item.id, label: deliveryProjectOpportunityLabel(item) })), hint: 'Opcional. Se conserva el vínculo existente aunque la oportunidad ya no esté activa.' },
+        { id: 'soldAmount', label: 'Importe vendido', type: 'money', hint: 'Opcional. Importe en euros; sin tratamiento de IVA.' },
+        { id: 'actualCost', label: 'Coste real', type: 'money', hint: 'Opcional. Importe en euros; sin tratamiento de IVA.' },
         { id: 'startDate', label: 'Fecha inicio', type: 'date' },
         { id: 'endDate', label: 'Fecha fin', type: 'date' },
         { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', hint: 'Aparece en el Calendario. Las acciones pendientes con fecha pueden actualizarla.' },
         { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'readonly', compute: () => milestoneDate(editing.id), hint: 'Se calcula a partir del hito persistido más próximo.' },
         { id: 'description', label: 'Descripción', type: 'textarea', wide: true },
+        { id: 'serviceIds', label: 'Servicios', type: 'multiselect', options: (values) => buildServiceOptions(services, values.serviceIds || [], currentServiceYear), hint: `Se pueden asignar servicios activos del ejercicio ${currentServiceYear}. Los vínculos históricos se conservan y se pueden quitar.` },
         { id: 'links', label: 'Enlaces', type: 'links' },
       ]}
       initialValues={{
-        name: editing.name || '', clientId: editing.clientId || '', towerId: editing.towerId || '', talentId: editing.talentId || '',
+        name: editing.name || '', clientId: editing.clientId || '', towerId: editing.towerId || '', talentId: editing.talentId || '', opportunityId: editing.opportunityId || '',
+        soldAmount: editing.soldAmount === null || editing.soldAmount === undefined ? '' : formatAmountInput(String(editing.soldAmount).replace('.', ',')),
+        actualCost: editing.actualCost === null || editing.actualCost === undefined ? '' : formatAmountInput(String(editing.actualCost).replace('.', ',')),
         deliveryType: editing.deliveryType || '', status: editing.status || DEFAULT_DELIVERY_PROJECT_STATUS,
         startDate: editing.startDate || '', endDate: editing.endDate || '',
-        description: editing.description || '', nextActionDate: editing.nextActionDate || '', links: toWorkspaceLinkForm(editing.links),
+        description: editing.description || '', nextActionDate: editing.nextActionDate || '', serviceIds: [...(editing.serviceIds || [])], links: toWorkspaceLinkForm(editing.links),
       }}
       toPayload={(values) => ({ ...values, links: normalizeWorkspaceLinks(values.links) })}
       validate={validateDeliveryProjectForm} formFields={DELIVERY_PROJECT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)}>
@@ -217,6 +238,9 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
       { label: 'Cliente', value: detail.clientName },
       { label: 'Tower', value: detail.towerName },
       { label: 'Responsable', value: detail.talentName },
+      { label: 'Oportunidad', value: projectOpportunityLabel(detail) },
+      { label: 'Importe vendido', value: projectMoney(detail.soldAmount) },
+      { label: 'Coste real', value: projectMoney(detail.actualCost) },
       { label: 'Tipo de delivery', value: detail.deliveryType },
       { label: 'Estado', value: detail.status },
       { label: 'Fecha inicio', value: detail.startDate },
@@ -224,6 +248,7 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
       { label: 'Fecha próxima acción', value: detail.nextActionDate },
       { label: 'Fecha próximo hito', value: milestoneDate(detail.id) },
       { label: 'Descripción', value: detail.description },
+      { label: 'Servicios', value: (detail.serviceNames || []).join(', ') },
       { label: 'Enlaces', value: <WorkspaceLinkList links={detail.links} /> },
       { label: 'Creado', value: formatDateTime(detail.createdAt) },
       { label: 'Actualizado', value: formatDateTime(detail.updatedAt) },

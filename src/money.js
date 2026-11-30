@@ -34,3 +34,8 @@ export function formatCurrency(value) {
   const sign = cents < 0 ? '-' : '';
   return cents % 100 === 0 ? `${sign}${integerPart} ${AMOUNT_CURRENCY}` : `${sign}${integerPart},${decimalPart} ${AMOUNT_CURRENCY}`;
 }
+
+/** Renders an unset optional amount distinctly from the valid amount zero. */
+export function formatOptionalCurrency(value) {
+  return value === null || value === undefined || value === '' ? '—' : formatCurrency(value);
+}

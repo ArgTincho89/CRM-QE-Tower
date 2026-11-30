@@ -423,6 +423,62 @@ describe('People and Proyectos API', () => {
     await call('DELETE', `/api/projects/${created.body.record.id}`);
   });
 
+  test('NAQ and delivery projects persist service links, preserve historical assignments, and guard service deletion', async () => {
+    const currentYear = (await call('GET', '/api/service-years')).body.currentYear;
+    const ensureYear = async (year) => {
+      const listed = (await call('GET', '/api/service-years')).body.years;
+      if (!listed.some((item) => item.year === year)) assert.equal((await call('POST', '/api/service-years', { year })).status, 201);
+    };
+    await ensureYear(currentYear - 1);
+    const current = (await call('POST', '/api/services', { name: 'Project service current', year: currentYear })).body.record;
+    const historical = (await call('POST', '/api/services', { name: 'Project service historical', year: currentYear - 1 })).body.record;
+    const inactive = (await call('POST', '/api/services', { name: 'Project service inactive', year: currentYear })).body.record;
+    await call('PATCH', `/api/services/${inactive.id}`, { active: false });
+
+    const naq = await call('POST', '/api/projects', { applicationName: 'Application with services', serviceIds: [current.id, current.id] });
+    assert.equal(naq.status, 201);
+    assert.deepEqual(naq.body.record.serviceIds, [current.id]);
+    assert.deepEqual(naq.body.record.services.map(({ id, name, year }) => [id, name, year]), [[current.id, current.name, currentYear]]);
+    app.db.prepare('INSERT INTO project_services (project_id, service_id) VALUES (?, ?)').run(naq.body.record.id, historical.id);
+
+    const client = (await call('POST', '/api/clients', { name: 'Project service client' })).body.record;
+    const delivery = await call('POST', '/api/delivery-projects', { name: 'Delivery project with services', clientId: client.id, serviceIds: [current.id, current.id] });
+    assert.equal(delivery.status, 201);
+    assert.deepEqual(delivery.body.record.serviceIds, [current.id]);
+    assert.deepEqual(delivery.body.record.serviceNames, [current.name]);
+    app.db.prepare('INSERT INTO delivery_project_services (delivery_project_id, service_id) VALUES (?, ?)').run(delivery.body.record.id, historical.id);
+
+    const naqListed = await call('GET', '/api/projects');
+    assert.deepEqual(naqListed.body.records.find((item) => item.id === naq.body.record.id).serviceIds.sort(), [current.id, historical.id].sort());
+    const deliveryListed = await call('GET', '/api/delivery-projects');
+    assert.deepEqual(deliveryListed.body.records.find((item) => item.id === delivery.body.record.id).serviceIds.sort(), [current.id, historical.id].sort());
+
+    await call('PATCH', `/api/services/${current.id}`, { active: false });
+    for (const [resource, record] of [['projects', naq.body.record], ['delivery-projects', delivery.body.record]]) {
+      const kept = await call('PATCH', `/api/${resource}/${record.id}`, { serviceIds: [current.id, historical.id, current.id] });
+      assert.equal(kept.status, 200);
+      assert.deepEqual(kept.body.record.serviceIds.sort(), [current.id, historical.id].sort());
+      assert.equal((await call('POST', `/api/${resource}`, resource === 'projects'
+        ? { applicationName: 'Rejected historical assignment', serviceIds: [historical.id] }
+        : { name: 'Rejected historical delivery assignment', clientId: client.id, serviceIds: [historical.id] })).status, 400);
+      assert.equal((await call('POST', `/api/${resource}`, resource === 'projects'
+        ? { applicationName: 'Rejected inactive assignment', serviceIds: [inactive.id] }
+        : { name: 'Rejected inactive delivery assignment', clientId: client.id, serviceIds: [inactive.id] })).status, 400);
+    }
+
+    const blocked = await call('DELETE', `/api/services/${historical.id}`);
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.body.error.message, /1 aplicación NAQ y 1 proyecto/);
+    assert.equal((await call('DELETE', `/api/services/${current.id}`)).status, 409);
+    await call('PATCH', `/api/projects/${naq.body.record.id}`, { serviceIds: [current.id] });
+    assert.match((await call('DELETE', `/api/services/${historical.id}`)).body.error.message, /1 proyecto/);
+    app.db.prepare('INSERT INTO project_services (project_id, service_id) VALUES (?, ?)').run(naq.body.record.id, historical.id);
+    await call('PATCH', `/api/delivery-projects/${delivery.body.record.id}`, { serviceIds: [current.id] });
+    assert.match((await call('DELETE', `/api/services/${historical.id}`)).body.error.message, /1 aplicación NAQ/);
+    await call('PATCH', `/api/projects/${naq.body.record.id}`, { serviceIds: [] });
+    assert.equal((await call('DELETE', `/api/services/${historical.id}`)).status, 200);
+  });
+
   test('delivery projects CRUD validates references, keeps Workspace links and guards masters', async () => {
     const person = (await call('POST', '/api/people', { name: 'Responsable Proyecto' })).body.record;
     const client = (await call('POST', '/api/clients', { name: 'Cliente Proyecto' })).body.record;
@@ -492,6 +548,70 @@ describe('People and Proyectos API', () => {
     assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM project_milestones WHERE project_id = ?').get(record.id).count, 0);
     assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM record_actions WHERE entity_type = 'delivery_project' AND entity_id = ?").get(record.id).count, 0);
     assert.equal((await call('DELETE', `/api/clients/${client.id}`)).status, 200);
+  });
+
+  test('delivery projects link opportunities by immutable ID and distinguish blank EUR values from zero', async () => {
+    const client = (await call('POST', '/api/clients', { name: 'Cliente vínculo oportunidad' })).body.record;
+    const now = new Date().toISOString();
+    const insertOpportunity = app.db.prepare(`INSERT INTO opportunities
+      (id, title, account, amount, stage, tower, owner, due, number, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    insertOpportunity.run('opportunity-stable-id', 'Opportunity title context', 'Account', '0', 'prospecting', '', '', '', 'EXT-900', now, now);
+    insertOpportunity.run('opportunity-archived-id', 'Archived opportunity context', 'Account', '0', 'prospecting', '', '', '', '', now, now);
+    app.db.prepare('UPDATE opportunities SET archived_at = ? WHERE id = ?').run(now, 'opportunity-archived-id');
+
+    const invalidNumberReference = await call('POST', '/api/delivery-projects', {
+      name: 'Project invalid external number', clientId: client.id, opportunityId: 'EXT-900',
+    });
+    assert.equal(invalidNumberReference.status, 400);
+    assert.equal(invalidNumberReference.body.error.field, 'opportunityId');
+    const invalidId = await call('POST', '/api/delivery-projects', {
+      name: 'Project invalid ID', clientId: client.id, opportunityId: 'not-an-opportunity-id',
+    });
+    assert.equal(invalidId.body.error.field, 'opportunityId');
+
+    const badNegative = await call('POST', '/api/delivery-projects', {
+      name: 'Project negative amount', clientId: client.id, soldAmount: '-1',
+    });
+    assert.equal(badNegative.body.error.field, 'soldAmount');
+    const badPrecision = await call('POST', '/api/delivery-projects', {
+      name: 'Project precision amount', clientId: client.id, actualCost: '1,234',
+    });
+    assert.equal(badPrecision.body.error.field, 'actualCost');
+
+    const created = await call('POST', '/api/delivery-projects', {
+      name: 'Project linked to archived opportunity', clientId: client.id, opportunityId: 'opportunity-archived-id',
+      soldAmount: '1.234,50', actualCost: '0',
+    });
+    assert.equal(created.status, 201);
+    const record = created.body.record;
+    assert.equal(record.opportunityId, 'opportunity-archived-id');
+    assert.equal(record.opportunityTitle, 'Archived opportunity context');
+    assert.equal(record.soldAmount, 1234.5);
+    assert.equal(record.actualCost, 0);
+    assert.deepEqual({ ...app.db.prepare('SELECT opportunity_id, sold_amount, actual_cost FROM delivery_projects WHERE id = ?').get(record.id) }, {
+      opportunity_id: 'opportunity-archived-id', sold_amount: 1234.5, actual_cost: 0,
+    });
+
+    const linkedById = await call('PATCH', `/api/delivery-projects/${record.id}`, { opportunityId: 'opportunity-stable-id' });
+    assert.equal(linkedById.body.record.opportunityId, 'opportunity-stable-id');
+    assert.equal(linkedById.body.record.opportunityNumber, 'EXT-900');
+    assert.equal(linkedById.body.record.opportunityTitle, 'Opportunity title context');
+
+    const updated = await call('PATCH', `/api/delivery-projects/${record.id}`, { soldAmount: '', actualCost: '23,45' });
+    assert.equal(updated.body.record.soldAmount, null);
+    assert.equal(updated.body.record.actualCost, 23.45);
+    const zero = await call('PATCH', `/api/delivery-projects/${record.id}`, { soldAmount: 0 });
+    assert.equal(zero.body.record.soldAmount, 0);
+    assert.equal(app.db.prepare('SELECT sold_amount FROM delivery_projects WHERE id = ?').get(record.id).sold_amount, 0);
+
+    app.db.prepare('DELETE FROM opportunities WHERE id = ?').run('opportunity-stable-id');
+    const unlinked = await call('GET', '/api/delivery-projects');
+    const saved = unlinked.body.records.find((item) => item.id === record.id);
+    assert.equal(saved.opportunityId, null);
+    assert.equal(saved.soldAmount, 0);
+    await call('DELETE', `/api/delivery-projects/${record.id}`);
+    await call('DELETE', `/api/clients/${client.id}`);
   });
 
   test('services keep Workspace links on create, edit and list, and drop them on delete', async () => {

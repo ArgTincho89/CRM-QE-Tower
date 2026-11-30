@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, parseAmount } from './money.js';
+import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, formatOptionalCurrency, parseAmount } from './money.js';
 
 test('AMOUNT_CURRENCY is the euro symbol', () => {
   assert.equal(AMOUNT_CURRENCY, '€');
@@ -58,6 +58,12 @@ test('formatCurrency omits decimals when the amount has no cents', () => {
 test('formatCurrency shows two decimals when the amount has cents', () => {
   assert.equal(formatCurrency(1234.5), '1.234,50 €');
   assert.equal(formatCurrency(1234.567), '1.234,57 €');
+});
+
+test('optional currency keeps blank distinct from zero', () => {
+  assert.equal(formatOptionalCurrency(null), '—');
+  assert.equal(formatOptionalCurrency(''), '—');
+  assert.equal(formatOptionalCurrency(0), '0 €');
 });
 
 test('currency display strings round-trip through parseAmount', () => {

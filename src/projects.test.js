@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { buildCalendarEvents, CALENDAR_EVENT_TYPES } from './calendar.js';
 import { DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, PROJECT_TABS, REPORT_TABS, isProjectTab, isReportTab } from './navigation.js';
@@ -38,6 +39,19 @@ test('delivery project form needs a name and a client and dates in order', () =>
   assert.deepEqual(Object.keys(validateDeliveryProjectForm({ name: ' ', clientId: '' })).sort(), ['clientId', 'name']);
   assert.equal(validateDeliveryProjectForm({ name: 'P', clientId: 'c', startDate: '2026-02-01', endDate: '2026-01-01' }).endDate, 'La fecha fin no puede ser anterior a la fecha inicio.');
   assert.deepEqual(validateDeliveryProjectForm({ name: 'P', clientId: 'c', startDate: '2026-01-01', endDate: '2026-01-01' }), {});
+});
+
+test('delivery project UI exposes optional opportunity and EUR fields and wires the active badge', () => {
+  const page = readFileSync(new URL('./ProjectsPage.jsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+  assert.match(page, /id: 'opportunityId', label: 'Oportunidad', type: 'select'/);
+  assert.match(page, /id: 'soldAmount', label: 'Importe vendido', type: 'money'/);
+  assert.match(page, /id: 'actualCost', label: 'Coste real', type: 'money'/);
+  assert.match(page, /label: 'Oportunidad', value: projectOpportunityLabel/);
+  assert.match(page, /label: 'Importe vendido', value: projectMoney\(detail\.soldAmount\)/);
+  assert.match(page, /label: 'Coste real', value: projectMoney\(detail\.actualCost\)/);
+  assert.match(app, /projects: countActiveDeliveryProjects\(deliveryProjects\)/);
+  assert.match(app, /<ProjectsPage[^>]+opportunities=\{opportunities\}/);
 });
 
 test('open delivery projects show their next action, actions and dated milestones in the calendar', () => {

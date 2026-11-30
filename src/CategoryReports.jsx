@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
-import { listOperationRecords } from './api.js';
+import { listArchivedOpportunities, listOperationRecords } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
-import { EMPTY_LABEL, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport } from './categoryReports.js';
+import { EMPTY_LABEL, filterDeliveryProjectsByPeriod, summarizeAgreementReport, summarizeInitiativeReport, summarizeOpportunityReport, summarizePeopleReport, summarizeProjectReport, summarizeServicesReport, summarizeTrainingReport } from './categoryReports.js';
 import { INITIATIVE_STATUS_FILTERS } from './initiatives.js';
 import { initiativeStages } from './data.js';
 import { formatCurrency } from './money.js';
 import { ALL_YEARS, availableYears } from './pipelineMetrics.js';
 import { savePeopleTab, saveProjectTab, saveTrainingTab } from './preferences.js';
-import { monthFilterRange } from './reportMetrics.js';
 import { formatNumber, useCollection } from './OperationsUi.jsx';
 import { opportunityOutcomes } from './data.js';
 import { MISSING_OPPORTUNITY_TYPE_FILTER } from './pipelineFilters.js';
@@ -119,12 +118,21 @@ export function OpportunitiesReport({ opportunities = [], onNavigate }) {
   </ReportBlock>;
 }
 
-export function ServicesReport({ services = [], activeServiceYear }) {
-  const summary = useMemo(() => summarizeServicesReport(services, activeServiceYear), [services, activeServiceYear]);
-  const currentYear = summary.year;
-  return <ReportBlock id="report-services-title" title="Servicios" description={currentYear === null ? 'No hay un ejercicio de servicios activo seleccionado; se muestran todos los ejercicios.' : `Servicios activos del ejercicio vigente ${currentYear}.`}>
-    <Figures items={[[currentYear === null ? 'Servicios activos' : `Servicios activos · ${currentYear}`, summary.active], ['Servicios inactivos', summary.inactive]]} />
-    <CountBars title="Servicios activos por categoría" rows={summary.byCategory} />
+export function ServicesReport({ services = [], opportunities = [], onUnauthorized }) {
+  const archivedOpportunities = useCollection(async () => ({ records: (await listArchivedOpportunities()).opportunities || [] }), { onUnauthorized });
+  const portfolio = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
+  const deliveryProjects = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
+  const [origin, setOrigin] = useState('all');
+  const allOpportunities = useMemo(() => [...opportunities, ...archivedOpportunities.records], [opportunities, archivedOpportunities.records]);
+  const summary = useMemo(() => summarizeServicesReport(services, allOpportunities, portfolio.records, deliveryProjects.records, origin), [services, allOpportunities, portfolio.records, deliveryProjects.records, origin]);
+  const state = loadState([archivedOpportunities, portfolio, deliveryProjects]);
+  const originLabel = { all: 'Todos', opportunities: 'Oportunidades', projects: 'Proyectos' }[origin];
+  return <ReportBlock id="report-services-title" title="Servicios" description="Vínculos persistidos con oportunidades y proyectos (cartera NAQ y proyectos de delivery). Se incluyen todos los ejercicios y los vínculos históricos, también con servicios inactivos." controls={<label className="filter-select"><span>Origen</span><select value={origin} onChange={(event) => setOrigin(event.target.value)} aria-label="Filtrar vínculos de servicios por origen"><option value="all">Todos</option><option value="opportunities">Oportunidades</option><option value="projects">Proyectos</option></select></label>}>
+    {state || <>
+      <Figures items={[[`Servicios · ${originLabel}`, summary.services], [`Servicios vinculados · ${originLabel}`, summary.linkedServices], [`Vínculos · ${originLabel}`, summary.totalLinks]]} />
+      <Table caption={`Vínculos de servicios · ${originLabel}`} headers={['Servicio', 'Ejercicio', 'Oportunidades', 'Proyectos', 'Total vínculos']}
+        rows={summary.rows.map((row) => [row.name, row.year ?? '—', row.opportunities, row.projects, row.total])} empty="No hay servicios en el catálogo." />
+    </>}
   </ReportBlock>;
 }
 
@@ -188,38 +196,26 @@ const MONTHS = Array.from({ length: 12 }, (_, index) => {
 });
 
 export function ProjectsReport({ onUnauthorized, onNavigate, currentYear = new Date().getFullYear() }) {
-  const portfolio = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
   const delivery = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   // Start with all years so records without a usable date remain visible until a period is chosen.
   const [year, setYear] = useState(ALL_YEARS);
   const [month, setMonth] = useState('all');
-  const years = useMemo(() => availableYears([portfolio.records, delivery.records], currentYear, year), [portfolio.records, delivery.records, currentYear, year]);
-  const range = year === ALL_YEARS || month === 'all' ? null : monthFilterRange(`${year}-${month}`);
-  // The portfolio is dated by creation; delivery projects are dated by the start of the project.
-  const inPeriod = (records, field) => records.filter((item) => {
-    const date = String(item?.[field] ?? '').slice(0, 10);
-    const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
-    if (year === ALL_YEARS) return true;
-    if (!hasDate) return false;
-    if (!date.startsWith(String(year))) return false;
-    return !range || (date >= range.from && date <= range.to);
-  });
-  const portfolioRecords = useMemo(() => inPeriod(portfolio.records, 'createdDate'), [portfolio.records, year, range]);
-  const deliveryRecords = useMemo(() => inPeriod(delivery.records, 'startDate'), [delivery.records, year, range]);
-  const summary = useMemo(() => summarizeProjectReport(portfolioRecords, deliveryRecords), [portfolioRecords, deliveryRecords]);
-  const state = loadState([portfolio, delivery]);
+  const years = useMemo(() => {
+    const startDateRecords = delivery.records.map((item) => ({ createdAt: item.startDate }));
+    return availableYears([startDateRecords], currentYear, year);
+  }, [delivery.records, currentYear, year]);
+  const deliveryRecords = useMemo(() => filterDeliveryProjectsByPeriod(delivery.records, year, month), [delivery.records, year, month]);
+  const summary = useMemo(() => summarizeProjectReport(deliveryRecords), [deliveryRecords]);
+  const state = loadState([delivery]);
   const openProjects = (tab, filter = {}) => openPage(onNavigate, 'projects', { projectFilter: { tab, filter } }, () => saveProjectTab(tab));
   const controls = <>
-    <label className="filter-select"><span>Año</span><select value={String(year)} onChange={(event) => { const next = event.target.value === ALL_YEARS ? ALL_YEARS : Number(event.target.value); setYear(next); if (next === ALL_YEARS) setMonth('all'); }} aria-label="Año de los proyectos"><option value={ALL_YEARS}>Todos los años</option>{years.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select></label>
-    <label className="filter-select"><span>Mes</span><select value={month} disabled={year === ALL_YEARS} onChange={(event) => setMonth(event.target.value)} aria-label="Mes de los proyectos"><option value="all">Todos los meses</option>{MONTHS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+    <label className="filter-select"><span>Año</span><select value={String(year)} onChange={(event) => { const next = event.target.value === ALL_YEARS ? ALL_YEARS : Number(event.target.value); setYear(next); if (next === ALL_YEARS) setMonth('all'); }} aria-label="Año de inicio de los proyectos"><option value={ALL_YEARS}>Todos los años</option>{years.map((item) => <option key={item} value={String(item)}>{item}</option>)}</select></label>
+    <label className="filter-select"><span>Mes</span><select value={month} disabled={year === ALL_YEARS} onChange={(event) => setMonth(event.target.value)} aria-label="Mes de inicio de los proyectos"><option value="all">Todos los meses</option>{MONTHS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
   </>;
-  return <ReportBlock id="report-projects-title" title="Proyectos" description="Cartera NAQ por tipo de proyecto, nivel NAQ y objetivo de delivery; proyectos por estado. La cartera se filtra por fecha de creación y los proyectos de entrega por fecha de inicio." controls={controls}>
+  return <ReportBlock id="report-projects-title" title="Proyectos" description="Proyectos de delivery por estado, filtrados por fecha de inicio. Sin fecha de inicio solo se incluyen al seleccionar todos los años." controls={controls}>
     {state || <>
-      <Figures items={[['Proyectos', summary.projects, '', openProjects('deliveryProjects')], ['Proyectos abiertos', summary.openProjects, 'Sin cerrar', openProjects('deliveryProjects', { status: 'open' })], ['Aplicaciones NAQ', summary.applications, '', openProjects('naqPortfolio')]]} />
+      <Figures items={[['Proyectos', summary.projects, '', openProjects('deliveryProjects')], ['Proyectos abiertos', summary.openProjects, 'Sin cerrar', openProjects('deliveryProjects', { status: 'open' })]]} />
       <div className="report-columns-2">
-        <CountBars title="NAQ por tipo de proyecto" rows={summary.byType} onRowClick={(row) => openProjects('naqPortfolio', { projectType: row.label === EMPTY_LABEL ? 'none' : row.label })} />
-        <CountBars title="NAQ por nivel" rows={summary.byNaq} onRowClick={(row) => openProjects('naqPortfolio', { naq: row.label === EMPTY_LABEL ? 'none' : row.label })} />
-        <CountBars title="NAQ por objetivo de delivery" rows={summary.byDeliveryTarget} onRowClick={(row) => openProjects('naqPortfolio', { deliveryTarget: row.label === EMPTY_LABEL ? 'none' : row.label })} />
         <CountBars title="Proyectos por estado" rows={summary.byProjectStatus} onRowClick={(row) => openProjects('deliveryProjects', { status: row.label === EMPTY_LABEL ? 'none' : row.label })} />
       </div>
     </>}

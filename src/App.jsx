@@ -8,7 +8,7 @@ import { canNavigateBack, createNavigationEntry, navigationHash, navigationState
 import { COLLAPSED_CARD_LIMIT, getColumnVisibility, moveOpportunityToStage, toggleColumnExpanded } from './kanban.js';
 import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, parseAmount } from './money.js';
 import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, describeInitiativeUrgency, filterInitiativeRecords, initiativeCategoryLabel, initiativeCountLabel, isActiveInitiative, mapInitiativeStage, removeInitiative, toInitiativeRecord } from './initiatives.js';
-import { DELIVERY_TYPES } from './people.js';
+import { countActiveDeliveryProjects, DELIVERY_TYPES } from './people.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import { filterAgreements } from './agreements.js';
@@ -20,7 +20,7 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
@@ -861,6 +861,21 @@ function App() {
     }
   };
 
+  const unlinkOpportunityFromInitiative = async (initiative, opportunity) => {
+    try {
+      const result = await unlinkInitiativeOpportunity(initiative.id, opportunity.id);
+      setInitiatives((current) => current.map((item) => item.id === result.initiative.id ? result.initiative : item));
+      setEditingInitiative((current) => current?.id === result.initiative.id ? result.initiative : current);
+      setOpportunities((current) => current.map((item) => item.id === result.opportunity.id ? result.opportunity : item));
+      setArchivedOpportunities((current) => current.map((item) => item.id === result.opportunity.id ? result.opportunity : item));
+      showNotice(`Se desvinculó «${opportunity.title}» de la iniciativa «${initiative.title}».`);
+      return result;
+    } catch (err) {
+      showNotice(err?.message || 'No se pudo desvincular la oportunidad.', 'error');
+      throw err;
+    }
+  };
+
   // "Crear oportunidad": persist the pending initiative edits first (a failure aborts and
   // surfaces in the dialog), then open the prefilled opportunity form in conversion mode.
   // The initiative is completed only when that opportunity is saved; cancelling leaves it as is.
@@ -1068,6 +1083,7 @@ function App() {
   const navCounts = {
     initiatives: initiatives.filter(isActiveInitiative).length,
     pipeline: opportunities.filter(isActiveOpportunity).length,
+    projects: countActiveDeliveryProjects(deliveryProjects),
     crossSelling: initiatives.filter((item) => isActiveInitiative(item) && ['Cross-selling', 'cross_selling'].includes(item.category)).length,
     agreements: agreements.filter((item) => !item.archivedAt && (!item.status || item.status === 'active')).length,
   };
@@ -1150,9 +1166,9 @@ function App() {
            : page === 'talents'
              ? <PeoplePage towers={towers} lobs={lobs} clients={clients} onNotice={showNotice} certificationTarget={pendingCertificationTarget} onCertificationTargetHandled={() => setPendingCertificationTarget(null)} trainingNavigation={trainingNavigation} peopleNavigation={peopleNavigation} onTabChange={(tab) => navigate('talents', { tab })} onTrainingTabChange={(tab) => navigate('talents', { tab: 'training', subtab: tab })} onOpenCertifications={openCertifications} onOpenTrainingSection={openTrainingSection} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'projects'
-             ? <ProjectsPage clients={clients} towers={towers} users={users} currentUserId={user.id} projectNavigation={projectNavigation} onTabChange={(tab) => navigate('projects', { tab })} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+              ? <ProjectsPage clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={serviceYears.currentYear} users={users} currentUserId={user.id} projectNavigation={projectNavigation} onTabChange={(tab) => navigate('projects', { tab })} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'analytics'
-             ? <ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} services={services} activeServiceYear={activeServiceYear} currentYear={serviceYears.currentYear} analyticsNavigation={analyticsNavigation} onTabChange={(tab) => navigate('analytics', { tab })} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+             ? <ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} services={services} currentYear={serviceYears.currentYear} analyticsNavigation={analyticsNavigation} onTabChange={(tab) => navigate('analytics', { tab })} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : (page === 'initiatives' || page === 'crossSelling')
               ? <InitiativeBoard page={page} initiatives={initiatives} archivedInitiatives={archivedInitiatives} archivedView={initiativesArchivedView} archivedLoading={initiativesArchivedLoading} onToggleArchived={toggleInitiativesArchivedView} onRestore={restoreArchivedInitiative} query={query} initiativeNavigation={initiativeNavigation} expandedColumns={expandedColumns} onToggleColumn={(stageId) => setExpandedColumns((current) => toggleColumnExpanded(current, stageId))} onEdit={setEditingInitiative} onMove={moveBoardCard} onArchive={archiveRecord} onDelete={deleteRecord} />
             : page === 'masterData'
@@ -1166,7 +1182,7 @@ function App() {
         </div>
       </main>
       {editing !== null && <OpportunityDialog onNextActionDateSynced={syncNextActionDate(setOpportunities)} onHistoryChange={() => { setHistoryRefresh((value) => value + 1); setActionsVersion((value) => value + 1); }} record={editing} milestones={recordMilestones} onMilestonesChange={setRecordMilestones} users={users} clients={clients} towers={towers} services={services} currentServiceYear={serviceYears.currentYear} lobs={lobs} people={people} initiatives={initiatives} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditing(null); setRecordMilestones(null); setSaveError(''); setCommentsFocus(''); }} onSave={saveOpportunity} saving={saving} saveError={saveError} historyRefresh={historyRefresh} currentUserId={user.id} focusComments={Boolean(editing.id) && commentsFocus === `opportunity:${editing.id}`} />}
-      {editingInitiative !== null && <InitiativeDialog onNextActionDateSynced={syncNextActionDate(setInitiatives)} record={editingInitiative} users={users} clients={clients} services={services} lobs={lobs} towers={towers} currentServiceYear={serviceYears.currentYear} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingInitiative(null); setCommentsFocus(''); }} onSave={saveInitiative} onCreateOpportunity={startOpportunityFromInitiative} currentUserId={user.id} focusComments={Boolean(editingInitiative.id) && commentsFocus === `initiative:${editingInitiative.id}`} />}
+      {editingInitiative !== null && <InitiativeDialog onNextActionDateSynced={syncNextActionDate(setInitiatives)} record={editingInitiative} users={users} clients={clients} services={services} lobs={lobs} towers={towers} currentServiceYear={serviceYears.currentYear} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingInitiative(null); setCommentsFocus(''); }} onSave={saveInitiative} onCreateOpportunity={startOpportunityFromInitiative} onUnlinkOpportunity={unlinkOpportunityFromInitiative} currentUserId={user.id} focusComments={Boolean(editingInitiative.id) && commentsFocus === `initiative:${editingInitiative.id}`} />}
       {editingAgreement !== null && <AgreementDialog onNextActionDateSynced={syncNextActionDate(setAgreements)} onHistoryChange={() => setHistoryRefresh((value) => value + 1)} historyRefresh={historyRefresh} agreement={editingAgreement} users={users} clients={clients} people={people} onQuickCreate={(kind, onCreated) => setMasterEditing({ kind, onCreated })} onClose={() => { setEditingAgreement(null); setCommentsFocus(''); }} onSave={saveAgreement} currentUserId={user.id} focusComments={Boolean(editingAgreement.id) && commentsFocus === `agreement:${editingAgreement.id}`} />}
       {creatingServiceYear && <ServiceYearDialog years={serviceYears.years} currentYear={serviceYears.currentYear} onClose={() => setCreatingServiceYear(false)} onSave={saveServiceYear} />}
       {masterEditing !== null && <MasterDialog kind={masterEditing.kind} record={masterEditing} people={people} lobs={lobs} onClose={() => setMasterEditing(null)} onSave={saveMaster} onSaved={(record) => masterEditing.onCreated?.(record.id)} />}
@@ -2036,7 +2052,7 @@ function MasterDialog({ kind, record, people, lobs, onClose, onSave, onSaved }) 
   return <ResizableDialog kind="master" ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}><form onSubmit={submit} noValidate ref={fieldErrors.formRef}><div className="dialog-heading"><div><span className="eyebrow">DATOS MAESTROS</span><h2>{record.id ? `Editar ${labels[1].toLowerCase()}` : labels[0]}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}><Icon name="close" /></button></div><div className="form-grid">{fields.map(([field, label]) => <FormField form={fieldErrors} field={field} label={label} required={field === 'name'} className="wide" key={field}><input required={field === 'name'} value={values[field]} onChange={(event) => setValue(field, event.target.value)} {...fieldErrors.fieldProps(field)} />{field === 'description' && <span className="field-hint">Opcional</span>}{field === 'name' && kind === 'services' && values.year && <span className="field-hint">Ejercicio {values.year}</span>}{field === 'email' && <span className="field-hint">Opcional</span>}</FormField>)}{kind === 'towers' && <FormField form={fieldErrors} field="responsibleId" label="Responsable" required className="wide"><select required value={values.responsibleId} onChange={(event) => setValue('responsibleId', event.target.value)} {...fieldErrors.fieldProps('responsibleId')}><option value="">Selecciona un responsable</option>{people.filter((person) => person.active).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></FormField>}{kind === 'towers' && <label className="form-field wide">LoB<select value={values.lobId} onChange={(event) => setValues((current) => ({ ...current, lobId: event.target.value }))}><option value="">Sin LoB</option>{lobs.filter((lob) => lob.active || lob.id === values.lobId).map((lob) => <option key={lob.id} value={lob.id}>{lob.name}</option>)}</select><span className="field-hint">Una tower pertenece a una sola LoB como máximo.</span></label>}{record.id && kind !== 'towers' && <label className="form-field wide">Estado<select value={values.active ? 'active' : 'inactive'} onChange={(event) => setValues((current) => ({ ...current, active: event.target.value === 'active' }))}><option value="active">Activo</option><option value="inactive">Inactivo</option></select></label>}</div>{kind === 'services' && <WorkspaceLinksEditor links={values.links} onChange={(links) => setValues((current) => ({ ...current, links }))} disabled={false} />}{error && <p className="form-error" role="alert">{error}</p>}<div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit">Guardar</button></div></form></ResizableDialog>;
 }
 
-function InitiativeDialog({ record, users = [], clients, services, lobs = [], towers = [], currentServiceYear, onQuickCreate, onClose, onSave, onCreateOpportunity, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
+function InitiativeDialog({ record, users = [], clients, services, lobs = [], towers = [], currentServiceYear, onQuickCreate, onClose, onSave, onCreateOpportunity, onUnlinkOpportunity, currentUserId = '', focusComments = false, onNextActionDateSynced }) {
   const dialogRef = useRef(null);
   const [nextActionDerived, setNextActionDerived] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
@@ -2059,6 +2075,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [unlinkingOpportunityId, setUnlinkingOpportunityId] = useState('');
   const fieldErrors = useFieldErrors();
   useEffect(() => { dialogRef.current?.showModal(); return () => { if (dialogRef.current?.open) dialogRef.current.close(); }; }, []);
   const update = (field, value) => {
@@ -2095,6 +2112,19 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
     if (!onCreateOpportunity) return undefined;
     return persist(onCreateOpportunity, 'No se pudo guardar la iniciativa antes de crear la oportunidad.');
   };
+  const unlinkOpportunity = async (item) => {
+    if (!onUnlinkOpportunity || !window.confirm(`¿Desvincular la oportunidad «${item.title}» de esta iniciativa? La oportunidad se conservará con sus datos.`)) return;
+    setError('');
+    setUnlinkingOpportunityId(item.id);
+    try {
+      await onUnlinkOpportunity(record, item);
+      setHistoryRefresh((value) => value + 1);
+    } catch (err) {
+      setError(err?.message || 'No se pudo desvincular la oportunidad.');
+    } finally {
+      setUnlinkingOpportunityId('');
+    }
+  };
   return <ResizableDialog kind="initiative" ref={dialogRef} className="opportunity-dialog" aria-labelledby="initiative-dialog-title" onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
     <form onSubmit={save} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">CRM QE · INICIATIVA</span><h2 id="initiative-dialog-title">{record.id ? 'Editar iniciativa' : 'Nueva iniciativa'}</h2><p>Registro independiente de las oportunidades, con su propio ciclo de vida.</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
@@ -2119,7 +2149,7 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
         {onCreateOpportunity && <p className="field-hint">«Crear oportunidad» guarda antes los cambios de la iniciativa. La iniciativa pasará a Completada cuando se guarde la oportunidad; si cancelas, seguirá en su etapa actual.</p>}
         {generatedOpportunities.length === 0
           ? <p className="field-hint">Todavía no hay oportunidades vinculadas a esta iniciativa.</p>
-          : <ul className="generated-opportunity-list">{generatedOpportunities.map((item) => <li key={item.id} className={item.archived ? 'archived' : undefined}><span><strong>{item.id} · {item.title}</strong><small>{[stages.find((stage) => stage.id === item.stage)?.label || item.stage, item.owner || 'Sin responsable', item.resolutionDate ? `Resolución ${item.resolutionDate}` : 'Sin fecha de resolución', item.outcome, item.archived ? 'Archivada' : ''].filter(Boolean).join(' · ')}</small></span><b>{item.amount}</b></li>)}</ul>}
+          : <ul className="generated-opportunity-list">{generatedOpportunities.map((item) => <li key={item.id} className={item.archived ? 'archived' : undefined}><span><strong>{item.id} · {item.title}</strong><small>{[stages.find((stage) => stage.id === item.stage)?.label || item.stage, item.owner || 'Sin responsable', item.resolutionDate ? `Resolución ${item.resolutionDate}` : 'Sin fecha de resolución', item.outcome, item.archived ? 'Archivada' : ''].filter(Boolean).join(' · ')}</small></span><b>{item.amount}</b>{onUnlinkOpportunity && <button type="button" className="button button-secondary" onClick={() => unlinkOpportunity(item)} disabled={saving || Boolean(unlinkingOpportunityId)} aria-label={`Desvincular ${item.title} de la iniciativa`}>{unlinkingOpportunityId === item.id ? 'Desvinculando…' : 'Desvincular'}</button>}</li>)}</ul>}
       </section>}
        {record.id && <RecordActions type="initiatives" id={record.id} onScheduledChange={setNextActionDerived} onMutation={() => setHistoryRefresh((value) => value + 1)} onNextActionDateChange={(date) => { update('nextActionDate', date); onNextActionDateSynced?.(record.id, date); }} />}
        <RecordComments kind="initiatives" id={record.id || ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={() => setHistoryRefresh((value) => value + 1)} />
@@ -2215,7 +2245,7 @@ const NEXT_ACTION_DERIVED_HINT = 'Se calcula con la acción pendiente con fecha 
 function InitiativeHistory({ id, refreshKey = 0 }) {
   const [events, setEvents] = useState([]);
   useEffect(() => { listInitiativeEvents(id).then(({ events: rows }) => setEvents(rows || [])).catch(() => setEvents([])); }, [id, refreshKey]);
-  const labels = { created: 'Creó la iniciativa', updated: 'Actualizó la iniciativa', deleted: 'Eliminó la iniciativa', action_added: 'Añadió una acción o nota', action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_deleted: 'Eliminó una acción', action_completed: 'Completó una acción', action_reopened: 'Reabrió una acción', action_due_date_changed: 'Cambió la fecha de una acción', action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito', note_created: 'Añadió una nota', note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', action_comment_added: 'Comentó una acción', comment_created: 'Añadió un comentario', comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', converted: 'Creó una oportunidad y completó la iniciativa' };
+  const labels = { created: 'Creó la iniciativa', updated: 'Actualizó la iniciativa', deleted: 'Eliminó la iniciativa', opportunity_unlinked: 'Desvinculó una oportunidad', action_added: 'Añadió una acción o nota', action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_deleted: 'Eliminó una acción', action_completed: 'Completó una acción', action_reopened: 'Reabrió una acción', action_due_date_changed: 'Cambió la fecha de una acción', action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito', note_created: 'Añadió una nota', note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', action_comment_added: 'Comentó una acción', comment_created: 'Añadió un comentario', comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', converted: 'Creó una oportunidad y completó la iniciativa' };
   return <section className="record-actions" aria-labelledby="initiative-history-title"><h3 id="initiative-history-title">Historial</h3>{events.length === 0 ? <p className="empty-actions">Todavía no hay cambios registrados.</p> : <div className="history-scroll" tabIndex={0} role="region" aria-label="Historial de la iniciativa"><ul className="action-list">{events.map((event) => <li key={event.id}><span><strong>{labels[event.action] || event.action}{event.action === 'updated' && Array.isArray(event.detail?.fields) && event.detail.fields.length > 0 ? `: ${event.detail.fields.map(fieldLabel).join(', ')}` : ''}</strong><small>{event.userName} · {new Date(event.createdAt).toLocaleString('es-ES')}</small></span></li>)}</ul></div>}</section>;
 }
 

@@ -263,10 +263,11 @@ function nextInteger(db, table, column) {
  * Many-to-many link of a resource to a master table through a join table. The body carries
  * `key` (array of master ids); records expose `key` and `namesKey` sorted by master name.
  */
-function relation(key, namesKey, label, { table, owner, column, master }) {
+function relation(key, namesKey, label, { table, owner, column, master, objectsKey = null }) {
   return {
     key,
     namesKey,
+    objectsKey,
     parse(value, db) {
       if (value === undefined || value === null || value === '') return [];
       if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || item === '')) {
@@ -279,11 +280,17 @@ function relation(key, namesKey, label, { table, owner, column, master }) {
     },
     /** Map of owner id → [{ id, name }], for one owner or (without `ownerId`) all of them. */
     load(db, ownerId = null) {
-      const rows = db.prepare(`SELECT ${table}.${owner} AS owner_id, ${master}.id, ${master}.name FROM ${table}
+      const details = objectsKey ? `, ${master}.year, ${master}.status` : '';
+      const rows = db.prepare(`SELECT ${table}.${owner} AS owner_id, ${master}.id, ${master}.name${details} FROM ${table}
         JOIN ${master} ON ${master}.id = ${table}.${column}
         ${ownerId === null ? '' : `WHERE ${table}.${owner} = ?`} ORDER BY ${master}.name COLLATE NOCASE`).all(...(ownerId === null ? [] : [ownerId]));
       const byOwner = new Map();
-      for (const row of rows) byOwner.set(row.owner_id, [...(byOwner.get(row.owner_id) || []), { id: row.id, name: row.name }]);
+      for (const row of rows) {
+        const item = objectsKey
+          ? { id: row.id, name: row.name, year: row.year, active: row.status === 'active' }
+          : { id: row.id, name: row.name };
+        byOwner.set(row.owner_id, [...(byOwner.get(row.owner_id) || []), item]);
+      }
       return byOwner;
     },
     replace(db, ownerId, ids) {
@@ -298,6 +305,49 @@ function relation(key, namesKey, label, { table, owner, column, master }) {
 }
 
 const sameIds = (left, right) => left.length === right.length && left.every((id) => right.includes(id));
+
+/** New assignments must be active and current-year; unchanged historical links remain valid. */
+function validateAssignableServices(db, serviceIds, ownerId, now, table, ownerColumn) {
+  const year = new Date(now).getFullYear();
+  const existing = new Set(ownerId
+    ? db.prepare(`SELECT service_id FROM ${table} WHERE ${ownerColumn} = ?`).all(ownerId).map((row) => row.service_id)
+    : []);
+  const find = db.prepare('SELECT id, name, status, year FROM services WHERE id = ?');
+  for (const id of serviceIds) {
+    if (existing.has(id)) continue;
+    const service = find.get(id);
+    if (!service || service.status !== 'active') {
+      throw validationError('El servicio seleccionado no existe o está inactivo.', 'serviceIds');
+    }
+    if (service.year !== year) {
+      throw validationError(`El servicio «${service.name}» pertenece al ejercicio ${service.year}: solo se pueden asignar servicios activos del ejercicio ${year}.`, 'serviceIds');
+    }
+  }
+}
+
+/** Optional nonnegative EUR value using the app's Spanish decimal format; blank remains NULL. */
+function optionalMoney(key, label) {
+  return {
+    key,
+    parse(value) {
+      if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null;
+      let parsed;
+      if (typeof value === 'number') {
+        parsed = value;
+        if (!Number.isFinite(parsed) || Math.abs(parsed * 100 - Math.round(parsed * 100)) > 1e-7) {
+          throw validationError(`El campo «${label}» debe tener como máximo dos decimales.`, key);
+        }
+      } else if (typeof value === 'string' && /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value.trim())) {
+        const normalized = value.trim().replace(/\./g, '').replace(',', '.');
+        parsed = Number(normalized);
+      } else {
+        throw validationError(`El campo «${label}» debe ser un importe válido con hasta dos decimales.`, key);
+      }
+      if (!Number.isFinite(parsed) || parsed < 0) throw validationError(`El campo «${label}» debe ser igual o superior a cero.`, key);
+      return parsed;
+    },
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Resources
@@ -666,6 +716,12 @@ const RESOURCES = {
       ['created_date', date('createdDate', 'Fecha de creación')],
       ['attachments', text('attachments', 'Adjuntos', { max: 500 })],
     ],
+    relations: [
+      relation('serviceIds', 'serviceNames', 'Servicios', { table: 'project_services', owner: 'project_id', column: 'service_id', master: 'services', objectsKey: 'services' }),
+    ],
+    validate(db, _values, id, relations, _body, now) {
+      validateAssignableServices(db, relations.serviceIds, id, now, 'project_services', 'project_id');
+    },
     deleteChecks: [],
     describe: (row) => row.application_name,
     map: (record) => ({ ...record, testingScope: parseTestingScope(record.testingScope) }),
@@ -676,14 +732,19 @@ const RESOURCES = {
     subject: 'el proyecto',
     notFound: 'El proyecto no existe.',
     select: `SELECT delivery_projects.*, clients.name AS client_name, towers.name AS tower_name, talents.name AS talent_name
+        , opportunities.number AS opportunity_number, opportunities.title AS opportunity_title
       FROM delivery_projects LEFT JOIN clients ON clients.id = delivery_projects.client_id
-      LEFT JOIN towers ON towers.id = delivery_projects.tower_id LEFT JOIN talents ON talents.id = delivery_projects.talent_id`,
+      LEFT JOIN towers ON towers.id = delivery_projects.tower_id LEFT JOIN talents ON talents.id = delivery_projects.talent_id
+      LEFT JOIN opportunities ON opportunities.id = delivery_projects.opportunity_id`,
     order: 'ORDER BY delivery_projects.name COLLATE NOCASE, delivery_projects.created_at',
     fields: [
       ['name', text('name', 'Nombre', { max: 200, required: true })],
       ['client_id', reference('clientId', 'Cliente', 'clients', { required: true })],
       ['tower_id', reference('towerId', 'Tower', 'towers')],
       ['talent_id', reference('talentId', 'Responsable', 'talents')],
+      ['opportunity_id', reference('opportunityId', 'Oportunidad', 'opportunities')],
+      ['sold_amount', optionalMoney('soldAmount', 'Importe vendido')],
+      ['actual_cost', optionalMoney('actualCost', 'Coste real')],
       ['delivery_type', oneOf('deliveryType', 'Tipo de delivery', DELIVERY_TYPES)],
       ['status', oneOf('status', 'Estado', DELIVERY_PROJECT_STATUSES)],
       ['start_date', date('startDate', 'Fecha inicio')],
@@ -691,7 +752,10 @@ const RESOURCES = {
       ['description', text('description', 'Descripción', { max: 4000 })],
       ['next_action_date', date('nextActionDate', 'Fecha próxima acción')],
     ],
-    validate(db, values, id, _relations, body) {
+    relations: [
+      relation('serviceIds', 'serviceNames', 'Servicios', { table: 'delivery_project_services', owner: 'delivery_project_id', column: 'service_id', master: 'services', objectsKey: 'services' }),
+    ],
+    validate(db, values, id, relations, body, now) {
       if (!values.status) values.status = DEFAULT_DELIVERY_PROJECT_STATUS;
       if (values.start_date && values.end_date && values.end_date < values.start_date) {
         throw validationError('La fecha fin no puede ser anterior a la fecha inicio.', 'endDate');
@@ -702,6 +766,7 @@ const RESOURCES = {
         const derived = earliestPendingDueDate(rows.map((row) => ({ kind: 'action', status: 'pending', dueDate: row.due_date })));
         if (derived) values.next_action_date = derived;
       }
+      validateAssignableServices(db, relations.serviceIds, id, now, 'delivery_project_services', 'delivery_project_id');
     },
     // "Enlaces": the shared Workspace links (workspace_links.entity_type).
     linkEntityType: 'delivery_project',
@@ -722,6 +787,7 @@ function toRecord(resource, row, loaded = [], links = null) {
     const items = byOwner.get(row.id) || [];
     record[rel.key] = items.map((item) => item.id);
     record[rel.namesKey] = items.map((item) => item.name);
+    if (rel.objectsKey) record[rel.objectsKey] = items;
   }
   if (resource.linkEntityType) record.links = links?.get(row.id) || [];
   return resource.map ? resource.map(record) : record;

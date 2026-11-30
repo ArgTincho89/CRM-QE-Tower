@@ -26,6 +26,78 @@ test('a fresh database contains no demo or business records', () => {
   }
 });
 
+test('project service join tables enforce unique links and survive repeated schema application', () => {
+  const temp = createTempDatabase();
+  try {
+    const { db } = temp;
+    for (const [table, owner, ownerColumn] of [
+      ['project_services', 'projects', 'project_id'],
+      ['delivery_project_services', 'delivery_projects', 'delivery_project_id'],
+    ]) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+      assert.deepEqual(columns.filter((column) => column.pk).map((column) => column.name), [ownerColumn, 'service_id']);
+      const foreignKeys = db.prepare(`PRAGMA foreign_key_list(${table})`).all();
+      assert.ok(foreignKeys.some((key) => key.table === owner && key.from === ownerColumn));
+      assert.ok(foreignKeys.some((key) => key.table === 'services' && key.from === 'service_id'));
+    }
+
+    const now = new Date().toISOString();
+    db.prepare('INSERT OR IGNORE INTO service_years (year, created_at) VALUES (?, ?)').run(2026, now);
+    db.prepare('INSERT INTO services (id, name, year, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('svc-link', 'Linked service', 2026, now, now);
+    db.prepare('INSERT INTO projects (id, application_name, created_at, updated_at) VALUES (?, ?, ?, ?)').run('naq-link', 'NAQ application', now, now);
+    db.prepare('INSERT INTO delivery_projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run('delivery-link', 'Delivery project', now, now);
+    db.prepare('INSERT INTO project_services (project_id, service_id) VALUES (?, ?)').run('naq-link', 'svc-link');
+    db.prepare('INSERT INTO delivery_project_services (delivery_project_id, service_id) VALUES (?, ?)').run('delivery-link', 'svc-link');
+    assert.throws(() => db.prepare('INSERT INTO project_services (project_id, service_id) VALUES (?, ?)').run('naq-link', 'svc-link'));
+    assert.throws(() => db.prepare('INSERT INTO delivery_project_services (delivery_project_id, service_id) VALUES (?, ?)').run('delivery-link', 'svc-link'));
+
+    applySchema(db);
+    assert.equal(count(db, 'project_services'), 1);
+    assert.equal(count(db, 'delivery_project_services'), 1);
+    db.prepare('DELETE FROM projects WHERE id = ?').run('naq-link');
+    assert.equal(count(db, 'project_services'), 0);
+    assert.equal(count(db, 'delivery_project_services'), 1);
+    db.prepare('DELETE FROM delivery_projects WHERE id = ?').run('delivery-link');
+    assert.equal(count(db, 'delivery_project_services'), 0);
+  } finally {
+    temp.cleanup();
+  }
+});
+
+test('delivery-project additions are nullable and preserve production rows during schema migration', () => {
+  const temp = createTempDatabase();
+  try {
+    const { db } = temp;
+    const now = new Date().toISOString();
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('DROP TABLE delivery_projects');
+    db.exec(`CREATE TABLE delivery_projects (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL,
+      client_id TEXT REFERENCES clients(id), tower_id TEXT REFERENCES towers(id), talent_id TEXT REFERENCES talents(id),
+      status TEXT NOT NULL DEFAULT 'Planificado', start_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '', delivery_type TEXT NOT NULL DEFAULT '', next_action_date TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )`);
+    db.prepare('INSERT INTO delivery_projects (id, name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run('legacy-delivery', 'Legacy project', 'En curso', now, now);
+
+    applySchema(db);
+
+    const migrated = db.prepare('SELECT * FROM delivery_projects WHERE id = ?').get('legacy-delivery');
+    assert.equal(migrated.name, 'Legacy project');
+    assert.equal(migrated.status, 'En curso');
+    assert.equal(migrated.opportunity_id, null);
+    assert.equal(migrated.sold_amount, null);
+    assert.equal(migrated.actual_cost, null);
+    const fk = db.prepare('PRAGMA foreign_key_list(delivery_projects)').all()
+      .find((item) => item.from === 'opportunity_id');
+    assert.equal(fk.table, 'opportunities');
+    assert.equal(fk.on_delete, 'SET NULL');
+  } finally {
+    temp.cleanup();
+  }
+});
+
 test('schema migration preserves existing users and sessions', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'crm-preserve-'));
   const dbPath = path.join(dir, 'app.db');

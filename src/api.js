@@ -109,6 +109,8 @@ export const updateInitiative = (id, body) => request(`/initiatives/${encodeURIC
 export const archiveInitiative = (id) => request(`/initiatives/${encodeURIComponent(id)}/archive`, { method: 'POST' });
 export const restoreInitiative = (id) => request(`/initiatives/${encodeURIComponent(id)}/restore`, { method: 'POST' });
 export const deleteInitiative = (id) => request(`/initiatives/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const unlinkInitiativeOpportunity = (initiativeId, opportunityId) =>
+  request(`/initiatives/${encodeURIComponent(initiativeId)}/opportunities/${encodeURIComponent(opportunityId)}`, { method: 'DELETE' });
 // Creates the opportunity and marks the initiative completed in one server transaction.
 export const convertInitiative = (id, body) => request(`/initiatives/${encodeURIComponent(id)}/convert`, { method: 'POST', body });
 export const listAgreements = () => request('/agreements');

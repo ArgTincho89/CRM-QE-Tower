@@ -1,7 +1,7 @@
 // Pure helpers for the "Calendario" page. Every date is an ISO calendar date ('YYYY-MM-DD') and
 // all arithmetic runs on UTC day numbers, so daylight saving changes never shift or repeat a day.
 import { initiativeUrgency, isInitiativeCompleted } from './initiatives.js';
-import { CLOSED_DELIVERY_PROJECT_STATUS, assignmentProjectLabel } from './people.js';
+import { assignmentProjectLabel, isActiveDeliveryProject } from './people.js';
 import { truncateActionText } from './recordActions.js';
 
 export const CALENDAR_VIEWS = [
@@ -251,7 +251,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     push('assignment', item, item.endDate, { title: label, label, description: label, completed: Boolean(item.completedDate) });
   }
   for (const item of deliveryProjects || []) {
-    if (!item || item.status === CLOSED_DELIVERY_PROJECT_STATUS) continue;
+    if (!isActiveDeliveryProject(item)) continue;
     visibleRecords.set(`delivery_project:${item.id}`, item);
     const name = item.name || '';
     const actionLabel = `Próxima acción: ${name}`;

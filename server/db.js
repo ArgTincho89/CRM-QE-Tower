@@ -327,13 +327,25 @@ const SCHEMA_STATEMENTS = [
   // "Proyectos" > "Proyectos": delivery projects. Their links live in workspace_links
   // (entity_type 'delivery_project'); the status values are validated by the API.
   `CREATE TABLE IF NOT EXISTS delivery_projects (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL,
-      client_id TEXT REFERENCES clients(id), tower_id TEXT REFERENCES towers(id), talent_id TEXT REFERENCES talents(id),
-      status TEXT NOT NULL DEFAULT 'Planificado', start_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL DEFAULT '',
+       id TEXT PRIMARY KEY, name TEXT NOT NULL,
+       client_id TEXT REFERENCES clients(id), tower_id TEXT REFERENCES towers(id), talent_id TEXT REFERENCES talents(id),
+       opportunity_id TEXT REFERENCES opportunities(id) ON DELETE SET NULL,
+       sold_amount REAL, actual_cost REAL,
+       status TEXT NOT NULL DEFAULT 'Planificado', start_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '', delivery_type TEXT NOT NULL DEFAULT '',
       next_action_date TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     )`,
+  `CREATE TABLE IF NOT EXISTS project_services (
+       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+       service_id TEXT NOT NULL REFERENCES services(id), PRIMARY KEY(project_id, service_id)
+     )`,
+  'CREATE INDEX IF NOT EXISTS idx_project_services_service ON project_services(service_id)',
+  `CREATE TABLE IF NOT EXISTS delivery_project_services (
+       delivery_project_id TEXT NOT NULL REFERENCES delivery_projects(id) ON DELETE CASCADE,
+       service_id TEXT NOT NULL REFERENCES services(id), PRIMARY KEY(delivery_project_id, service_id)
+     )`,
+  'CREATE INDEX IF NOT EXISTS idx_delivery_project_services_service ON delivery_project_services(service_id)',
   'CREATE INDEX IF NOT EXISTS idx_delivery_projects_client ON delivery_projects(client_id)',
   'CREATE INDEX IF NOT EXISTS idx_delivery_projects_tower ON delivery_projects(tower_id)',
   'CREATE INDEX IF NOT EXISTS idx_delivery_projects_talent ON delivery_projects(talent_id)',
@@ -537,6 +549,13 @@ export function applySchema(db) {
   if (!agreementColumns.includes('delivery_type')) db.exec("ALTER TABLE framework_agreements ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
   const deliveryProjectColumns = db.prepare('PRAGMA table_info(delivery_projects)').all().map((row) => row.name);
   if (!deliveryProjectColumns.includes('delivery_type')) db.exec("ALTER TABLE delivery_projects ADD COLUMN delivery_type TEXT NOT NULL DEFAULT ''");
+  for (const [name, declaration] of [
+    ['opportunity_id', 'TEXT REFERENCES opportunities(id) ON DELETE SET NULL'],
+    ['sold_amount', 'REAL'],
+    ['actual_cost', 'REAL'],
+  ]) {
+    if (!deliveryProjectColumns.includes(name)) db.exec(`ALTER TABLE delivery_projects ADD COLUMN ${name} ${declaration}`);
+  }
   // Optional due date of an action; added before runMigrations so the CHECK rebuild copies it.
   const recordActionColumns = db.prepare('PRAGMA table_info(record_actions)').all().map((row) => row.name);
   if (!recordActionColumns.includes('due_date')) db.exec("ALTER TABLE record_actions ADD COLUMN due_date TEXT NOT NULL DEFAULT ''");
@@ -559,6 +578,7 @@ export function applySchema(db) {
     'CREATE INDEX IF NOT EXISTS idx_initiatives_archived ON initiatives(archived_at)',
     'CREATE INDEX IF NOT EXISTS idx_towers_lob ON towers(lob_id)',
     'CREATE INDEX IF NOT EXISTS idx_talents_primary_tower ON talents(primary_tower_id)',
+    'CREATE INDEX IF NOT EXISTS idx_delivery_projects_opportunity ON delivery_projects(opportunity_id)',
   ]) {
     db.exec(statement);
   }

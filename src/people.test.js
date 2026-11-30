@@ -6,7 +6,31 @@ import {
   validateTalentCreateForm, validateTalentForm, TALENT_PROFILES, TALENT_LEVEL_CATEGORIES, TALENT_ROLES, PERFORMANCE_STATUSES, parseTalentProfiles, isAssignmentActive, computeAvailability,
   talentAvailability, isAvailable, assignmentProjectLabel, configuredCareerLevels, validateActivityForm, validatePerformanceForm, validatePerformanceCreateForm,
   performanceYears, complianceIndex, complianceTone, groupPerformanceReviews,
+  countActiveDeliveryProjects, DELIVERY_PROJECT_FORM_FIELDS, deliveryProjectOpportunityLabel, isActiveDeliveryProject, validateDeliveryProjectForm,
 } from './people.js';
+
+describe('delivery project lifecycle and form fields', () => {
+  test('counts only planned, in-progress, and paused delivery projects as active', () => {
+    const projects = ['Planificado', 'En curso', 'En pausa', 'Cerrado', 'Legacy status'].map((status) => ({ status }));
+    assert.equal(countActiveDeliveryProjects(projects), 3);
+    assert.equal(isActiveDeliveryProject({ status: 'Cerrado' }), false);
+    assert.equal(isActiveDeliveryProject({ status: 'En pausa' }), true);
+  });
+
+  test('exposes opportunity and optional money fields and formats opportunity context', () => {
+    for (const field of ['opportunityId', 'soldAmount', 'actualCost']) assert.ok(DELIVERY_PROJECT_FORM_FIELDS.includes(field));
+    assert.equal(deliveryProjectOpportunityLabel({ id: 'opp-id', number: 'EXT-42', title: 'Quality delivery' }), 'EXT-42 · Quality delivery');
+    assert.equal(deliveryProjectOpportunityLabel({ id: 'opp-id', title: 'Quality delivery' }), 'opp-id · Quality delivery');
+    assert.equal(deliveryProjectOpportunityLabel(null), '—');
+  });
+
+  test('optional project amounts accept blank and zero but reject negatives and excess precision', () => {
+    assert.deepEqual(validateDeliveryProjectForm({ name: 'Project', clientId: 'client', soldAmount: '', actualCost: '0' }), {});
+    assert.deepEqual(validateDeliveryProjectForm({ name: 'Project', clientId: 'client', soldAmount: '1.234,56', actualCost: '12,3' }), {});
+    assert.ok(validateDeliveryProjectForm({ name: 'Project', clientId: 'client', soldAmount: '-1' }).soldAmount);
+    assert.ok(validateDeliveryProjectForm({ name: 'Project', clientId: 'client', actualCost: '1,234' }).actualCost);
+  });
+});
 
 describe('main tower', () => {
   test('keeps a still-selected main tower, picks the only tower, otherwise clears it', () => {

@@ -90,6 +90,25 @@ export function normalizeDeliveryTarget(value) {
 export const DELIVERY_PROJECT_STATUSES = ['Planificado', 'En curso', 'En pausa', 'Cerrado'];
 export const DEFAULT_DELIVERY_PROJECT_STATUS = DELIVERY_PROJECT_STATUSES[0];
 export const CLOSED_DELIVERY_PROJECT_STATUS = 'Cerrado';
+const ACTIVE_DELIVERY_PROJECT_STATUSES = new Set(['Planificado', 'En curso', 'En pausa']);
+
+/** True only for a delivery project in one of the three active lifecycle states. */
+export function isActiveDeliveryProject(project) {
+  return Boolean(project) && ACTIVE_DELIVERY_PROJECT_STATUSES.has(project.status);
+}
+
+/** Shared count used by navigation and project reporting. */
+export function countActiveDeliveryProjects(projects = []) {
+  return (projects || []).filter(isActiveDeliveryProject).length;
+}
+
+/** Opportunity context for delivery-project tables and selectors, with stable-ID fallback. */
+export function deliveryProjectOpportunityLabel(opportunity) {
+  if (!opportunity?.id) return '—';
+  const reference = String(opportunity.number ?? opportunity.opportunityNumber ?? '').trim() || opportunity.id;
+  const title = String(opportunity.title ?? opportunity.opportunityTitle ?? '').trim();
+  return title ? `${reference} · ${title}` : reference;
+}
 
 /**
  * Talent profiles from what may be stored or sent: an array, a JSON array string or a legacy
@@ -344,7 +363,7 @@ export const PERFORMANCE_FORM_FIELDS = ['talentId', 'year', 'objective', 'status
 export const PERFORMANCE_MAX_OBJECTIVES = 50;
 export const COURSE_FORM_FIELDS = ['name', 'family', 'istqbCategory', 'types', 'provider', 'level', 'estimatedHours', 'url', 'validityMonths', 'noExpiry', 'approxPrice', 'description'];
 export const PLAN_FORM_FIELDS = ['talentId', 'task', 'courseId', 'courseName', 'family', 'estimatedHours', 'dedicatedHours', 'progress', 'status', 'startDate', 'plannedEndDate', 'actualEndDate', 'evidence', 'nextStep', 'expiryDate'];
-export const PROJECT_FORM_FIELDS = ['code', 'applicationName', 'version', 'client', 'naq', 'projectType', 'deliveryTarget', 'testingScope', 'qaServiceType', 'phase', 'riskLevel', 'automation', 'status', 'projectUrl', 'projectUrlText', 'qaOwner', 'qaEntryDate', 'targetReleaseDate', 'createdDate', 'attachments', 'comments'];
+export const PROJECT_FORM_FIELDS = ['code', 'applicationName', 'version', 'client', 'naq', 'projectType', 'deliveryTarget', 'testingScope', 'serviceIds', 'qaServiceType', 'phase', 'riskLevel', 'automation', 'status', 'projectUrl', 'projectUrlText', 'qaOwner', 'qaEntryDate', 'targetReleaseDate', 'createdDate', 'attachments', 'comments'];
 
 /**
  * Main tower after the talent's tower list changes: kept while still selected, otherwise the
@@ -498,7 +517,7 @@ export function validatePlanForm(form) {
   return errors;
 }
 
-export const DELIVERY_PROJECT_FORM_FIELDS = ['name', 'clientId', 'towerId', 'talentId', 'deliveryType', 'status', 'startDate', 'endDate', 'description', 'links'];
+export const DELIVERY_PROJECT_FORM_FIELDS = ['name', 'clientId', 'towerId', 'talentId', 'opportunityId', 'soldAmount', 'actualCost', 'deliveryType', 'status', 'startDate', 'endDate', 'description', 'serviceIds', 'links'];
 
 /**
  * Fulfilled objectives as a rounded percentage of all objectives of a person and year.
@@ -538,6 +557,13 @@ export function validateDeliveryProjectForm(form) {
   if (isBlank(form.clientId)) errors.clientId = 'Selecciona el cliente.';
   if (!isBlank(form.startDate) && !isBlank(form.endDate) && form.endDate < form.startDate) {
     errors.endDate = 'La fecha fin no puede ser anterior a la fecha inicio.';
+  }
+  const moneyPattern = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/;
+  for (const [field, label] of [['soldAmount', 'El importe vendido'], ['actualCost', 'El coste real']]) {
+    const value = String(form[field] ?? '').trim();
+    if (value && (!moneyPattern.test(value) || Number(value.replace(/\./g, '').replace(',', '.')) < 0)) {
+      errors[field] = `${label} debe ser un importe no negativo con un máximo de dos decimales.`;
+    }
   }
   return errors;
 }

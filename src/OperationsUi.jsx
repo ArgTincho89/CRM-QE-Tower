@@ -7,6 +7,7 @@ import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
 import { createOperationRecord, deleteOperationRecord, getOperationRecordLinks, updateOperationRecord } from './api.js';
+import { AMOUNT_CURRENCY, formatAmountInput } from './money.js';
 
 /**
  * Building blocks shared by the "People" and "Proyectos" pages: accessible tabs, a table panel
@@ -182,6 +183,10 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
     }
     if (field.type === 'date') return <input type="date" {...common} />;
     if (field.type === 'number') return <input inputMode="decimal" autoComplete="off" {...common} />;
+    if (field.type === 'money') return <span className="amount-field"><input {...common} inputMode="decimal" autoComplete="off" placeholder={field.placeholder || '125.000,00'} onBlur={(event) => {
+      const value = String(event.target.value ?? '').trim();
+      if (/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) setValue(field, formatAmountInput(value));
+    }} /><span className="amount-suffix" aria-hidden="true">{AMOUNT_CURRENCY}</span></span>;
     if (field.type === 'url') return <input type="url" inputMode="url" placeholder="https://" {...common} />;
     return <input {...common} />;
   };

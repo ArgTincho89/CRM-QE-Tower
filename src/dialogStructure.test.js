@@ -12,6 +12,24 @@ test('delete dialog body is padded around the resize handle', () => {
   assert.match(css, /\.resizable-dialog > form, \.resizable-dialog > \.dialog-body\s*\{[^}]*margin-right:\s*12px/);
 });
 
+test('table action buttons keep intrinsic sizing and wrap within scrollable tables', () => {
+  const css = read('./styles.css');
+  assert.match(css, /\.master-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.master-actions \.button\s*\{[^}]*flex:\s*0 0 auto/);
+  assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
+});
+
+test('initiative opportunities can be unlinked only after confirmation and stay in the initiative list until success', () => {
+  const app = read('./App.jsx');
+  const unlink = app.slice(app.indexOf('const unlinkOpportunity = async (item)'), app.indexOf('return <ResizableDialog kind="initiative"'));
+  assert.match(unlink, /window\.confirm\([\s\S]*?La oportunidad se conservará con sus datos/);
+  assert.match(unlink, /await onUnlinkOpportunity\(record, item\)/);
+  assert.match(unlink, /catch \(err\) \{\s*setError\(err\?\.message/);
+  assert.match(app, /onUnlinkOpportunity=\{unlinkOpportunityFromInitiative\}/);
+  assert.match(app, /onUnlinkOpportunity && <button type="button" className="button button-secondary"[^>]*onClick=\{\(\) => unlinkOpportunity\(item\)\}/);
+  assert.match(app, /unlinkingOpportunityId === item\.id \? 'Desvinculando…' : 'Desvincular'/);
+});
+
 test('record panels keep a details action when row clicks open the edit dialog', () => {
   const ui = read('./OperationsUi.jsx');
   assert.match(ui, /onDetails/);

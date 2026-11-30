@@ -550,11 +550,10 @@ body.dialog-resizing, body.dialog-resizing * { cursor: ew-resize !important; -we
 .weighted-amount { display: block; color: #6b7a90; font-size: 11px; }
 .pep-pill { padding: 2px 6px; border-radius: 999px; background: #eaf8f0; color: #3e9870; font-size: 11px; font-weight: 600; }
 @media (max-width: 720px) { .link-row { grid-template-columns: 1fr; } }
-.master-actions { display: flex; gap: 6px; align-items: center; }
-.master-actions { gap: 8px; flex-wrap: wrap; }
+.master-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .performance-objective-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .action-button-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.master-actions .button { min-height: 30px; padding: 0 9px; }
+.master-actions .button { min-height: 30px; padding: 0 9px; flex: 0 0 auto; }
 .service-years { display: grid; gap: 12px; }
 .service-year-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .service-year-tabs, .service-year-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

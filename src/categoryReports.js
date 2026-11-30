@@ -4,12 +4,12 @@
 import { COMPLETED_INITIATIVE_STAGE, initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses } from './data.js';
 import { initiativeCategoryLabel } from './initiatives.js';
 import {
-  CLOSED_DELIVERY_PROJECT_STATUS, DELIVERY_PROJECT_STATUSES, DELIVERY_TARGETS, NAQ_LEVELS, PLAN_STATUS_DEFAULTS, PROJECT_TYPES, TALENT_PROFILES,
+  countActiveDeliveryProjects, DELIVERY_PROJECT_STATUSES, PLAN_STATUS_DEFAULTS, TALENT_PROFILES,
   computeAvailability, isAssignmentActive, talentAvailability,
 } from './people.js';
-import { opportunityTypeBreakdown } from './pipelineMetrics.js';
+import { ALL_YEARS, opportunityTypeBreakdown } from './pipelineMetrics.js';
 import { computePipelineQe } from './pipelineSummary.js';
-import { summarizeOpportunityOutcomes } from './reportMetrics.js';
+import { monthFilterRange, summarizeOpportunityOutcomes } from './reportMetrics.js';
 
 export const EMPTY_LABEL = 'Sin informar';
 const DAY_MS = 86400000;
@@ -51,11 +51,39 @@ export function summarizeOpportunityReport(opportunities = []) {
   return { active: active.length, outcomes: summarizeOpportunityOutcomes(active), pipelineQe: computePipelineQe(active), byType: opportunityTypeBreakdown(active) };
 }
 
-/** Services are scoped to the selected active/current service year when one is available. */
-export function summarizeServicesReport(services = [], activeYear = null) {
-  const scoped = (services || []).filter((item) => activeYear === null || activeYear === undefined || Number(item.year) === Number(activeYear));
-  const active = scoped.filter((item) => item.active !== false);
-  return { year: activeYear ?? null, active: active.length, inactive: scoped.length - active.length, byCategory: countBy(active, (item) => item.category || item.name, { keepEmpty: false }) };
+/** Counts distinct record-service relationships without filtering archived records or service years. */
+export function summarizeServicesReport(services = [], opportunities = [], portfolio = [], deliveryProjects = [], origin = 'all') {
+  const counts = new Map((services || []).filter(Boolean).map((service) => [service.id, { opportunities: 0, projects: 0 }]));
+  const addLinks = (records, source) => {
+    for (const record of records || []) {
+      if (!record) continue;
+      const linked = record.serviceIds || (record.services || []).map((service) => (typeof service === 'string' ? service : service?.id));
+      for (const id of new Set((linked || []).filter((serviceId) => typeof serviceId === 'string' && serviceId))) {
+        const count = counts.get(id);
+        if (count) count[source] += 1;
+      }
+    }
+  };
+  addLinks(opportunities, 'opportunities');
+  addLinks(portfolio, 'projects');
+  addLinks(deliveryProjects, 'projects');
+  const rows = (services || []).filter(Boolean).map((service) => {
+    const count = counts.get(service.id) || { opportunities: 0, projects: 0 };
+    const opportunityCount = origin === 'projects' ? 0 : count.opportunities;
+    const projectCount = origin === 'opportunities' ? 0 : count.projects;
+    return { id: service.id, name: service.name, year: service.year, opportunities: opportunityCount, projects: projectCount, total: opportunityCount + projectCount };
+  }).sort((a, b) => Number(b.year || 0) - Number(a.year || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'es'));
+  const opportunityLinks = rows.reduce((sum, row) => sum + row.opportunities, 0);
+  const projectLinks = rows.reduce((sum, row) => sum + row.projects, 0);
+  return {
+    origin,
+    services: rows.length,
+    opportunityLinks,
+    projectLinks,
+    totalLinks: opportunityLinks + projectLinks,
+    linkedServices: rows.filter((row) => row.total > 0).length,
+    rows,
+  };
 }
 
 /**
@@ -170,20 +198,25 @@ export function summarizeTrainingReport(plan = []) {
   };
 }
 
-/**
- * "Proyectos": the NAQ portfolio by project type, NAQ and delivery target, and the delivery
- * projects by status (with how many are open).
- */
-export function summarizeProjectReport(portfolio = [], deliveryProjects = []) {
-  const apps = (portfolio || []).filter(Boolean);
+/** Delivery-project records in the selected start-date year and, optionally, month. */
+export function filterDeliveryProjectsByPeriod(deliveryProjects = [], year = ALL_YEARS, month = 'all') {
+  const projects = (deliveryProjects || []).filter(Boolean);
+  if (year === ALL_YEARS) return projects;
+  const selectedYear = String(year);
+  const range = month === 'all' ? null : monthFilterRange(`${selectedYear}-${month}`);
+  return projects.filter((item) => {
+    const date = String(item.startDate ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !date.startsWith(selectedYear)) return false;
+    return !range || (date >= range.from && date <= range.to);
+  });
+}
+
+/** "Proyectos": delivery projects by status, including the shared count of active projects. */
+export function summarizeProjectReport(deliveryProjects = []) {
   const projects = (deliveryProjects || []).filter(Boolean);
   return {
-    applications: apps.length,
-    byType: countBy(apps, (item) => item.projectType, { order: PROJECT_TYPES, keepEmpty: false }),
-    byNaq: countBy(apps, (item) => item.naq, { order: NAQ_LEVELS }),
-    byDeliveryTarget: countBy(apps, (item) => item.deliveryTarget, { order: DELIVERY_TARGETS }),
     projects: projects.length,
-    openProjects: projects.filter((item) => item.status !== CLOSED_DELIVERY_PROJECT_STATUS).length,
+    openProjects: countActiveDeliveryProjects(projects),
     byProjectStatus: countBy(projects, (item) => item.status, { order: DELIVERY_PROJECT_STATUSES }),
   };
 }
