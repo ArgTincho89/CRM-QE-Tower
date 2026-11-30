@@ -2175,7 +2175,7 @@ function AgreementPanel({ agreements, query = '', filters = null, clients, peopl
     return true;
   });
   const emptyMessage = query.trim() ? 'No hay acuerdos marco que coincidan con la búsqueda.' : 'Todavía no hay acuerdos marco.';
-  return <><section className="secondary-panel"><div className="secondary-panel-heading"><div><h2>Acuerdos vigentes y renovaciones</h2><p>Acuerdos marco persistidos. Los contratos y aprobaciones se gestionan en los sistemas corporativos.</p></div><span className="record-count">{records.length} registros</span></div><div className="table-wrap"><DataTable tableId="agreements" className="data-table secondary-table" rows={records} columns={[
+  return <><section className="secondary-panel"><div className="secondary-panel-heading"><div><h2>Acuerdos vigentes y renovaciones</h2><p>Acuerdos marco persistidos. Los contratos y aprobaciones se gestionan en los sistemas corporativos.</p></div><span className="record-count">{records.length} registros</span></div><div className="table-wrap"><DataTable tableId="agreements" className="data-table secondary-table agreements-table" rows={records} columns={[
     { id: 'id', label: 'ID', value: (item) => item.id, render: (item) => item.id.slice(0, 8) },
     { id: 'title', label: 'Acuerdo', value: (item) => item.title, render: (item) => item.title },
     { id: 'registryId', label: 'ID registro', value: (item) => item.registryId },

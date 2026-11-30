@@ -19,10 +19,13 @@ test('table action buttons keep intrinsic sizing and wrap within scrollable tabl
   assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
 });
 
-test('initiative table actions stay on one line and use a content-sized cell inside the scroll wrapper', () => {
+test('initiative and agreement table action cells stay inline and content-sized inside the scroll wrapper', () => {
   const css = read('./styles.css');
-  assert.match(css, /\.initiative-table td\.master-actions\s*\{[^}]*width:\s*1%;[^}]*white-space:\s*nowrap/);
-  assert.match(css, /\.initiative-table \.master-actions\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*gap:\s*4px/);
+  const app = read('./App.jsx');
+  assert.match(app, /className="data-table initiative-table"/);
+  assert.match(app, /className="data-table secondary-table agreements-table"/);
+  assert.match(css, /\.initiative-table td\.master-actions, \.agreements-table td\.master-actions\s*\{[^}]*width:\s*max-content;[^}]*min-width:\s*max-content;[^}]*flex-wrap:\s*nowrap;[^}]*gap:\s*4px;[^}]*white-space:\s*nowrap/);
+  assert.doesNotMatch(css, /\.initiative-table td\.master-actions\s*\{[^}]*width:\s*1%/);
   assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
 });
 
