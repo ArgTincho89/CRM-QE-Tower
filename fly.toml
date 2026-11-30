@@ -4,7 +4,7 @@
 #
 
 app = 'qe-oc'
-primary_region = 'lhr'
+primary_region = 'ams'
 
 [build]
 
@@ -26,7 +26,7 @@ primary_region = 'lhr'
   processes = ['app']
 
 [[mounts]]
-  source = 'crm_data'
+  source = 'crm_data_ams'
   destination = '/data'
 
 [[vm]]
