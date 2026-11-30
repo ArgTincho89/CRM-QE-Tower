@@ -21,11 +21,13 @@ function typeFilterValue(typeId) {
 
 /** A metric that navigates to the list behind it. */
 function MetricButton({ label, value, detail, onClick, tone = 'blue' }) {
-  return <button type="button" className={`report-metric report-metric-${tone}`} onClick={onClick} aria-label={`${label}: ${value}. Ver el detalle`}>
-    <span className="report-metric-label">{label}</span>
-    <strong>{value}</strong>
-    {detail && <small>{detail}</small>}
-  </button>;
+  const className = `report-metric report-metric-${tone}`;
+  const content = <><span className="report-metric-label">{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</>;
+  return onClick
+    ? <button type="button" className={className} onClick={onClick} aria-label={`${label}: ${value}. Ver el detalle`}>
+      {content}
+    </button>
+    : <div className={className}>{content}</div>;
 }
 
 /** A number inside a table cell that navigates to its list. */
@@ -40,26 +42,33 @@ function formatDateTime(iso) {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' });
 }
 
-function ReportTable({ caption, headers, rows, empty = 'Sin registros.' }) {
+function ReportTable({ caption, headers, rows, empty = 'Sin registros.', onRowClick, isRowClickable = null }) {
   return <div className="report-table-wrap">
     <table className="report-table">
       <caption>{caption}</caption>
       <thead><tr>{headers.map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
       <tbody>
-        {rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}
+        {rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{onRowClick && cellIndex === 0 && (!isRowClickable || isRowClickable(row, index)) ? <button type="button" className="report-cell-link" onClick={() => onRowClick(row, index)} aria-label={`${caption}: ${cell}. Ver el detalle`}>{cell}</button> : cell}</td>)}</tr>)}
         {rows.length === 0 && <tr><td colSpan={headers.length} className="report-empty">{empty}</td></tr>}
       </tbody>
     </table>
   </div>;
 }
 
-function MonthlyReportView({ entry }) {
+function MonthlyReportView({ entry, onNavigate }) {
   const { report } = entry;
   const results = report.opportunities.results;
   const outcomeLabel = Object.fromEntries(opportunityOutcomes.map((outcome) => [outcome.id, outcome.label]));
   const initiativeRows = (list) => list.map((item) => [item.id, item.title, item.stageLabel]);
   const opportunityRows = (list) => list.map((item) => [item.id, item.title, item.client, item.typeLabel, formatCurrency(item.amount), formatCurrency(item.qeAmount)]);
   const opportunityHeaders = ['ID', 'Título', 'Cliente', 'Tipo', 'Importe', 'Importe QE'];
+  const opportunityIds = (items) => items?.length ? items.map((item) => item.id).join(',') : '';
+  const openPipelineRecords = (items, extra = {}) => items?.length ? () => onNavigate('pipeline', { filters: { recordIds: opportunityIds(items), ...extra } }) : null;
+  const openPipelineIds = (ids) => ids?.length ? () => onNavigate('pipeline', { filters: { recordIds: ids.join(',') } }) : null;
+  const openInitiativeRecords = (items) => items?.length ? () => onNavigate('initiatives', { initiativeFilters: { recordIds: items.map((item) => item.id) } }) : null;
+  const openAgreementRecords = (items) => items?.length ? () => onNavigate('agreements', { agreementFilters: { recordIds: items.map((item) => item.id) } }) : null;
+  const monthRange = monthFilterRange(report.period);
+  const periodRange = { createdFrom: monthRange.from, createdTo: monthRange.to };
 
   return <article className="monthly-report print-area" aria-label={`Informe mensual de ${report.label}`}>
     <header className="monthly-report-heading">
@@ -73,52 +82,56 @@ function MonthlyReportView({ entry }) {
     <section className="report-section">
       <h3>Iniciativas</h3>
       <div className="report-figures">
-        <div><span>Trabajadas</span><strong>{report.initiatives.worked.length}</strong></div>
-        <div><span>Creadas</span><strong>{report.initiatives.created.length}</strong></div>
-        <div><span>Completadas</span><strong>{report.initiatives.completed.length}</strong></div>
+        <MetricButton label="Iniciativas trabajadas" value={report.initiatives.worked.length} onClick={openInitiativeRecords(report.initiatives.worked)} />
+        <MetricButton label="Iniciativas creadas" value={report.initiatives.created.length} onClick={openInitiativeRecords(report.initiatives.created)} />
+        <MetricButton label="Iniciativas completadas" value={report.initiatives.completed.length} onClick={openInitiativeRecords(report.initiatives.completed)} />
       </div>
-      <ReportTable caption="Iniciativas trabajadas en el mes" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.worked)} />
-      <ReportTable caption="Iniciativas creadas" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.created)} />
-      <ReportTable caption="Iniciativas completadas" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.completed)} />
+      <ReportTable caption="Iniciativas trabajadas en el mes" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.worked)} onRowClick={(_row, index) => openInitiativeRecords([report.initiatives.worked[index]])?.()} />
+      <ReportTable caption="Iniciativas creadas" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.created)} onRowClick={(_row, index) => openInitiativeRecords([report.initiatives.created[index]])?.()} />
+      <ReportTable caption="Iniciativas completadas" headers={['ID', 'Título', 'Etapa']} rows={initiativeRows(report.initiatives.completed)} onRowClick={(_row, index) => openInitiativeRecords([report.initiatives.completed[index]])?.()} />
     </section>
 
     <section className="report-section">
       <h3>Oportunidades generadas</h3>
       <div className="report-figures">
-        <div><span>Total</span><strong>{report.opportunities.created.count}</strong></div>
-        <div><span>Importe</span><strong>{formatCurrency(report.opportunities.created.amount)}</strong></div>
-        <div><span>Importe QE</span><strong>{formatCurrency(report.opportunities.created.qeAmount)}</strong></div>
+        <MetricButton label="Oportunidades generadas" value={report.opportunities.created.count} onClick={openPipelineRecords(report.opportunities.created.items, periodRange)} />
+        <MetricButton label="Importe de oportunidades generadas" value={formatCurrency(report.opportunities.created.amount)} onClick={openPipelineRecords(report.opportunities.created.items, periodRange)} />
+        <MetricButton label="Importe QE de oportunidades generadas" value={formatCurrency(report.opportunities.created.qeAmount)} onClick={openPipelineRecords(report.opportunities.created.items, periodRange)} />
       </div>
-      <ReportTable caption="Por tipo" headers={['Tipo', 'Oportunidades', 'Importe', 'Importe QE']} rows={report.opportunities.created.byType.map((item) => [item.label, item.count, formatCurrency(item.amount), formatCurrency(item.qeAmount)])} />
-      <ReportTable caption="Detalle" headers={opportunityHeaders} rows={opportunityRows(report.opportunities.created.items)} />
+      <ReportTable caption="Por tipo" headers={['Tipo', 'Oportunidades', 'Importe', 'Importe QE']} rows={report.opportunities.created.byType.map((item) => [item.label, item.count, formatCurrency(item.amount), formatCurrency(item.qeAmount)])} onRowClick={(_row, index) => {
+        const item = report.opportunities.created.byType[index];
+        const list = report.opportunities.created.items.filter((opportunity) => opportunity.typeLabel === item.label);
+        openPipelineRecords(list, periodRange)?.();
+      }} isRowClickable={(_row, index) => report.opportunities.created.byType[index]?.count > 0} />
+      <ReportTable caption="Detalle" headers={opportunityHeaders} rows={opportunityRows(report.opportunities.created.items)} onRowClick={(_row, index) => openPipelineRecords([report.opportunities.created.items[index]])?.()} />
     </section>
 
     <section className="report-section">
       <h3>Resultados del mes</h3>
       <p className="report-note">Fechados por la fecha estimada de cierre registrada en la etapa Resultado.</p>
       <div className="report-figures">
-        {opportunityOutcomes.map((outcome) => <div key={outcome.id}><span>{outcome.label}s</span><strong>{results[outcome.id].count}</strong><small>{formatCurrency(results[outcome.id].amount)} · QE {formatCurrency(results[outcome.id].qeAmount)}</small></div>)}
+        {opportunityOutcomes.map((outcome) => <MetricButton key={outcome.id} label={`${outcome.label}s`} value={results[outcome.id].count} detail={`${formatCurrency(results[outcome.id].amount)} · QE ${formatCurrency(results[outcome.id].qeAmount)}`} onClick={openPipelineRecords(results[outcome.id].items, { outcome: outcome.id })} />)}
       </div>
-      {opportunityOutcomes.map((outcome) => <ReportTable key={outcome.id} caption={`Oportunidades ${outcomeLabel[outcome.id].toLowerCase()}s`} headers={[...opportunityHeaders, 'Fecha resolución']} rows={results[outcome.id].items.map((item) => [...opportunityRows([item])[0], item.closeDate])} />)}
+      {opportunityOutcomes.map((outcome) => <ReportTable key={outcome.id} caption={`Oportunidades ${outcomeLabel[outcome.id].toLowerCase()}s`} headers={[...opportunityHeaders, 'Fecha resolución']} rows={results[outcome.id].items.map((item) => [...opportunityRows([item])[0], item.closeDate])} onRowClick={(_row, index) => openPipelineRecords([results[outcome.id].items[index]], { outcome: outcome.id })?.()} />)}
     </section>
 
     <section className="report-section">
       <h3>Pipeline abierto al cierre del mes</h3>
       <div className="report-figures">
-        <div><span>Oportunidades abiertas</span><strong>{report.pipeline.count}</strong></div>
-        <div><span>Pipeline abierto</span><strong>{formatCurrency(report.pipeline.qeAmount)}</strong></div>
-        <div><span>Pipeline ponderado</span><strong>{report.pipeline.weightedAmount === null ? '—' : formatCurrency(report.pipeline.weightedAmount)}</strong></div>
+        <MetricButton label="Oportunidades abiertas al cierre" value={report.pipeline.count} onClick={openPipelineIds(report.pipeline.opportunityIds)} />
+        <MetricButton label="Pipeline abierto al cierre" value={formatCurrency(report.pipeline.qeAmount)} onClick={openPipelineIds(report.pipeline.opportunityIds)} />
+        <MetricButton label="Pipeline ponderado al cierre" value={report.pipeline.weightedAmount === null ? '—' : formatCurrency(report.pipeline.weightedAmount)} onClick={openPipelineIds(report.pipeline.opportunityIds)} />
       </div>
     </section>
 
     <section className="report-section">
       <h3>Acuerdos Marco</h3>
-      <ReportTable caption="Creados en el mes" headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.created.map((item) => [item.id, item.title, item.client || '—', item.endDate || '—', formatCurrency(item.amount)])} />
-      <ReportTable caption={`Vencen en los ${report.agreements.horizonDays} días siguientes al cierre del mes`} headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.endingSoon.map((item) => [item.id, item.title, item.client || '—', item.endDate, formatCurrency(item.amount)])} />
+      <ReportTable caption="Creados en el mes" headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.created.map((item) => [item.id, item.title, item.client || '—', item.endDate || '—', formatCurrency(item.amount)])} onRowClick={(_row, index) => openAgreementRecords([report.agreements.created[index]])?.()} />
+      <ReportTable caption={`Vencen en los ${report.agreements.horizonDays} días siguientes al cierre del mes`} headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.endingSoon.map((item) => [item.id, item.title, item.client || '—', item.endDate, formatCurrency(item.amount)])} onRowClick={(_row, index) => openAgreementRecords([report.agreements.endingSoon[index]])?.()} />
     </section>
 
     <section className="report-section">
-      <ReportTable caption="Principales clientes por importe" headers={['Cliente', 'Oportunidades', 'Importe', 'Importe QE']} rows={report.topClients.map((item) => [item.client, item.count, formatCurrency(item.amount), formatCurrency(item.qeAmount)])} />
+      <ReportTable caption="Principales clientes por importe" headers={['Cliente', 'Oportunidades', 'Importe', 'Importe QE']} rows={report.topClients.map((item) => [item.client, item.count, formatCurrency(item.amount), formatCurrency(item.qeAmount)])} onRowClick={(row) => onNavigate('pipeline', { filters: { account: row[0] } })} />
     </section>
   </article>;
 }
@@ -207,8 +220,8 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
         <MetricButton label="Oportunidades descartadas" value={outcomes.discarded} tone="gray" onClick={pipeline({ outcome: 'discarded' })} />
         <MetricButton label="En propuesta" value={activeOpportunities.filter((item) => item.stage === 'proposal').length} tone="amber" detail="Etapa Propuesta / Pliego" onClick={pipeline({ stage: 'proposal' })} />
         <MetricButton label="Pipeline abierto" value={formatCurrency(computePipelineQe(activeOpportunities.filter((item) => !item.outcome)))} tone="green" detail="Oportunidades abiertas" onClick={pipeline({ outcome: OPEN_OUTCOME_FILTER })} />
-        <MetricButton label="Iniciativas activas" value={initiatives.filter(isActiveInitiative).length} tone="teal" detail="Sin completadas ni archivadas" onClick={() => navigateTo('initiatives')} />
-        <MetricButton label="Acuerdos Marco activos" value={agreements.filter((item) => item.status === 'active').length} tone="violet" onClick={() => navigateTo('agreements')} />
+        <MetricButton label="Iniciativas activas" value={initiatives.filter(isActiveInitiative).length} tone="teal" detail="Sin completadas ni archivadas" onClick={() => navigateTo('initiatives', { initiativeFilters: { lifecycle: 'active' } })} />
+        <MetricButton label="Acuerdos Marco activos" value={agreements.filter((item) => item.status === 'active').length} tone="violet" onClick={() => navigateTo('agreements', { agreementFilters: { status: 'active' } })} />
       </div>
       <div className="report-split">
         <div className="panel-card">
@@ -241,7 +254,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
               const range = monthFilterRange(month.period);
               return <tr key={month.period}>
                 <th scope="row">{month.label}</th>
-                <td><CellLink value={month.initiativesWorked} label={`Iniciativas trabajadas en ${month.label}`} onClick={month.initiativesWorked ? () => navigateTo('initiatives') : null} /></td>
+                <td><CellLink value={month.initiativesWorked} label={`Iniciativas trabajadas en ${month.label}`} onClick={month.initiativesWorked && month.initiativesWorkedIds?.length ? () => navigateTo('initiatives', { initiativeFilters: { recordIds: month.initiativesWorkedIds } }) : null} /></td>
                 <td><div className="report-bar-cell"><CellLink value={month.opportunities.total} label={`Oportunidades generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to })} /><span className="report-inline-bar" aria-hidden="true"><i style={{ width: `${(month.opportunities.total / maxMonthTotal) * 100}%` }} /></span></div></td>
                 {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={month.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${month.label}`} onClick={pipeline({ createdFrom: range.from, createdTo: range.to, opportunityType: typeFilterValue(id) })} /></td>)}
                 {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={month[outcome].count} label={`${label} en ${month.label}`} onClick={pipeline({ outcome, resolutionFrom: range.from, resolutionTo: range.to })} />{month[outcome].count > 0 && <small className="report-cell-amount">{formatCurrency(month[outcome].amount)}</small>}</td>)}
@@ -251,7 +264,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
           </tbody>
           {selectedMonth === 'all' && totals && <tfoot><tr>
             <th scope="row">Total {year}</th>
-            <td><CellLink value={totals.initiativesWorked} label={`Iniciativas trabajadas en ${year}`} onClick={() => navigateTo('initiatives')} /></td>
+            <td><CellLink value={totals.initiativesWorked} label={`Iniciativas trabajadas en ${year}`} onClick={totals.initiativesWorked && totals.initiativesWorkedIds?.length ? () => navigateTo('initiatives', { initiativeFilters: { recordIds: totals.initiativesWorkedIds } }) : null} /></td>
             <td><CellLink value={totals.opportunities.total} label={`Oportunidades generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31` })} /></td>
             {TYPE_COLUMNS.map(([id, label]) => <td key={id}><CellLink value={totals.opportunities.byType[id]} label={`Oportunidades ${label} generadas en ${year}`} onClick={pipeline({ createdFrom: `${year}-01-01`, createdTo: `${year}-12-31`, opportunityType: typeFilterValue(id) })} /></td>)}
             {reportOutcomeColumns.map(([outcome, label]) => <td key={outcome}><CellLink value={totals[outcome].count} label={`${label} en ${year}`} onClick={pipeline({ outcome, resolutionFrom: `${year}-01-01`, resolutionTo: `${year}-12-31` })} /></td>)}
@@ -270,7 +283,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
       </div>
       {report.status === 'loading' && <p className="empty-state no-print">Cargando informe…</p>}
       {report.status === 'error' && <p className="empty-state no-print">{report.message}</p>}
-      {report.status === 'ready' && <MonthlyReportView entry={report.entry} />}
+      {report.status === 'ready' && <MonthlyReportView entry={report.entry} onNavigate={navigate} />}
     </section>}
 
     {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} onNavigate={navigateTo} />}

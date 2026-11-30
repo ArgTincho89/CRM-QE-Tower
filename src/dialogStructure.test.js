@@ -17,3 +17,42 @@ test('record panels keep a details action when row clicks open the edit dialog',
   assert.match(ui, /onDetails/);
   assert.match(ui, /onClick=\{\(\) => onDetails\(row\)\}>Detalles<\/button>/);
 });
+
+test('opportunity dates show the derived milestone date without a milestone-name field', () => {
+  const app = read('./App.jsx');
+  assert.doesNotMatch(app, /<label className="form-field">Próximo hito/);
+  assert.match(app, /<label className="form-field">Fecha próximo hito<input type="date" value=\{milestoneDate\} readOnly/);
+});
+
+test('entering Oportunidades collapses advanced filters without forcing them open during history restoration', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /if \(target\.page === 'pipeline'\) setAdvancedFiltersOpen\(false\)/);
+  const applyEntry = app.slice(app.indexOf('const applyEntry ='), app.indexOf('// The popstate listener'));
+  assert.doesNotMatch(applyEntry, /setAdvancedFiltersOpen\(true\)/);
+});
+
+test('the home welcome omits the obsolete eyebrow and explanatory subtitle', () => {
+  const app = read('./App.jsx');
+  const homeBranch = app.slice(app.indexOf("if (page === 'home')"), app.indexOf("if (page === 'settings')"));
+  assert.doesNotMatch(homeBranch, /ACTIVIDAD COMERCIAL|Resumen de los registros actuales/);
+});
+
+test('the Clients KPI uses currently filtered activity records rather than the master client catalog', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /opportunities: applyPipelineFilters\(opportunities\)/);
+  assert.match(app, /initiatives: applyPipelineFilters\(initiatives\)/);
+  assert.match(app, /agreements: applyPipelineFilters\(agreements\)/);
+  assert.match(app, /activeClients: countReferencedClients\(visibleClientActivity, kpiYear\)/);
+  assert.doesNotMatch(app, /kpiClients\s*=\s*kpiRecords\(clients\)/);
+});
+
+test('operation link-check, training strategy and bulk objective failures keep inline errors and toast', () => {
+  const operations = read('./OperationsUi.jsx');
+  const training = read('./TrainingPanels.jsx');
+  const people = read('./PeoplePage.jsx');
+  assert.match(operations, /No se pudieron comprobar los vínculos del registro\.[\s\S]*?notice\(message, 'error'\)/);
+  assert.ok(training.includes("onNotice?.(err?.message || 'No se pudo guardar la estrategia.', 'error')"));
+  assert.ok(training.includes("else setError(err?.message || 'No se pudo guardar la estrategia.')"));
+  assert.ok(people.includes("onNotice?.(err?.message || 'No se pudieron crear los objetivos.', 'error')"));
+  assert.ok(people.includes("setError(err?.message || 'No se pudieron crear los objetivos.')"));
+});

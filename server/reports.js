@@ -250,7 +250,7 @@ function pipelineAtPeriodEnd(dataset, period) {
     const value = weightedAmountOf(item);
     if (value !== null) weighted = (weighted ?? 0) + value;
   }
-  return { count: open.length, qeAmount: round2(open.reduce((total, item) => total + qeAmountOf(item), 0)), weightedAmount: weighted === null ? null : round2(weighted) };
+  return { count: open.length, opportunityIds: open.map((item) => item.id).sort(), qeAmount: round2(open.reduce((total, item) => total + qeAmountOf(item), 0)), weightedAmount: weighted === null ? null : round2(weighted) };
 }
 
 
@@ -337,6 +337,7 @@ export function buildYearAggregates(dataset, year) {
       period,
       label: periodLabel(period),
       initiativesWorked: activity.get(period)?.size ?? 0,
+      initiativesWorkedIds: [...(activity.get(period) ?? [])].sort(),
       opportunities: { total: created.length, byType },
       pipelineQeGenerated: sumBy(created, 'qeAmount'),
     };
@@ -350,6 +351,7 @@ export function buildYearAggregates(dataset, year) {
   const totals = {
     // Distinct initiatives worked at any time of the year, not the sum of the months.
     initiativesWorked: new Set(months.flatMap((month) => [...(activity.get(month.period) ?? [])])).size,
+    initiativesWorkedIds: [...new Set(months.flatMap((month) => [...(activity.get(month.period) ?? [])]))].sort(),
     opportunities: { total: 0, byType: Object.fromEntries(typeIds.map((id) => [id, 0])) },
     pipelineQeGenerated: 0,
     ...Object.fromEntries(OUTCOME_IDS.map((outcome) => [outcome, emptyResult()])),

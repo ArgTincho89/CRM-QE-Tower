@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
@@ -32,12 +32,17 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', onNotice, onUnauthorized }) {
+export default function ProjectsPage({ clients = [], towers = [], users = [], currentUserId = '', projectNavigation = null, onNotice, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadProjectTab());
   const selectTab = (id) => { setTab(id); saveProjectTab(id); };
+  useEffect(() => {
+    if (!projectNavigation?.tab) return;
+    setTab(projectNavigation.tab);
+    saveProjectTab(projectNavigation.tab);
+  }, [projectNavigation]);
   return <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
-    {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} users={users} currentUserId={currentUserId} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
   </TabStrip>;
 }
 
@@ -46,7 +51,7 @@ function clientNameOptions(clients, current) {
   return mergeOptions(clients.filter((client) => client.active !== false).map((client) => client.name), [current]);
 }
 
-function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
+function NaqPortfolioPanel({ clients, reportFilter = null, onNotice, onUnauthorized }) {
   const collection = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -54,7 +59,10 @@ function NaqPortfolioPanel({ clients, onNotice, onUnauthorized }) {
   const actions = useRecordActions('projects', { reload: collection.reload, onNotice, describe: (row) => row.applicationName, noun: 'la aplicación', eyebrow: EYEBROW });
   const records = collection.records;
   const editing = actions.editing;
-  const rows = filterRecords(records, query, ['code', 'applicationName', 'client', 'naq', 'projectType', 'deliveryTarget', 'testingScope', 'qaServiceType', 'phase', 'riskLevel', 'automation', 'status', 'qaOwner', 'comments']);
+  const rows = filterRecords(records, query, ['code', 'applicationName', 'client', 'naq', 'projectType', 'deliveryTarget', 'testingScope', 'qaServiceType', 'phase', 'riskLevel', 'automation', 'status', 'qaOwner', 'comments'])
+    .filter((row) => !reportFilter?.projectType || (reportFilter.projectType === 'none' ? !row.projectType : row.projectType === reportFilter.projectType))
+    .filter((row) => !reportFilter?.naq || (reportFilter.naq === 'none' ? !row.naq : row.naq === reportFilter.naq))
+    .filter((row) => !reportFilter?.deliveryTarget || (reportFilter.deliveryTarget === 'none' ? !row.deliveryTarget : row.deliveryTarget === reportFilter.deliveryTarget));
   // The QA owner is a person: talents plus any name already stored.
   const ownerOptions = mergeOptions(talents.records.map((talent) => talent.name), records.map((record) => record.qaOwner));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
@@ -130,7 +138,7 @@ const masterOptions = (records, selected) => records
   .filter((item) => item.active !== false || item.id === selected)
   .map((item) => ({ value: item.id, label: item.name }));
 
-function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = '', onNotice, onUnauthorized }) {
+function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
   const collection = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -138,7 +146,8 @@ function DeliveryProjectsPanel({ clients, towers, users = [], currentUserId = ''
   const actions = useRecordActions('delivery-projects', { reload: collection.reload, onNotice, describe: (row) => row.name, noun: 'el proyecto', eyebrow: EYEBROW });
   const records = collection.records;
   const editing = actions.editing;
-  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'description', (row) => (row.links || []).map((link) => link.title)]);
+  const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'description', (row) => (row.links || []).map((link) => link.title)])
+    .filter((row) => !reportFilter?.status || (reportFilter.status === 'open' ? row.status !== 'Cerrado' : reportFilter.status === 'none' ? !row.status : row.status === reportFilter.status));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
 

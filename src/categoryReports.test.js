@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   EMPTY_LABEL, countBy, planRowYear, summarizeAgreementReport, summarizeInitiativeReport, summarizePeopleReport, summarizeProjectReport, summarizeTrainingReport,
@@ -95,4 +96,17 @@ test('project report summarises the NAQ portfolio and delivery projects', () => 
   assert.equal(summary.projects, 3);
   assert.equal(summary.openProjects, 2);
   assert.deepEqual(summary.byProjectStatus.map((row) => [row.label, row.count]), [['Planificado', 0], ['En curso', 2], ['En pausa', 0], ['Cerrado', 1]]);
+});
+
+test('report metrics navigate through accessible controls with destination filters', () => {
+  const categoryReports = readFileSync(new URL('./CategoryReports.jsx', import.meta.url), 'utf8');
+  const reports = readFileSync(new URL('./Reports.jsx', import.meta.url), 'utf8');
+  assert.match(categoryReports, /function Figures\([\s\S]*?<button type="button" className="report-figure-button"/);
+  assert.match(categoryReports, /initiativeFilters: filters/);
+  assert.match(categoryReports, /agreementFilters: filters/);
+  assert.match(categoryReports, /peopleFilter: \{ tab, filter \}/);
+  assert.match(categoryReports, /projectFilter: \{ tab, filter \}/);
+  assert.match(reports, /recordIds: opportunityIds\(items\)/);
+  assert.match(reports, /recordIds: items\.map\(\(item\) => item\.id\)/);
+  assert.match(reports, /initiativesWorkedIds/);
 });

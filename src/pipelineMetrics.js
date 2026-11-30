@@ -72,33 +72,52 @@ export function opportunityTypeBreakdown(opportunities) {
   ];
 }
 
-/**
- * Client identity from a reference: `clientId` first, then a normalized `clientName`, then
- * `account`. Returns '' for rows with no usable client (e.g. staffing opportunities, or the
- * "Sin cliente" placeholder), so they never inflate the count.
- */
-function clientIdentity(record) {
-  const id = String(record?.clientId || '').trim();
-  if (id) return `id:${id.toLowerCase()}`;
-  const name = String(record?.clientName || record?.account || '').trim().toLowerCase();
-  if (!name || name === 'sin cliente' || name === '—') return '';
-  return `name:${name}`;
-}
+const normalizeClientAlias = (value) => String(value ?? '').trim().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const isPlaceholderClient = (value) => !value || value === 'sin cliente' || value === '—';
 
 /**
  * Distinct clients with commercial activity in the selected year, taken from opportunities,
- * initiatives and agreements (never from the master clients list). A client referenced by id
- * and another referenced only by name remain distinct keys; within each kind they dedupe.
+ * initiatives and agreements (never from the master clients list). IDs and normalized names are
+ * aliases: a legacy name-only row is joined to an ID-backed client when both occur on one record.
  */
 export function countReferencedClients({ opportunities = [], initiatives = [], agreements = [] } = {}, year = ALL_YEARS) {
-  const identities = new Set();
+  const parent = new Map();
+  const find = (key) => {
+    if (!parent.has(key)) parent.set(key, key);
+    const root = parent.get(key);
+    if (root === key) return key;
+    const canonical = find(root);
+    parent.set(key, canonical);
+    return canonical;
+  };
+  const join = (left, right) => {
+    const a = find(left);
+    const b = find(right);
+    if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
+  };
   for (const collection of [opportunities, initiatives, agreements]) {
     for (const record of filterByYear(collection, year)) {
-      const identity = clientIdentity(record);
-      if (identity) identities.add(identity);
+      const aliases = [];
+      const id = String(record?.clientId || '').trim().toLowerCase();
+      if (id) aliases.push(`id:${id}`);
+      for (const value of [record?.clientName, record?.account]) {
+        const name = normalizeClientAlias(value);
+        if (!isPlaceholderClient(name)) aliases.push(`name:${name}`);
+      }
+      const distinct = [...new Set(aliases)];
+      for (const alias of distinct) find(alias);
+      for (const alias of distinct.slice(1)) join(distinct[0], alias);
     }
   }
-  return identities.size;
+  const components = new Map();
+  for (const alias of parent.keys()) {
+    const root = find(alias);
+    const aliases = components.get(root) || [];
+    aliases.push(alias);
+    components.set(root, aliases);
+  }
+  return [...components.values()].filter((aliases) => aliases.length > 0).length;
 }
 
 /** Delivery projects created in `year` that are not closed. */

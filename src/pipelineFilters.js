@@ -25,6 +25,7 @@ export function createDefaultAdvancedFilters() {
     updatedFrom: '',
     updatedTo: '',
     outcome: 'all',
+    recordIds: '',
     resolutionFrom: '',
     resolutionTo: '',
     marketScope: 'all',
@@ -143,6 +144,7 @@ export function filterPipelineToolbar(records, { query = '', stage = 'all', towe
  */
 export function filterPipelineCards(cards, filters, { currentUserId = '' } = {}) {
   return cards.filter((record) => {
+    if (filters.recordIds && !String(filters.recordIds).split(',').includes(record.id)) return false;
     if (!matchesOpportunityType(record.opportunityType, filters.opportunityType)) return false;
     if (!matchesDeliveryType(record, filters.deliveryType)) return false;
     if (!hasRelation(record.services, filters.serviceId)) return false;

@@ -167,7 +167,7 @@ describe('Clientes KPI', () => {
     assert.equal(countReferencedClients({ clients }, 2026), 0);
   });
 
-  test('dedupes by clientId, then normalized clientName, then account', () => {
+  test('bridges IDs and normalized clientName/account aliases deterministically', () => {
     const records = [
       { clientId: 'c1', clientName: 'Acme' },
       { clientId: 'c1', account: 'Acme' },
@@ -175,8 +175,16 @@ describe('Clientes KPI', () => {
       { account: 'ACME' },
       { clientName: 'Globex' },
     ];
-    // c1 by id, acme by name (case/whitespace normalized), globex by name.
-    assert.equal(countReferencedClients({ opportunities: records }, ALL_YEARS), 3);
+    // The ID-backed Acme and its legacy name-only rows resolve to one client; Globex is another.
+    assert.equal(countReferencedClients({ opportunities: records }, ALL_YEARS), 2);
+  });
+
+  test('joins a name-only legacy reference to the same client ID across collections', () => {
+    assert.equal(countReferencedClients({
+      opportunities: [{ clientId: 'client-7', clientName: 'Ácme  Corp' }],
+      initiatives: [{ account: 'ACME Corp' }],
+      agreements: [{ clientId: 'client-8', clientName: 'Acme Corp' }],
+    }, ALL_YEARS), 1);
   });
 
   test('ignores rows without a client, including the "Sin cliente" placeholder', () => {

@@ -285,7 +285,9 @@ export function useRecordActions(resource, { reload, onNotice, describe, noun, e
       const result = await getOperationRecordLinks(resource, record.id);
       setDeleting({ record, status: result?.blocked ? 'blocked' : 'ready', links: result?.links || [] });
     } catch (err) {
-      setDeleting({ record, status: 'error', links: [], error: err?.message || 'No se pudieron comprobar los vínculos del registro.' });
+      const message = err?.message || 'No se pudieron comprobar los vínculos del registro.';
+      setDeleting({ record, status: 'error', links: [], error: message });
+      notice(message, 'error');
     }
   };
   const confirmDelete = async () => {
@@ -303,13 +305,16 @@ export function useRecordActions(resource, { reload, onNotice, describe, noun, e
           const result = await getOperationRecordLinks(resource, record.id);
           if (result?.blocked) {
             setDeleting({ record, status: 'blocked', links: result.links || [] });
+            notice(`No se puede eliminar ${noun}: el registro tiene vínculos.`, 'error');
             return;
           }
         } catch {
           // Fall back to the server message, which already lists the links.
         }
       }
-      setDeleting({ record, status: 'error', links: [], error: err?.message || `No se pudo eliminar ${noun}.` });
+      const message = err?.message || `No se pudo eliminar ${noun}.`;
+      setDeleting({ record, status: 'error', links: [], error: message });
+      notice(message, 'error');
     }
   };
   const deleteDialog = deleting && <DeleteRecordDialog eyebrow={eyebrow} noun={noun} name={describe(deleting.record)} state={deleting}

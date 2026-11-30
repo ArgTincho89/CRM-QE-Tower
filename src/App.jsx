@@ -13,7 +13,7 @@ import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.j
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
 import { filterAgreements } from './agreements.js';
 import { computeWeightedAmount } from './pipelineSummary.js';
-import { ALL_YEARS, availableYears, computePipelineKpis } from './pipelineMetrics.js';
+import { ALL_YEARS, availableYears, computePipelineKpis, countReferencedClients } from './pipelineMetrics.js';
 import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, savePeopleTab, savePipelineYear, saveProjectTab, saveTrainingTab, saveViewMode } from './preferences.js';
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
@@ -169,6 +169,9 @@ function App() {
   const [trainingNavigation, setTrainingNavigation] = useState(null);
   // A report card opens Iniciativas with a status filter; any other navigation clears it.
   const [initiativeNavigation, setInitiativeNavigation] = useState(null);
+  const [agreementNavigation, setAgreementNavigation] = useState(null);
+  const [peopleNavigation, setPeopleNavigation] = useState(null);
+  const [projectNavigation, setProjectNavigation] = useState(null);
   // Milestones published by the open opportunity's "Notas y acciones". `null` until they load,
   // so legacy saved "Próximo hito" values stay visible in the meantime.
   const [recordMilestones, setRecordMilestones] = useState(null);
@@ -399,15 +402,22 @@ function App() {
   // One in-app navigation is one browser history entry, so Back and Forward restore the previous
   // screen (page, pipeline view, filters and search) exactly. Former master data page ids (e.g.
   // "clients" from a KPI or a report) resolve to their new home and view.
-  const navigate = (nextPage, { view: requestedView = null, filters = null, statusFilter = null, query: requestedQuery = null } = {}) => {
+  const navigate = (nextPage, { view: requestedView = null, filters = null, statusFilter = null, query: requestedQuery = null, initiativeFilters = null, agreementFilters = null, peopleFilter = null, projectFilter = null } = {}) => {
     const target = resolveNavigationTarget(nextPage, filters);
     const nextView = requestedView || target.view;
+    if (target.page === 'pipeline') setAdvancedFiltersOpen(false);
+    else if (requestedQuery === null) setQuery('');
     // Reports may open a list already narrowed by status or search. Only an explicit payload
     // changes those values; plain navigation always lands on the unfiltered list.
     if (requestedQuery !== null) setQuery(requestedQuery);
     if (target.page === 'initiatives' || target.page === 'crossSelling') {
-      setInitiativeNavigation(statusFilter ? { statusFilter, seq: (initiativeNavigation?.seq || 0) + 1 } : null);
+      const nextFilters = { ...(initiativeFilters || {}), ...(statusFilter ? { statusFilter } : {}) };
+      setInitiativeNavigation(Object.keys(nextFilters).length ? { filters: nextFilters, statusFilter: nextFilters.statusFilter, seq: (initiativeNavigation?.seq || 0) + 1 } : null);
+      setInitiativesArchivedView(false);
     }
+    if (target.page === 'agreements') setAgreementNavigation(agreementFilters ? { filters: { ...agreementFilters }, seq: (agreementNavigation?.seq || 0) + 1 } : null);
+    if (target.page === 'talents') setPeopleNavigation(peopleFilter ? { ...peopleFilter, seq: (peopleNavigation?.seq || 0) + 1 } : null);
+    if (target.page === 'projects') setProjectNavigation(projectFilter ? { ...projectFilter, seq: (projectNavigation?.seq || 0) + 1 } : null);
     const currentFilters = { toolbar: { stage: stageFilter, tower: towerFilter, owner: ownerFilter }, advanced: advancedFilters };
     // Before leaving, save the current screen as it is, so Back returns to it unchanged.
     const current = createNavigationEntry({
@@ -973,10 +983,17 @@ function App() {
   const kpiOpportunities = kpiRecords(opportunities);
   const kpiInitiatives = kpiRecords(initiatives);
   const kpiAgreements = kpiRecords(agreements);
-  const kpiClients = kpiRecords(clients);
   const kpiProjects = kpiRecords(deliveryProjects);
-  const kpiYears = availableYears([kpiOpportunities, kpiInitiatives, kpiAgreements, kpiClients, kpiProjects], serviceYears.currentYear, kpiYear);
-  const kpis = computePipelineKpis({ opportunities: kpiOpportunities, initiatives: kpiInitiatives, agreements: kpiAgreements, clients: kpiClients, projects: kpiProjects }, kpiYear);
+  const kpiYears = availableYears([kpiOpportunities, kpiInitiatives, kpiAgreements, kpiProjects], serviceYears.currentYear, kpiYear);
+  const visibleClientActivity = {
+    opportunities: applyPipelineFilters(opportunities),
+    initiatives: applyPipelineFilters(initiatives),
+    agreements: applyPipelineFilters(agreements),
+  };
+  const kpis = {
+    ...computePipelineKpis({ opportunities: kpiOpportunities, initiatives: kpiInitiatives, agreements: kpiAgreements, projects: kpiProjects }, kpiYear),
+    activeClients: countReferencedClients(visibleClientActivity, kpiYear),
+  };
   // Sidebar badges: active records only (completed initiatives, closed opportunities and archived ones excluded).
   const navCounts = { initiatives: initiatives.filter(isActiveInitiative).length, pipeline: opportunities.filter(isActiveOpportunity).length };
   const showingArchivedOpportunities = view === 'table' && archivedView;
@@ -984,7 +1001,7 @@ function App() {
     ? advancedFilteredPipelineCards.length
     : showingArchivedOpportunities ? filteredArchivedOpportunities.length : filteredPipelineOpportunities.length;
 
-  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} query={query} onNavigate={navigate} user={user} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
+  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} agreementNavigation={agreementNavigation} query={query} onNavigate={navigate} user={user} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
 
   return (
     <div className={`app-shell page-${page}`}>
@@ -1070,9 +1087,9 @@ function App() {
           </> : page === 'calendar'
             ? <CalendarPage initiatives={initiatives} opportunities={opportunities} agreements={agreements} onOpenEvent={openCalendarEvent} onNotice={showNotice} actionsVersion={actionsVersion} />
           : page === 'talents'
-            ? <PeoplePage towers={towers} lobs={lobs} clients={clients} onNotice={showNotice} certificationTarget={pendingCertificationTarget} onCertificationTargetHandled={() => setPendingCertificationTarget(null)} trainingNavigation={trainingNavigation} onOpenCertifications={openCertifications} onOpenTrainingSection={openTrainingSection} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+            ? <PeoplePage towers={towers} lobs={lobs} clients={clients} onNotice={showNotice} certificationTarget={pendingCertificationTarget} onCertificationTargetHandled={() => setPendingCertificationTarget(null)} trainingNavigation={trainingNavigation} peopleNavigation={peopleNavigation} onOpenCertifications={openCertifications} onOpenTrainingSection={openTrainingSection} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'projects'
-            ? <ProjectsPage clients={clients} towers={towers} users={users} currentUserId={user.id} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+            ? <ProjectsPage clients={clients} towers={towers} users={users} currentUserId={user.id} projectNavigation={projectNavigation} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'analytics'
             ? <ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} currentYear={serviceYears.currentYear} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : (page === 'initiatives' || page === 'crossSelling')
@@ -1452,8 +1469,8 @@ function ResourcePage({ title, src, onBack }) {
   </>;
 }
 
-function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, query = '', onNavigate, user, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
-  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><div className="eyebrow">ACTIVIDAD COMERCIAL</div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2><p>Resumen de los registros actuales de CRM QE.</p></div><button className="button button-primary" onClick={() => onNavigate('pipeline')}>Ir al pipeline <Icon name="arrow" size={16} /></button></div></section>;
+function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, user, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
+  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div><button className="button button-primary" onClick={() => onNavigate('pipeline')}>Ir al pipeline <Icon name="arrow" size={16} /></button></div></section>;
   if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
   if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;
@@ -1461,7 +1478,7 @@ function SecondaryPage({ page, clients, towers, services, serviceYears, activeSe
   if (page === 'lobs') return <MasterPanel title="LoB" records={lobs} kind="lobs" headers={['LoB', 'Descripción']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'people') return <MasterPanel title="Responsables" records={people} kind="people" headers={['Nombre', 'Correo electrónico']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'proposals') return <DataPanel tableId="proposals" types={['text', 'text', 'text', 'text', 'amount', 'text', 'text']} title="Preventa y estimaciones" description="Cada propuesta conserva su propio estado y queda vinculada a una oportunidad cuando existe." headers={['ID', 'Propuesta / estimación', 'Cliente', 'Tipo', 'Importe', 'Estado', 'Oportunidad vinculada']} rows={proposals.map((item) => [item.id, item.title, item.client, item.type, item.amount, item.status, item.opportunity])} />;
-  if (page === 'agreements') return <AgreementPanel agreements={agreements} query={query} clients={clients} people={people} onEdit={onEditAgreement} onDelete={onDeleteAgreement} />;
+  if (page === 'agreements') return <AgreementPanel agreements={agreements} query={query} filters={agreementNavigation?.filters} clients={clients} people={people} onEdit={onEditAgreement} onDelete={onDeleteAgreement} />;
   return null;
 }
 
@@ -1520,9 +1537,11 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
 
 function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView, archivedLoading, onToggleArchived, onRestore, query, initiativeNavigation, expandedColumns, onToggleColumn, onEdit, onMove, onArchive, onDelete }) {
   const [statusFilter, setStatusFilter] = useState('all');
+  const [reportFilters, setReportFilters] = useState({});
   // A report card supplies the destination filter; every other navigation resets it to "all".
   useEffect(() => {
-    setStatusFilter(initiativeNavigation?.statusFilter || 'all');
+    setReportFilters(initiativeNavigation?.filters || {});
+    setStatusFilter(initiativeNavigation?.filters?.statusFilter || initiativeNavigation?.statusFilter || 'all');
   }, [initiativeNavigation]);
   // Cross-Selling is always a table; Iniciativas offers Kanban / Lista / Tabla, persisted per page.
   const tableOnly = page === 'crossSelling';
@@ -1533,7 +1552,7 @@ function InitiativeBoard({ page, initiatives, archivedInitiatives, archivedView,
     saveViewMode('initiatives', next);
   };
   const records = archivedView ? archivedInitiatives : initiatives;
-  const rows = filterInitiativeRecords(records, { page, statusFilter, query }).map(toInitiativeRecord);
+  const rows = filterInitiativeRecords(records, { page, ...reportFilters, statusFilter, query }).map(toInitiativeRecord);
   const searching = Boolean(query.trim());
   const heading = tableOnly ? 'Iniciativas de Cross-selling' : 'Iniciativas de desarrollo';
   const title = archivedView ? `${heading} · archivadas` : heading;
@@ -1779,8 +1798,7 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
         <FormField form={fieldErrors} field="resolutionDate" label="Fecha resolución" required={isResult}><input type="date" value={form.resolutionDate} onChange={(event) => update('resolutionDate', event.target.value)} aria-required={isResult ? 'true' : undefined} disabled={saving} {...fieldErrors.fieldProps('resolutionDate')} /></FormField>
         <FormField form={fieldErrors} field="startDate" label="Fecha inicio"><input type="date" value={form.startDate} onChange={(event) => { fieldErrors.clear('endDate'); update('startDate', event.target.value); }} disabled={saving} {...fieldErrors.fieldProps('startDate')} /></FormField>
         <FormField form={fieldErrors} field="endDate" label="Fecha fin"><input type="date" value={form.endDate} min={form.startDate || undefined} onChange={(event) => update('endDate', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('endDate')} /></FormField>
-        <label className="form-field">Próximo hito<input value={milestone} readOnly placeholder="Sin hito con fecha" /><span className="field-hint">Se calcula desde el hito más próximo de «Notas y acciones».</span></label>
-        <label className="form-field">Fecha próximo hito<input type="date" value={milestoneDate} readOnly /></label>
+         <label className="form-field">Fecha próximo hito<input type="date" value={milestoneDate} readOnly aria-readonly="true" /></label>
         <FormField form={fieldErrors} field="nextActionDate" label="Fecha de próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => update('nextActionDate', event.target.value)} disabled={saving || nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Independiente del próximo hito. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField>
         <h3 className="form-section-title">Clasificación comercial</h3>
          <label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => update('deliveryType', event.target.value)} disabled={saving}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
@@ -2029,9 +2047,20 @@ function InitiativeDialog({ record, users = [], clients, services, lobs = [], to
   </ResizableDialog>;
 }
 
-function AgreementPanel({ agreements, query = '', clients, people, onEdit, onDelete }) {
+function AgreementPanel({ agreements, query = '', filters = null, clients, people, onEdit, onDelete }) {
   const [detail, setDetail] = useState(null);
-  const records = filterAgreements(agreements, query, clients, people);
+  const records = filterAgreements(agreements, query, clients, people).filter((item) => {
+    if (!filters) return true;
+    if (item.archivedAt) return false;
+    if (filters.status && (item.status || 'active') !== filters.status) return false;
+    if (Array.isArray(filters.recordIds) && !filters.recordIds.includes(item.id)) return false;
+    const endDate = String(item.endDate || '').slice(0, 10);
+    if (filters.expired && (!endDate || endDate >= filters.today)) return false;
+    if (filters.endingSoon && (!endDate || endDate < filters.today || endDate > filters.horizonEnd)) return false;
+    if (filters.clientId && item.clientId !== filters.clientId) return false;
+    if (filters.clientName && (clients.find((client) => client.id === item.clientId)?.name || item.clientName || 'Sin cliente') !== filters.clientName) return false;
+    return true;
+  });
   const emptyMessage = query.trim() ? 'No hay acuerdos marco que coincidan con la búsqueda.' : 'Todavía no hay acuerdos marco.';
   return <><section className="secondary-panel"><div className="secondary-panel-heading"><div><h2>Acuerdos vigentes y renovaciones</h2><p>Acuerdos marco persistidos. Los contratos y aprobaciones se gestionan en los sistemas corporativos.</p></div><span className="record-count">{records.length} registros</span></div><div className="table-wrap"><DataTable tableId="agreements" className="data-table secondary-table" rows={records} columns={[
     { id: 'id', label: 'ID', value: (item) => item.id, render: (item) => item.id.slice(0, 8) },

@@ -137,7 +137,9 @@ describe('year aggregates', () => {
     assert.equal(year.totals.opportunities.total, 7);
     assert.equal(year.totals.won.count, 1);
     assert.equal(year.totals.initiativesWorked, 6);
+    assert.deepEqual(year.totals.initiativesWorkedIds, ['IN-1', 'IN-2', 'IN-3', 'IN-4', 'IN-5', 'IN-6']);
     assert.equal(march.initiativesWorked, 5);
+    assert.deepEqual(march.initiativesWorkedIds, ['IN-1', 'IN-2', 'IN-3', 'IN-4', 'IN-5']);
   });
 });
 
@@ -178,6 +180,7 @@ describe('monthly report', () => {
   test('pipeline at month end keeps opportunities created by then and not yet closed', () => {
     // Open at 31 March: OP-1, OP-2, OP-3 and OP-5 (lost in April). OP-4 and OP-6 closed in March.
     assert.equal(report.pipeline.count, 4);
+    assert.deepEqual(report.pipeline.opportunityIds, ['OP-1', 'OP-2', 'OP-3', 'OP-5']);
     assert.equal(report.pipeline.qeAmount, 4000 + 2000 + 500 + 500);
     assert.equal(report.pipeline.weightedAmount, 2000);
   });

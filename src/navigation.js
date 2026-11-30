@@ -82,13 +82,9 @@ export function isMasterDataTab(tabId) {
 
 /** Stable SAP SuccessFactors deep link to absences; no session token is embedded in the URL. */
 export const VACATIONS_URL = 'https://performancemanager.successfactors.eu/sf/timeoff';
-
-/**
- * Bookmarklet for SAP's team absence calendar filtered to direct reports. SAP exposes no official
- * URL parameter for that filter, and a different-origin CRM cannot inject script into SAP. The
- * user adds this bookmarklet once and clicks it while signed in to SAP.
- */
-export const TEAM_CALENDAR_BOOKMARKLET = 'javascript:(()=>{sap.ui.getCore().byId("idEssContainer---main--idShowTeamAbsenceCalendar").firePress();setTimeout(()=>{sap.ui.getCore().byId("idTAC---main--idButtonDirectReports-button")?.firePress()},1000)})();';
+/** Opt-in marker consumed only by the separately installed SAP userscript. */
+export const TEAM_ABSENCE_URL = `${VACATIONS_URL}?crmView=team-absence-direct-reports`;
+export const TEAM_ABSENCE_USERSCRIPT_PATH = '/sap-team-absence.user.js';
 
 /** Tabs of the "People" page, in display order. */
 export const PEOPLE_TABS = [

@@ -454,16 +454,16 @@ export function complianceTone(value) {
   return index >= 100 ? 'green' : 'orange';
 }
 
-/** One row per talent and year, with the objectives needed to show and edit the whole group. */
-export function groupPerformanceReviews(records = []) {
+/** One row per talent and year, or per talent across all years, with its complete objective set. */
+export function groupPerformanceReviews(records = [], { allYears = false } = {}) {
   const groups = new Map();
   for (const row of records || []) {
-    const key = `${row?.talentId ?? ''}|${row?.year ?? ''}`;
-    if (!groups.has(key)) groups.set(key, { key, talentId: row?.talentId || '', talentName: row?.talentName || '', year: row?.year ?? '', objectives: [] });
+    const key = allYears ? `${row?.talentId ?? ''}|all` : `${row?.talentId ?? ''}|${row?.year ?? ''}`;
+    if (!groups.has(key)) groups.set(key, { key, talentId: row?.talentId || '', talentName: row?.talentName || '', year: allYears ? 'Todos los años' : row?.year ?? '', objectives: [] });
     groups.get(key).objectives.push(row);
   }
   return [...groups.values()]
-    .map((group) => ({ ...group, objectives: group.objectives.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), complianceIndex: complianceIndex(group.objectives) }))
+    .map((group) => ({ ...group, objectives: group.objectives.sort((a, b) => Number(a.year) - Number(b.year) || String(a.createdAt || '').localeCompare(String(b.createdAt || ''))), complianceIndex: complianceIndex(group.objectives) }))
     .map((group) => ({ ...group, tone: complianceTone(group.complianceIndex) }))
     .sort((a, b) => Number(b.year) - Number(a.year) || a.talentName.localeCompare(b.talentName, 'es'));
 }

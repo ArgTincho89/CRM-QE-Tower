@@ -213,11 +213,16 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
   const year = selectedYear ?? (years.includes(currentYear) ? currentYear : years[0] ?? null);
   const strategy = collection.records.find((record) => record.year === year) || null;
   const save = async (payload) => {
-    if (editing?.id) await updateOperationRecord('training-strategies', editing.id, payload);
-    else await createOperationRecord('training-strategies', payload);
-    onNotice(editing?.id ? 'Se guardaron los cambios de la estrategia.' : editing?.duplicated ? `Estrategia duplicada en el año ${payload.year}.` : `Se creó la estrategia ${payload.year}.`);
-    setSelectedYear(Number(payload.year));
-    collection.reload();
+    try {
+      if (editing?.id) await updateOperationRecord('training-strategies', editing.id, payload);
+      else await createOperationRecord('training-strategies', payload);
+      onNotice?.(editing?.id ? 'Se guardaron los cambios de la estrategia.' : editing?.duplicated ? `Estrategia duplicada en el año ${payload.year}.` : `Se creó la estrategia ${payload.year}.`);
+      setSelectedYear(Number(payload.year));
+      collection.reload();
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudo guardar la estrategia.', 'error');
+      throw err;
+    }
   };
   // "Duplicar" keeps every editable field, removes the id and takes the first free year.
   const duplicateStrategy = () => {

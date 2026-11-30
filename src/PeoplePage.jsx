@@ -3,7 +3,7 @@ import {
   createOperationRecord, listActivityCatalog, listOperationRecords, reorderTalents, updateOperationRecord,
 } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
-import { PEOPLE_TABS, TEAM_CALENDAR_BOOKMARKLET, TRAINING_TABS, VACATIONS_URL } from './navigation.js';
+import { PEOPLE_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, TRAINING_TABS, VACATIONS_URL } from './navigation.js';
 import {
   ACTIVITY_FORM_FIELDS, ASSIGNMENT_FORM_FIELDS, CAREER_LEVELS, COURSE_FORM_FIELDS, DEFAULT_PERFORMANCE_STATUS, PERFORMANCE_FORM_FIELDS, PERFORMANCE_STATUSES,
   PLAN_FORM_FIELDS, PLAN_STATUS_DEFAULTS, SKILL_FORM_FIELDS, SKILL_LEVELS, TALENT_CATEGORIES, TALENT_FORM_FIELDS, TALENT_PROFILES,
@@ -34,12 +34,14 @@ const useRecordActions = (resource, options) => useSharedRecordActions(resource,
  * "Personas": talents, competencies, the activity catalog by level, assignments, training and
  * performance reviews. Each tab loads its own data; talents, catalogs and masters feed the selects.
  */
-export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, onOpenCertifications, onOpenTrainingSection }) {
+export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, peopleNavigation = null, onOpenCertifications, onOpenTrainingSection }) {
   const [tab, setTab] = useState(() => loadPeopleTab());
   const [trainingTab, setTrainingTab] = useState(() => loadTrainingTab());
   const [certificationFilter, setCertificationFilter] = useState(null);
   const [planFilter, setPlanFilter] = useState(null);
   const [catalogFilter, setCatalogFilter] = useState(null);
+  const [talentListFilter, setTalentListFilter] = useState(null);
+  const [assignmentFilter, setAssignmentFilter] = useState(null);
   const options = { onUnauthorized };
   const talents = useCollection(() => listOperationRecords('talents'), options);
   const activities = useCollection(listActivityCatalog, options);
@@ -65,16 +67,29 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
     if (target === 'trainingPlan') setPlanFilter({ ...filter });
     if (target === 'trainingCatalog') setCatalogFilter({ ...filter });
   }, [trainingNavigation]);
+  useEffect(() => {
+    if (!peopleNavigation?.tab) return;
+    setTab(peopleNavigation.tab);
+    savePeopleTab(peopleNavigation.tab);
+    if (peopleNavigation.tab === 'talentList') setTalentListFilter(peopleNavigation.filter || {});
+    if (peopleNavigation.tab === 'assignments') setAssignmentFilter(peopleNavigation.filter || {});
+    if (peopleNavigation.tab === 'training') {
+      const subtab = peopleNavigation.trainingTab || 'trainingPlan';
+      setTrainingTab(subtab);
+      saveTrainingTab(subtab);
+      if (subtab === 'trainingPlan') setPlanFilter(peopleNavigation.filter || {});
+    }
+  }, [peopleNavigation]);
   // Talent names appear in every other table, so a talent change reloads them too.
   const reloadTalents = () => { talents.reload(); skills.reload(); assignments.reload(); plan.reload(); reviews.reload(); certifications.reload(); };
   const reloadActivities = () => { activities.reload(); skills.reload(); };
   const shared = { onNotice, talents: talents.records };
 
   return <TabStrip tabs={PEOPLE_TABS} active={tab} onSelect={selectTab} label="Personas">
-    {tab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} {...shared} />}
+    {tab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} {...shared} />}
     {tab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
     {tab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
-    {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} {...shared} />}
+    {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} {...shared} />}
     {tab === 'training' && <TabStrip tabs={TRAINING_TABS} active={trainingTab} onSelect={selectTrainingTab} label="Formación" className="ops-subtabs">
       {trainingTab === 'trainingCatalog' && <TrainingCatalogPanel collection={courses} reloadPlan={() => { plan.reload(); certifications.reload(); }} onNotice={onNotice} filter={catalogFilter} />}
       {trainingTab === 'trainingPlan' && <TrainingPlanPanel collection={plan} courses={courses.records} filter={planFilter} {...shared} />}
@@ -102,21 +117,35 @@ function AvailabilityPill({ value }) {
   return <span className={`status-pill ${tone}`}>{formatNumber(value, { suffix: ' %' })}</span>;
 }
 
-function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignments = [], plan = [], reviews = [], certifications = [], onNotice }) {
+function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignments = [], plan = [], reviews = [], certifications = [], reportFilter = null, onNotice }) {
   const [query, setQuery] = useState('');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [profileFilter, setProfileFilter] = useState('');
+  const [towerFilter, setTowerFilter] = useState('');
+  const [availabilityFilter, setAvailabilityFilter] = useState('');
   const [detail, setDetail] = useState(null);
   // Optimistic manual order while the reorder request runs; dropped once the list reloads.
   const [manualOrder, setManualOrder] = useState(null);
   useEffect(() => { setManualOrder(null); }, [collection.records]);
   const actions = useRecordActions('talents', { reload, onNotice, describe: (row) => row.name, noun: 'el talento' });
+  useEffect(() => {
+    if (!reportFilter) return;
+    setOnlyAvailable(Boolean(reportFilter.availableOnly));
+    setProfileFilter(reportFilter.profile || '');
+    setTowerFilter(reportFilter.tower || '');
+    setAvailabilityFilter(reportFilter.availability || '');
+  }, [reportFilter]);
   const availability = computeAvailability(assignments, toLocalIsoDate(new Date()));
   const availabilityOf = (row) => talentAvailability(availability, row.id);
   const ordered = manualOrder ? orderByIds(collection.records, manualOrder) : collection.records;
   const rows = filterRecords(ordered, query, ['name', 'firstName', 'lastName', 'secondLastName', 'location', (row) => talentCategoryLabel(row.category), 'profiles', 'lobNames', 'towerNames', 'primaryTowerName'])
     .filter((row) => !onlyAvailable || isAvailable(availabilityOf(row)))
-    .filter((row) => !profileFilter || (row.profiles || []).includes(profileFilter));
+    .filter((row) => !profileFilter || (profileFilter === 'none' ? !(row.profiles || []).length : (row.profiles || []).includes(profileFilter)))
+    .filter((row) => !towerFilter || (towerFilter === 'none' ? !(row.primaryTowerName || row.towerNames?.[0]) : row.primaryTowerName === towerFilter || (!row.primaryTowerName && row.towerNames?.[0] === towerFilter)))
+    .filter((row) => !availabilityFilter || (availabilityFilter === 'none' ? availabilityOf(row) < 1
+      : availabilityFilter === 'low' ? availabilityOf(row) >= 1 && availabilityOf(row) < 50
+        : availabilityFilter === 'medium' ? availabilityOf(row) >= 50 && availabilityOf(row) < 100
+          : availabilityFilter === 'full' ? availabilityOf(row) >= 100 : true));
   const towerById = new Map(towers.map((tower) => [tower.id, tower]));
   const editing = actions.editing;
 
@@ -126,6 +155,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
     try {
       await reorderTalents(ids);
       collection.reload();
+      onNotice?.('Se guardó el nuevo orden de personas.');
     } catch (err) {
       setManualOrder(null);
       onNotice(err?.message || 'No se pudo guardar el nuevo orden.', 'error');
@@ -350,12 +380,13 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
   </section>;
 }
 
-function AssignmentsPanel({ collection, talents, towers, lobs, clients, onNotice }) {
+function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFilter = null, onNotice }) {
   const [query, setQuery] = useState('');
   const actions = useRecordActions('assignments', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${formatNumber(row.percentage, { suffix: ' %' })}`, noun: 'la asignación' });
   const totals = computeAssignmentTotals(collection.records);
   const overAllocated = overAllocatedTalents(collection.records);
-  const rows = filterRecords(collection.records, query, ['talentName', 'towerName', 'lobName', 'clientName', 'startDate', 'endDate']);
+  const rows = filterRecords(collection.records, query, ['talentName', 'towerName', 'lobName', 'clientName', 'startDate', 'endDate'])
+    .filter((row) => !Array.isArray(reportFilter?.recordIds) || reportFilter.recordIds.includes(row.id));
   const editing = actions.editing;
   const today = toLocalIsoDate(new Date());
   // "Finalizar asignacion" is only offered once the end date has been reached; reopening clears the marker.
@@ -420,43 +451,17 @@ function ExternalLink({ url, label = 'Abrir' }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{label}<span className="sr-only"> (se abre en una pestaña nueva)</span></a> : '—';
 }
 
-/** Vacation deep links; the SAP bookmarklet is a manual one-time setup done by the user. */
-function VacationsPanel({ onNotice }) {
-  const bookmarkletRef = useRef(null);
-  const [copied, setCopied] = useState(false);
-  // React 19 rejects javascript: URLs at render time, so the exact code is set on the DOM node.
-  useEffect(() => { bookmarkletRef.current?.setAttribute('href', TEAM_CALENDAR_BOOKMARKLET); }, []);
-  const copyBookmarklet = async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(TEAM_CALENDAR_BOOKMARKLET);
-      } else {
-        const input = document.createElement('textarea');
-        input.value = TEAM_CALENDAR_BOOKMARKLET;
-        input.setAttribute('readonly', '');
-        input.style.position = 'fixed';
-        input.style.opacity = '0';
-        document.body.appendChild(input);
-        input.select();
-        const ok = document.execCommand('copy');
-        input.remove();
-        if (!ok) throw new Error('copy failed');
-      }
-      setCopied(true);
-      onNotice?.('Bookmarklet copiado. Pégalo como marcador en SAP.');
-    } catch {
-      onNotice?.('No se pudo copiar el bookmarklet. Copia el código manualmente.', 'error');
-    }
-  };
+/** SAP team-calendar shortcut through an explicitly installed userscript. */
+function VacationsPanel() {
   return <section className="secondary-panel vacations-panel">
-    <div className="secondary-panel-heading"><div><h2>Vacaciones</h2><p>Consulta de ausencias en SuccessFactors. SAP no expone un parámetro de URL público para filtrar el calendario de equipo: el bookmarklet se configura una sola vez dentro de SAP.</p></div></div>
+    <div className="secondary-panel-heading"><div><h2>Vacaciones</h2><p>Consulta de ausencias en SuccessFactors.</p></div></div>
     <div className="vacations-actions"><ExternalLink url={VACATIONS_URL} label="Lista de vacaciones" /></div>
     <h3>Calendario de equipo (reportes directos)</h3>
-    <p>Arrastra este enlace a la barra de marcadores mientras SAP esté abierto. Después pulsa el marcador desde SAP para abrir el calendario de equipo filtrado por reportes directos. El CRM no inyecta scripts en SAP.</p>
-    <p><a ref={bookmarkletRef} href="#" className="bookmarklet-link" draggable onClick={(event) => event.preventDefault()}>Calendario de equipo (reportes directos)</a></p>
-    <p>Si el navegador no permite arrastrar enlaces, copia este código y créalo como marcador manual:</p>
-    <pre className="bookmarklet-code"><code>{TEAM_CALENDAR_BOOKMARKLET}</code></pre>
-    <button type="button" className="button button-secondary" onClick={() => void copyBookmarklet()}>{copied ? 'Bookmarklet copiado' : 'Copiar bookmarklet'}</button>
+    <p>Para aplicar el filtro con un clic, instala y autoriza una sola vez el userscript en tu navegador. El CRM no puede inyectar código en SAP por ser otro origen.</p>
+    <p><a className="button button-secondary" href={TEAM_ABSENCE_USERSCRIPT_PATH} target="_blank" rel="noopener noreferrer">Instalar userscript de SAP<span className="sr-only"> (se abre en una pestaña nueva)</span></a></p>
+    <p>Después de instalarlo, abre el acceso directo. El userscript solo actúa en el tenant de SuccessFactors indicado y cuando la URL incluye el marcador dedicado; no lee credenciales ni realiza solicitudes externas.</p>
+    <p><ExternalLink url={TEAM_ABSENCE_URL} label="Abrir calendario de equipo con reportes directos" /></p>
+    <p>Acceso directo sin automatización: <ExternalLink url={VACATIONS_URL} label="abrir /sf/timeoff" />.</p>
   </section>;
 }
 
@@ -549,13 +554,14 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
     setStatusFilter(filter.status || '');
   }, [filter, currentYear]);
   const statusOptions = mergeOptions(PLAN_STATUS_DEFAULTS, collection.records.map((row) => row.status));
+  const visibleStatusOptions = statusFilter === 'none' ? mergeOptions(statusOptions, ['Sin informar']) : statusOptions;
   const baseYearOptions = planYearOptions(collection.records, currentYear);
   const yearOptions = yearFilter && !baseYearOptions.some((option) => option.value === yearFilter)
     ? [{ value: yearFilter, label: yearFilter }, ...baseYearOptions]
     : baseYearOptions;
   const yearRows = filterPlanByYear(collection.records, yearFilter);
   const rows = filterRecords(yearRows, query, ['talentName', 'task', 'courseLabel', 'family', 'status', 'evidence', 'nextStep'])
-    .filter((row) => !statusFilter || row.status === statusFilter);
+    .filter((row) => !statusFilter || (statusFilter === 'none' ? !row.status : row.status === statusFilter));
   const editing = actions.editing;
   const courseById = new Map(courses.map((course) => [course.id, course]));
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
@@ -585,7 +591,7 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
         <label className="filter-select ops-filter-select"><span>Año (fecha inicio)</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
           {yearOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select></label>
-        <label className="filter-select ops-filter-select"><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">Todos</option>{statusOptions.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
+        <label className="filter-select ops-filter-select"><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">Todos</option>{visibleStatusOptions.map((status) => <option key={status} value={status === 'Sin informar' ? 'none' : status}>{status}</option>)}</select></label>
         {yearFilter !== ALL_YEARS && <span className="field-hint">Filas cuya «Fecha Inicio» es de ese año; «Sin fecha» agrupa las filas sin fecha de inicio.</span>}
       </div>
     </RecordPanel>
@@ -682,11 +688,12 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
   const [detailKey, setDetailKey] = useState('');
   const [updatingId, setUpdatingId] = useState('');
   const actions = useRecordActions('performance-reviews', { reload: collection.reload, onNotice, describe: (row) => row.objective, noun: 'el objetivo' });
-  const allGroups = groupPerformanceReviews(collection.records);
+  const allYears = yearFilter === ALL_YEARS_FILTER;
+  const yearRecords = allYears ? collection.records : collection.records.filter((row) => String(row.year) === yearFilter);
+  const allGroups = groupPerformanceReviews(yearRecords, { allYears });
   const rows = filterRecords(allGroups, query, ['talentName', 'year', (row) => row.objectives.map((objective) => objective.objective).join(' ')])
-    .filter((row) => yearFilter === ALL_YEARS_FILTER || String(row.year) === yearFilter)
     .filter((row) => !talentFilter || row.talentId === talentFilter);
-  const detail = allGroups.find((group) => group.key === detailKey) || null;
+  const detail = rows.find((group) => group.key === detailKey) || null;
   const setStatus = async (row, status) => {
     if (status === row.status) return;
     setUpdatingId(row.id);
@@ -701,16 +708,21 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
     }
   };
   const createMany = async (payload) => {
-    const result = await createOperationRecord('performance-reviews', payload);
-    const count = result?.records?.length || 0;
-    onNotice(count === 1 ? 'Se creó 1 objetivo.' : `Se crearon ${count} objetivos.`);
-    collection.reload();
+    try {
+      const result = await createOperationRecord('performance-reviews', payload);
+      const count = result?.records?.length || 0;
+      onNotice?.(count === 1 ? 'Se creó 1 objetivo.' : `Se crearon ${count} objetivos.`);
+      collection.reload();
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudieron crear los objetivos.', 'error');
+      throw err;
+    }
   };
   return <>
     <RecordPanel title="Evaluación de desempeño" description="Objetivos anuales de cada talento, agrupados por persona y año. Pulsa una fila para ver todos los objetivos y sus notas y acciones." tableId="people-performance-review"
       columns={[
         { id: 'talentName', label: 'Talento', value: (row) => row.talentName },
-        { id: 'year', label: 'Año', type: 'number', value: (row) => row.year },
+        { id: 'year', label: 'Año', value: (row) => row.year },
         { id: 'objectives', label: 'Objetivos', type: 'number', value: (row) => row.objectives.length },
         { id: 'statusSummary', label: 'Estado de los objetivos', value: performanceStatusSummary, cellClassName: 'ops-wrap' },
         { id: 'complianceIndex', label: 'Índice de cumplimiento', type: 'number', value: (row) => row.complianceIndex,
@@ -723,7 +735,7 @@ function PerformanceReviewPanel({ collection, talents, onNotice }) {
       <div className="ops-filters" role="group" aria-label="Filtros de evaluación de desempeño">
         <label className="filter-select ops-filter-select"><span>Año</span><select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
           {performanceYears(collection.records, currentYear).map((year) => <option key={year} value={String(year)}>{year}</option>)}
-          <option value={ALL_YEARS_FILTER}>Todos</option>
+          <option value={ALL_YEARS_FILTER}>Todos los años</option>
         </select></label>
         <label className="filter-select ops-filter-select"><span>Talento</span><select value={talentFilter} onChange={(event) => setTalentFilter(event.target.value)}>
           <option value="">Todos</option>{talents.map((talent) => <option key={talent.id} value={talent.id}>{talent.name}</option>)}

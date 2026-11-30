@@ -126,6 +126,11 @@ describe('pipeline toolbar filters', () => {
     assert.deepEqual(filterPipelineCards(records, { ...createDefaultAdvancedFilters(), registryId: 'icrm-9' }).map((item) => item.id), ['OP-000001']);
   });
 
+  test('report navigation can target exact opportunity records', () => {
+    assert.equal(createDefaultAdvancedFilters().recordIds, '');
+    assert.deepEqual(ids({ recordIds: 'OP-0001,OP-0003' }), ['OP-0001', 'OP-0003']);
+  });
+
   test('stage, tower and owner selects combine with the search', () => {
     assert.deepEqual(filterPipelineToolbar(records, { stage: 'result' }).map((item) => item.id), ['OP-000002']);
     assert.deepEqual(filterPipelineToolbar(records, { tower: 'Testing', owner: 'Luis' }), []);

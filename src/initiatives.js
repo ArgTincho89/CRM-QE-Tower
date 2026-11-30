@@ -98,8 +98,19 @@ export function matchesInitiativeQuery(item, query) {
 }
 
 /** Page scope, operational-status filter and search, in that order. */
-export function filterInitiativeRecords(list, { page = 'initiatives', statusFilter = 'all', query = '' } = {}) {
+export function filterInitiativeRecords(list, { page = 'initiatives', statusFilter = 'all', query = '', stage = '', category = '', priority = '', lifecycle = '', recordIds = null, createdFrom = '', createdTo = '' } = {}) {
+  const ids = Array.isArray(recordIds) ? new Set(recordIds) : null;
   return filterInitiativesByStatus(scopeInitiativesToPage(list || [], page), statusFilter)
+    .filter((item) => !ids || ids.has(item.id))
+    .filter((item) => !stage || mapInitiativeStage(item.stage) === stage || String(item.stage || '') === stage)
+    .filter((item) => !category || (category === 'Sin informar' ? !item.category : initiativeCategoryLabel(item.category) === category))
+    .filter((item) => !priority || (priority === 'Sin informar' ? !item.priority : (item.priority || 'Media') === priority))
+    .filter((item) => !lifecycle || (lifecycle === 'active' ? isActiveInitiative(item) : isInitiativeCompleted(item) && !item.archivedAt))
+    .filter((item) => {
+      if (!createdFrom && !createdTo) return true;
+      const date = String(item.createdAt || '').slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(date) && (!createdFrom || date >= createdFrom) && (!createdTo || date <= createdTo);
+    })
     .filter((item) => matchesInitiativeQuery(item, query));
 }
 

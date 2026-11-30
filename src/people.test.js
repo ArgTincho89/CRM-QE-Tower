@@ -255,4 +255,16 @@ describe('performance review', () => {
     ]);
     assert.deepEqual(groups[1].objectives.map((objective) => objective.id), ['o1', 'o2']);
   });
+
+  test('the all-years view groups each person once and retains every objective across years', () => {
+    const groups = groupPerformanceReviews([
+      { id: 'o1', talentId: 't1', talentName: 'Ana', year: 2025, status: 'Cumplido', createdAt: '2025-01-01' },
+      { id: 'o2', talentId: 't1', talentName: 'Ana', year: 2026, status: 'No cumplido', createdAt: '2026-01-01' },
+      { id: 'o3', talentId: 't2', talentName: 'Beto', year: 2026, status: 'Cumplido', createdAt: '2026-02-01' },
+    ], { allYears: true });
+    assert.deepEqual(groups.map((group) => [group.talentId, group.year, group.objectives.map((objective) => objective.id), group.complianceIndex, group.tone]), [
+      ['t1', 'Todos los años', ['o1', 'o2'], 50, 'red'],
+      ['t2', 'Todos los años', ['o3'], 100, 'green'],
+    ]);
+  });
 });

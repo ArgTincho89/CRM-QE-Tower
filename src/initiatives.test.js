@@ -173,6 +173,17 @@ test('one search, status filter and page scope serve every initiative view', () 
   assert.deepEqual(filterInitiativeRecords(undefined), []);
 });
 
+test('report filters match initiative lifecycle, stage, category, priority and exact records', () => {
+  const list = [
+    { id: 'IN-1', stage: 'pending', category: 'Cross-selling', priority: 'Alta', operationalStatus: 'active', createdAt: '2026-03-10' },
+    { id: 'IN-2', stage: 'completed', category: '', priority: '', operationalStatus: 'paused', createdAt: '2026-03-20' },
+  ];
+  assert.deepEqual(filterInitiativeRecords(list, { lifecycle: 'active' }).map((item) => item.id), ['IN-1']);
+  assert.deepEqual(filterInitiativeRecords(list, { lifecycle: 'completed' }).map((item) => item.id), ['IN-2']);
+  assert.deepEqual(filterInitiativeRecords(list, { stage: 'pending', category: 'Cross-selling', priority: 'Alta' }).map((item) => item.id), ['IN-1']);
+  assert.deepEqual(filterInitiativeRecords(list, { recordIds: ['IN-2'], createdFrom: '2026-03-15' }).map((item) => item.id), ['IN-2']);
+});
+
 test('initiative display records carry the list and table fields', () => {
   const source = {
     id: 'IN-000123',

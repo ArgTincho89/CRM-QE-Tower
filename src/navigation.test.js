@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { PEOPLE_TABS, TRAINING_TABS, TEAM_CALENDAR_BOOKMARKLET, VACATIONS_URL, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, isPeopleTab, resolveNavigationTarget } from './navigation.js';
+import { PEOPLE_TABS, TRAINING_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, VACATIONS_URL, DEFAULT_MASTER_DATA_TAB, MASTER_DATA_TABS, NAV_GROUPS, NAV_ITEMS, PAGE_ITEMS, PAGE_REDIRECTS, RESOURCE_LINKS, RESOURCE_PAGES, buildPipelineNavigationFilters, isMasterDataTab, isPeopleTab, resolveNavigationTarget } from './navigation.js';
 import { createDefaultAdvancedFilters } from './pipelineFilters.js';
 
 describe('sidebar navigation', () => {
@@ -78,10 +78,20 @@ describe('resources group', () => {
     }
   });
 
-  test('vacations use a token-free SuccessFactors deep link and a separate team-calendar bookmarklet', () => {
+  test('vacations use a token-free SuccessFactors URL and an opt-in marked userscript deep link', async () => {
     assert.equal(VACATIONS_URL, 'https://performancemanager.successfactors.eu/sf/timeoff');
     assert.equal(VACATIONS_URL.includes('_s.crb'), false);
-    assert.equal(TEAM_CALENDAR_BOOKMARKLET, 'javascript:(()=>{sap.ui.getCore().byId("idEssContainer---main--idShowTeamAbsenceCalendar").firePress();setTimeout(()=>{sap.ui.getCore().byId("idTAC---main--idButtonDirectReports-button")?.firePress()},1000)})();');
+    assert.equal(TEAM_ABSENCE_URL, `${VACATIONS_URL}?crmView=team-absence-direct-reports`);
+    assert.equal(TEAM_ABSENCE_USERSCRIPT_PATH, '/sap-team-absence.user.js');
+    const { readFile } = await import('node:fs/promises');
+    const userscript = await readFile(new URL('../public/sap-team-absence.user.js', import.meta.url), 'utf8');
+    assert.match(userscript, /window\.location\.origin !== 'https:\/\/performancemanager\.successfactors\.eu'/);
+    assert.match(userscript, /window\.location\.pathname !== '\/sf\/timeoff'/);
+    assert.match(userscript, /get\('crmView'\) !== MARKER/);
+    assert.match(userscript, /CONTROL_TIMEOUT_MS = 20000/);
+    assert.match(userscript, /idEssContainer---main--idShowTeamAbsenceCalendar/);
+    assert.match(userscript, /idTAC---main--idButtonDirectReports-button/);
+    assert.doesNotMatch(userscript, /fetch\(|XMLHttpRequest|document\.cookie/);
     assert.equal(RESOURCE_LINKS.some((item) => item.label === 'Lista de vacaciones'), false);
   });
 
