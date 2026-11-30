@@ -19,14 +19,3 @@ jobs:
       - run: flyctl deploy --remote-only --config fly.toml
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_QE_OC_TOKEN }}
-
-  deploy-crm-qe-tower:
-    name: Deploy crm-qe-tower (London)
-    runs-on: ubuntu-latest
-    concurrency: deploy-crm-qe-tower
-    steps:
-      - uses: actions/checkout@v4
-      - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200
-      - run: flyctl deploy --remote-only --config fly.crm-qe-tower.toml
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
