@@ -398,3 +398,120 @@ export function nextFreeStrategyYear(usedYears = [], fromYear) {
   while (year <= 2100 && validateStrategyForm({ year: String(year) }, { usedYears }).year) year += 1;
   return year <= 2100 ? year : null;
 }
+
+// ---------------------------------------------------------------------------
+// Certifications: counters and export
+// ---------------------------------------------------------------------------
+
+/** "1 talento" / "3 talentos": the count followed by the singular or plural noun. */
+export function pluralize(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/** Record counter of a filtered list: "40 registros", "12 de 40 registros" or "1 registro". */
+export function recordCountLabel(shown, total) {
+  return shown === total ? pluralize(total, 'registro', 'registros') : `${shown} de ${pluralize(total, 'registro', 'registros')}`;
+}
+
+/** Distinct talents with at least one certification whose effective status is "Obtenida". */
+export function countCertifiedPeople(records = [], courses = [], today = '') {
+  const courseById = new Map(courses.map((course) => [course.id, course]));
+  const certified = new Set();
+  for (const record of records) {
+    if (effectiveCertificationStatus(record, courseById.get(record.courseId), today) === 'Obtenida') certified.add(record.talentId);
+  }
+  return certified.size;
+}
+
+export const CERTIFICATION_EXPORT_TITLE = 'Certificaciones por talento';
+const SUMMARY_HEADERS = ['Nº', 'Talento', ...CERTIFICATION_CATEGORIES, 'Pendientes', 'Total', 'Nivel actual'];
+const DETAIL_HEADERS = ['Talento', 'Certificación', 'Categoría', 'Estado', 'Fecha de obtención', 'Fecha de renovación', 'Notas'];
+const pad2 = (value) => String(value).padStart(2, '0');
+const localDateTime = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+const byText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'es', { sensitivity: 'base' });
+
+/**
+ * Export of the (already filtered) certification records: `{ title, generatedAt, counters,
+ * filters, summaryTable, detailTable }`. `counters` repeat the counters shown on screen; `filters`
+ * list only the applied ones (`filters.talentName` labels the talent filter, falling back to the
+ * records' name). Tables are `{ heading, headers, rows }`; detail rows sort by talent then name.
+ */
+export function buildCertificationExport({ records = [], totalCount = records.length, courses = [], today = '', filters = {}, now = new Date() } = {}) {
+  const courseById = new Map(courses.map((course) => [course.id, course]));
+  const matrix = buildCertificationMatrix(records, courses, today);
+  const shown = records.length === totalCount ? String(totalCount) : `${records.length} de ${totalCount}`;
+  const counters = [
+    ['Registros mostrados', shown],
+    ['Talentos', matrix.rows.length],
+    ['Personas certificadas', countCertifiedPeople(records, courses, today)],
+    ['Certificaciones', records.length],
+  ];
+  const talentId = String(filters.talentId ?? '').trim();
+  const talentName = talentId ? (filters.talentName || records.find((row) => row.talentId === talentId)?.talentName || talentId) : '';
+  const applied = [
+    ['Búsqueda', String(filters.query ?? '').trim()],
+    ['Estado', String(filters.status ?? '').trim()],
+    ['Categoría', String(filters.category ?? '').trim()],
+    ['Talento', talentName],
+  ].filter(([, value]) => value);
+  const summaryRows = matrix.rows.map((row, index) => [
+    index + 1, row.talentName, ...CERTIFICATION_CATEGORIES.map((category) => row.counts[category]), row.counts.pending, row.counts.total, row.level,
+  ]);
+  const detailRows = records.map((record) => {
+    const course = courseById.get(record.courseId);
+    return [
+      record.talentName || '',
+      record.courseName || course?.name || '',
+      certificationCategory(course || { istqbCategory: record.courseCategory }),
+      effectiveCertificationStatus(record, course, today),
+      record.obtainedDate || '',
+      record.renewalDate || '',
+      record.notes || '',
+    ];
+  }).sort((a, b) => byText(a[0], b[0]) || byText(a[1], b[1]));
+  return {
+    title: CERTIFICATION_EXPORT_TITLE,
+    generatedAt: localDateTime(now),
+    counters,
+    filters: applied,
+    summaryTable: { heading: 'Resumen por talento', headers: SUMMARY_HEADERS, rows: summaryRows },
+    detailTable: { heading: 'Detalle de certificaciones', headers: DETAIL_HEADERS, rows: detailRows },
+  };
+}
+
+/** Workbook sheets of a certification export: "Resumen" (header, counters, filters, summary) and "Detalle". */
+export function certificationExportSheets(report) {
+  const resumen = [
+    [report.title],
+    ['Generado', report.generatedAt],
+    [],
+    ...report.counters,
+    ...(report.filters.length ? [[], ['Filtros aplicados'], ...report.filters] : []),
+    [],
+    report.summaryTable.headers,
+    ...report.summaryTable.rows,
+  ];
+  return [
+    { name: 'Resumen', rows: resumen, boldRows: [0, resumen.length - report.summaryTable.rows.length - 1] },
+    { name: 'Detalle', rows: [report.detailTable.headers, ...report.detailTable.rows], boldRows: [0] },
+  ];
+}
+
+/** PDF document of a certification export: counters and filters, then both tables. */
+export function certificationExportPdfDocument(report) {
+  return {
+    title: report.title,
+    subtitle: `Generado el ${report.generatedAt}`,
+    blocks: [
+      { type: 'keyValue', items: report.counters },
+      ...(report.filters.length ? [{ type: 'keyValue', heading: 'Filtros aplicados', items: report.filters }] : []),
+      { type: 'table', ...report.summaryTable },
+      { type: 'table', ...report.detailTable },
+    ],
+  };
+}
+
+/** "certificaciones-por-talento-YYYY-MM-DD.<extension>". */
+export function certificationExportFilename(today, extension) {
+  return `certificaciones-por-talento-${today}.${extension}`;
+}

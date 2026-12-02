@@ -9,10 +9,12 @@ import { filterRecords, mergeOptions } from './people.js';
 import { ColumnChart, PieChart } from './StrategyCharts.jsx';
 import {
   CERTIFICATION_CATEGORIES, CERTIFICATION_FORM_FIELDS, CERTIFICATION_STATUSES, CERTIFICATION_STATUS_PLACEHOLDER, EXPIRED_CERTIFICATION_STATUS, STRATEGY_FORM_FIELDS,
-  buildCertificationMatrix, certificationCategory, certificationMatchesFilters, effectiveCertificationStatus, investmentSummary, nextFreeStrategyYear, planYearSummary,
+  buildCertificationExport, buildCertificationMatrix, certificationCategory, certificationExportFilename, certificationExportPdfDocument, certificationExportSheets,
+  certificationMatchesFilters, countCertifiedPeople, effectiveCertificationStatus, investmentSummary, nextFreeStrategyYear, planYearSummary, pluralize, recordCountLabel,
   strategyTargets, summarizeCertifications, validateCertificationForm, validateStrategyForm,
 } from './training.js';
-import { RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
+import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './exportFiles.js';
+import { ExportMenu, RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
 
 /**
  * People > Formación: "Certificaciones x talento" (matrix and list of talent_certifications) and
@@ -87,6 +89,22 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
     {viewSwitch}
   </div>;
   const hasFilters = Boolean(query.trim() || statusFilter || categoryFilter || talentFilter);
+  const certifiedPeople = countCertifiedPeople(records, courses, today);
+  const certifiedLabel = pluralize(certifiedPeople, 'persona certificada', 'personas certificadas');
+  const exportCertifications = (format) => {
+    try {
+      const report = buildCertificationExport({
+        records, totalCount: collection.records.length, courses, today,
+        filters: { query, status: statusFilter, category: categoryFilter, talentId: talentFilter, talentName: talentOptions.find((option) => option.value === talentFilter)?.label },
+      });
+      if (format === 'pdf') downloadFile(buildPdf(certificationExportPdfDocument(report)), certificationExportFilename(today, 'pdf'), PDF_MIME);
+      else downloadFile(buildXlsx(certificationExportSheets(report)), certificationExportFilename(today, 'xlsx'), XLSX_MIME);
+    } catch {
+      onNotice?.('No se pudo generar el archivo de exportación.', 'error');
+    }
+  };
+  const exportMenu = <ExportMenu disabled={collection.loading || Boolean(collection.error) || records.length === 0}
+    options={[{ id: 'pdf', label: 'PDF', onSelect: () => exportCertifications('pdf') }, { id: 'xlsx', label: 'Excel', onSelect: () => exportCertifications('xlsx') }]} />;
   const description = 'Certificaciones del catálogo que tiene (o persigue) cada talento. El estado se calcula con la fecha de obtención y la vigencia del catálogo.';
   return <>
     {view === 'list'
@@ -100,17 +118,20 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: (row) => row.renewalDate },
           { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
         ]}
-        rows={records} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar certificaciones"
+        rows={records} totalCount={collection.records.length} countLabel={`${recordCountLabel(records.length, collection.records.length)} · ${certifiedLabel}`} toolbarActions={exportMenu} query={query} onQueryChange={setQuery} searchLabel="Buscar certificaciones"
         createLabel="Nueva certificación" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}
         onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar certificación de ${row.talentName}`}
         emptyMessage="Todavía no hay certificaciones registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
         {filterControls}
       </RecordPanel>
       : <section className="secondary-panel">
-        <div className="secondary-panel-heading"><div><h2>Certificaciones por talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{matrix.rows.length} talentos · {records.length} certificaciones</span></div>
+        <div className="secondary-panel-heading"><div><h2>Certificaciones por talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{pluralize(matrix.rows.length, 'talento', 'talentos')} · {certifiedLabel} · {pluralize(records.length, 'certificación', 'certificaciones')}</span></div>
         <div className="ops-toolbar">
           <SearchBox value={query} onChange={setQuery} label="Buscar certificaciones" />
-          <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva certificación</button>
+          <div className="ops-toolbar-actions">
+            <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva certificación</button>
+            {exportMenu}
+          </div>
         </div>
         {filterControls}
         <ul className="ops-legend ops-legend-row" aria-label="Leyenda">

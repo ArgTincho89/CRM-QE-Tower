@@ -50,15 +50,17 @@ export function SearchBox({ value, onChange, label, placeholder = 'Buscar…' })
  * Table panel: title, description, record count, search box, optional create button, notices and
  * the sortable/draggable DataTable with "Editar" / "Eliminar" actions.
  */
-export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate, onEdit, onDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder = null, children }) {
+export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate, onEdit, onDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder = null, countLabel = null, toolbarActions = null, children }) {
   const actions = onEdit || onDelete || onDetails
     ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>Editar</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
     : null;
   return <section className="secondary-panel">
-    <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><span className="record-count">{rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`}</span></div>
+    <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><span className="record-count">{countLabel ?? (rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`)}</span></div>
     <div className="ops-toolbar">
       <SearchBox value={query} onChange={onQueryChange} label={searchLabel || `Buscar en ${title}`} />
-      {onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}
+      {toolbarActions
+        ? <div className="ops-toolbar-actions">{onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}{toolbarActions}</div>
+        : onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}
     </div>
     {children}
     <div className="table-wrap ops-table-wrap">
@@ -72,6 +74,65 @@ export function RecordPanel({ title, description, tableId, columns, rows, totalC
           </>}
     </div>
   </section>;
+}
+
+/**
+ * "Exportar" button with a dropdown menu of `options` ({ id, label, onSelect }). Closes on outside
+ * click, Escape (returning focus to the button) or after choosing; arrow keys move between items.
+ */
+export function ExportMenu({ options, disabled = false, label = 'Exportar' }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const buttonRef = useRef(null);
+  const itemRefs = useRef([]);
+  const menuId = useId();
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  useEffect(() => {
+    if (!open) return undefined;
+    itemRefs.current[0]?.focus();
+    const handlePointer = (event) => { if (!rootRef.current?.contains(event.target)) setOpen(false); };
+    const handleKey = (event) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener('mousedown', handlePointer);
+    document.addEventListener('touchstart', handlePointer);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointer);
+      document.removeEventListener('touchstart', handlePointer);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+  const handleMenuKeyDown = (event) => {
+    const items = itemRefs.current.filter(Boolean);
+    const index = items.indexOf(document.activeElement);
+    let next = null;
+    if (event.key === 'ArrowDown') next = items[(index + 1) % items.length];
+    else if (event.key === 'ArrowUp') next = items[(index - 1 + items.length) % items.length];
+    else if (event.key === 'Home') next = items[0];
+    else if (event.key === 'End') next = items[items.length - 1];
+    else if (event.key === 'Tab') { setOpen(false); return; }
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+  const choose = (option) => {
+    setOpen(false);
+    buttonRef.current?.focus();
+    option.onSelect();
+  };
+  return <div className="export-menu" ref={rootRef}>
+    <button ref={buttonRef} type="button" className="button button-secondary" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+      disabled={disabled} onClick={() => setOpen((value) => !value)}
+      onKeyDown={(event) => { if (event.key === 'ArrowDown' && !open) { event.preventDefault(); setOpen(true); } }}>
+      {label} <span className="export-menu-caret" aria-hidden="true">▾</span>
+    </button>
+    {open && <div className="export-menu-popup" role="menu" id={menuId} aria-label={label} onKeyDown={handleMenuKeyDown}>
+      {options.map((option, index) => <button key={option.id} ref={(node) => { itemRefs.current[index] = node; }} type="button" role="menuitem" tabIndex={-1} onClick={() => choose(option)}>{option.label}</button>)}
+    </div>}
+  </div>;
 }
 
 const optionValue = (option) => (typeof option === 'object' ? String(option.value) : option);

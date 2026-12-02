@@ -1076,3 +1076,11 @@ a.button { text-decoration: none; }
   .strategy-line { grid-template-columns: minmax(0, 1fr); }
   .strategy-line .wide { grid-column: auto; }
 }
+
+/* Toolbar actions group and "Exportar" dropdown. */
+.ops-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.export-menu { position: relative; display: inline-flex; }
+.export-menu-caret { font-size: 11px; line-height: 1; }
+.export-menu-popup { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 140px; padding: 4px; border: 1px solid #e3e9f1; border-radius: 6px; background: #fff; box-shadow: 0 5px 16px #24344c24; }
+.export-menu-popup button { width: 100%; display: block; padding: 8px 10px; border: 0; border-radius: 4px; background: transparent; color: #2d3a4f; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.export-menu-popup button:hover, .export-menu-popup button:focus-visible { background: #f2f5f9; outline: none; }

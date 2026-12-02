@@ -173,3 +173,58 @@ test('strategy duplication takes the first free year after the original', () => 
   assert.equal(nextFreeStrategyYear([2100], 2100), null);
   assert.equal(nextFreeStrategyYear([], undefined), 2000);
 });
+
+test('certified people counts each talent once and only with an effective "Obtenida" certification', async () => {
+  const { countCertifiedPeople, pluralize, recordCountLabel } = await import('./training.js');
+  const records = [
+    { id: '1', talentId: 't1', courseId: 'f', status: 'Obtenida', obtainedDate: '2025-06-01' },
+    { id: '2', talentId: 't1', courseId: 'e', status: 'Obtenida' },
+    { id: '3', talentId: 't2', courseId: 'a', status: 'Pendiente' },
+    { id: '4', talentId: 't3', courseId: 'f', status: 'Obtenida', obtainedDate: '2020-01-01' },
+  ];
+  assert.equal(countCertifiedPeople(records, COURSES, '2026-01-01'), 1, 'pending-only and expired-only talents are excluded');
+  assert.equal(countCertifiedPeople([], COURSES, '2026-01-01'), 0);
+  assert.equal(pluralize(1, 'persona certificada', 'personas certificadas'), '1 persona certificada');
+  assert.equal(pluralize(0, 'talento', 'talentos'), '0 talentos');
+  assert.equal(recordCountLabel(40, 40), '40 registros');
+  assert.equal(recordCountLabel(12, 40), '12 de 40 registros');
+  assert.equal(recordCountLabel(1, 1), '1 registro');
+});
+
+test('certification export repeats the on-screen counters, applied filters and both tables', async () => {
+  const { buildCertificationExport, certificationExportFilename, certificationExportPdfDocument, certificationExportSheets } = await import('./training.js');
+  const records = [...RECORDS, { id: '5', talentId: 't2', talentName: 'Beto', courseId: 'a', status: 'Pendiente', notes: 'Examen en marzo' }];
+  const report = buildCertificationExport({
+    records, totalCount: 9, courses: COURSES, today: '2026-01-01',
+    filters: { query: ' fun ', status: '', category: 'Foundation', talentId: 't2', talentName: 'Beto Pérez' },
+    now: new Date(2026, 0, 2, 9, 5),
+  });
+  assert.equal(report.title, 'Certificaciones por talento');
+  assert.equal(report.generatedAt, '2026-01-02 09:05');
+  assert.deepEqual(report.counters, [['Registros mostrados', '5 de 9'], ['Talentos', 2], ['Personas certificadas', 1], ['Certificaciones', 5]]);
+  assert.deepEqual(report.filters, [['Búsqueda', 'fun'], ['Categoría', 'Foundation'], ['Talento', 'Beto Pérez']]);
+  assert.deepEqual(report.summaryTable.headers, ['Nº', 'Talento', 'Foundation', 'Core Advanced', 'ISTQB Specialist', 'Extras', 'Pendientes', 'Total', 'Nivel actual']);
+  assert.deepEqual(report.summaryTable.rows, [[1, 'Beto', 1, 0, 0, 1, 1, 2, 'Foundation'], [2, 'Ana', 0, 0, 0, 0, 1, 0, 'Sin Foundation']]);
+  assert.deepEqual(report.detailTable.headers, ['Talento', 'Certificación', 'Categoría', 'Estado', 'Fecha de obtención', 'Fecha de renovación', 'Notas']);
+  assert.deepEqual(report.detailTable.rows.map((row) => [row[0], row[1], row[3]]), [
+    ['Ana', 'Avanzado Y', 'Pendiente'], ['Ana', 'Fundación X', 'Caducada'], ['Beto', 'Avanzado Y', 'Pendiente'], ['Beto', 'Extra Z', 'Obtenida'], ['Beto', 'Fundación X', 'Obtenida'],
+  ]);
+  assert.deepEqual(report.detailTable.rows[2], ['Beto', 'Avanzado Y', 'Core Advanced', 'Pendiente', '', '', 'Examen en marzo']);
+  const unfiltered = buildCertificationExport({ records, totalCount: 5, courses: COURSES, today: '2026-01-01' });
+  assert.equal(unfiltered.counters[0][1], '5');
+  assert.deepEqual(unfiltered.filters, []);
+  const talentOnly = buildCertificationExport({ records, courses: COURSES, filters: { talentId: 't1' } });
+  assert.deepEqual(talentOnly.filters, [['Talento', 'Ana']], 'the talent filter falls back to the record name');
+
+  const [resumen, detalle] = certificationExportSheets(report);
+  assert.equal(resumen.name, 'Resumen');
+  assert.deepEqual(resumen.rows[0], ['Certificaciones por talento']);
+  assert.ok(resumen.rows.some((row) => row[0] === 'Registros mostrados' && row[1] === '5 de 9'));
+  assert.ok(resumen.rows.some((row) => row[0] === 'Talento' && row[1] === 'Beto Pérez'));
+  assert.deepEqual(resumen.rows[resumen.boldRows[1]], report.summaryTable.headers);
+  assert.equal(detalle.name, 'Detalle');
+  assert.equal(detalle.rows.length, 6);
+  const pdf = certificationExportPdfDocument(report);
+  assert.deepEqual(pdf.blocks.map((block) => block.heading || block.type), ['keyValue', 'Filtros aplicados', 'Resumen por talento', 'Detalle de certificaciones']);
+  assert.equal(certificationExportFilename('2026-01-02', 'pdf'), 'certificaciones-por-talento-2026-01-02.pdf');
+});
