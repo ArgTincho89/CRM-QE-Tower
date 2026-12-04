@@ -530,11 +530,11 @@ export function complianceIndex(objectives = []) {
   return Math.round((fulfilled / items.length) * 100);
 }
 
-/** `status-pill` tone of a compliance index: red below 75, orange below 100, green at 100. */
+/** `status-pill` tone of a compliance index: red below 75, warning (amber, clearly distinct from red) below 100, green at 100. */
 export function complianceTone(value) {
   const index = Number(value);
   if (!Number.isFinite(index) || index < 75) return 'red';
-  return index >= 100 ? 'green' : 'orange';
+  return index >= 100 ? 'green' : 'warning';
 }
 
 /** One row per talent and year, or per talent across all years, with its complete objective set. */

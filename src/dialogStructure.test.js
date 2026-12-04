@@ -198,3 +198,8 @@ test('next action dates render the next-action chip in tables, details, cards an
   assert.match(projects, /\.\.\.dateColumn\('nextActionDate', 'Fecha próxima acción'\), render: \(row\) => <NextActionDate record=\{row\} recordType="delivery_project" \/>/);
   assert.match(projects, /label: 'Fecha próxima acción', value: detail\.nextActionDate \? <NextActionDate record=\{detail\} recordType="delivery_project" \/>/);
 });
+
+test('compliance warning pill is a distinct amber, not the red-like orange', () => {
+  const css = read('./styles.css');
+  assert.match(css, /\.status-pill\.warning \{ background: #fff3c4; color: #8a5a00; \}/);
+});

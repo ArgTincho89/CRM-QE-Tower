@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.10.0 (según `package.json`) |
+| Versión documentada | 2.10.1 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -654,7 +654,7 @@ stateDiagram-v2
   NoCumplido: No cumplido
 ```
 
-**Índice de cumplimiento** = round(objetivos Cumplido / total de objetivos × 100). Color: rojo por debajo de 75, naranja entre 75 y 99, verde en 100.
+**Índice de cumplimiento** = round(objetivos Cumplido / total de objetivos × 100). Color: rojo hasta 74, ámbar (amarillo anaranjado, claramente distinto del rojo) entre 75 y 99, verde en 100.
 
 #### 5.7.6 Formación
 
@@ -1067,7 +1067,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.10.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.10.1). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1200,7 +1200,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 50 ficheros de prueba con `node --test` (cliente y servidor) y 705 pruebas en la versión 2.10.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 50 ficheros de prueba con `node --test` (cliente y servidor) y 706 pruebas en la versión 2.10.1, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1335,7 +1335,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.10.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.10.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento y no muestran el indicador «Vence en N días» (6.9).

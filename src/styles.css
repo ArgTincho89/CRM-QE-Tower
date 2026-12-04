@@ -255,7 +255,7 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .table-title { max-width: 240px; overflow: hidden; padding: 0; border: 0; background: none; color: #344258; font-size: 13px; font-weight: 700; text-align: left; text-overflow: ellipsis; cursor: pointer; }
 .table-amount { color: #334359 !important; font-weight: 700; }
 .status-pill { display: inline-flex; align-items: center; padding: 4px 7px; border-radius: 4px; background: #eef5fd; color: #5082be; font-size: 12px; white-space: nowrap; }
-.status-pill.violet { background: #f1effd; color: #7969c0; }.status-pill.amber { background: #fff5e8; color: #b8833e; }.status-pill.orange { background: #fff0e7; color: #c27447; }.status-pill.green { background: #eaf8f0; color: #3e9870; }.status-pill.gray { background: #f0f2f5; color: #7f8997; }.status-pill.red { background: #fdecec; color: #b54a4a; }
+.status-pill.violet { background: #f1effd; color: #7969c0; }.status-pill.amber { background: #fff5e8; color: #b8833e; }.status-pill.orange { background: #fff0e7; color: #c27447; }.status-pill.green { background: #eaf8f0; color: #3e9870; }.status-pill.gray { background: #f0f2f5; color: #7f8997; }.status-pill.red { background: #fdecec; color: #b54a4a; } .status-pill.warning { background: #fff3c4; color: #8a5a00; }
 .row-edit { width: 25px; height: 25px; }
 .empty-state { padding: 24px; color: #8792a1; font-size: 15px; text-align: center; }
 .main-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 9px 2px 4px; border-top: 1px solid #e9edf2; color: #8f9aab; font-size: 12px; }

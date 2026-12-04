@@ -294,13 +294,13 @@ describe('performance review', () => {
     assert.deepEqual(performanceYears([], 2026), [2026]);
   });
 
-  test('the compliance index is a rounded percentage with red, orange and green tones', () => {
+  test('the compliance index is a rounded percentage with red, warning (amber) and green tones', () => {
     assert.equal(complianceIndex([]), 0);
     assert.equal(complianceIndex([{ status: 'Cumplido' }, { status: 'No cumplido' }, { status: 'Pendiente' }]), 33);
     assert.equal(complianceTone(0), 'red');
     assert.equal(complianceTone(74), 'red');
-    assert.equal(complianceTone(75), 'orange');
-    assert.equal(complianceTone(99), 'orange');
+    assert.equal(complianceTone(75), 'warning');
+    assert.equal(complianceTone(99), 'warning');
     assert.equal(complianceTone(100), 'green');
   });
 
