@@ -14,6 +14,8 @@ import { useNotice } from './NoticeContext.jsx';
 import { toLocalIsoDate } from './calendar.js';
 import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './exportFiles.js';
 import { extractReportExport, reportExportFilename, reportExportPdfDocument, reportExportSheets } from './reportExport.js';
+import { usePermissions } from './PermissionsContext.jsx';
+import { REPORT_TAB_MODULES, filterTabsByModule } from './permissions.js';
 import { AgreementsReport, InitiativesReport, OpportunitiesReport, PeopleReport, ProjectsReport, ServicesReport, TrainingReport } from './CategoryReports.jsx';
 
 const LIVE_PERIOD = 'live';
@@ -175,7 +177,11 @@ export class ReportErrorBoundary extends Component {
  * exports the active tab to Excel or PDF.
  */
 export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
-  const [tab, setTab] = useState(() => loadReportTab());
+  const [storedTab, setTab] = useState(() => loadReportTab());
+  // Category tabs need the view permission of the module they summarise; the summary tabs only "Informes".
+  const { permissions } = usePermissions();
+  const visibleTabs = permissions ? filterTabsByModule(REPORT_TABS, permissions, REPORT_TAB_MODULES) : REPORT_TABS;
+  const tab = visibleTabs.some((item) => item.id === storedTab) ? storedTab : visibleTabs[0]?.id || 'summary';
   const pageRef = useRef(null);
   const notify = useNotice();
   const selectTab = (id) => { setTab(id); saveReportTab(id); onTabChange?.(id); };
@@ -259,7 +265,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
     }
   };
 
-  return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><ReportErrorBoundary key={tab} onReset={() => selectTab('summary')}><div className="reports-page" ref={pageRef}>
+  return <TabStrip tabs={visibleTabs} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><ReportErrorBoundary key={tab} onReset={() => selectTab('summary')}><div className="reports-page" ref={pageRef}>
     {tab !== 'training' && <div className="report-shell-actions no-print" data-export="skip">
       <ExportMenu options={[{ id: 'xlsx', label: 'Excel', onSelect: () => exportActiveTab('xlsx') }, { id: 'pdf', label: 'PDF', onSelect: () => exportActiveTab('pdf') }]} />
     </div>}

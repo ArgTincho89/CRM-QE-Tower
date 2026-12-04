@@ -28,6 +28,7 @@ COPY --from=build /app/src/opportunityFields.js ./src/opportunityFields.js
 COPY --from=build /app/src/mentions.js ./src/mentions.js
 COPY --from=build /app/src/notifications.js ./src/notifications.js
 COPY --from=build /app/src/people.js ./src/people.js
+COPY --from=build /app/src/permissions.js ./src/permissions.js
 COPY --from=build /app/src/recordActions.js ./src/recordActions.js
 COPY --from=build /app/src/training.js ./src/training.js
 

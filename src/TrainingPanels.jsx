@@ -16,6 +16,7 @@ import {
 import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './exportFiles.js';
 import { DateWithExpiry, ExportMenu, RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
 import { expiryCountdown } from './expiry.js';
+import { useModuleAccess } from './PermissionsContext.jsx';
 
 /**
  * People > Formación: "Certificaciones x talento" (matrix and list of talent_certifications) and
@@ -257,6 +258,7 @@ function Metric({ label, value, hint, tone = '', onClick }) {
 }
 
 export function TrainingStrategyPanel({ collection, certifications = [], courses = [], plan = [], eyebrow, onNotice, onOpenCertifications, onOpenTrainingSection }) {
+  const access = useModuleAccess();
   const currentYear = new Date().getFullYear();
   const years = collection.records.map((record) => record.year).sort((a, b) => b - a);
   const [selectedYear, setSelectedYear] = useState(null);
@@ -306,10 +308,10 @@ export function TrainingStrategyPanel({ collection, certifications = [], courses
         {years.map((item) => <option key={item} value={item}>{item}</option>)}
       </select></label>
       <span className="strategy-toolbar-actions">
-        {strategy && <button type="button" className="button button-secondary" onClick={() => setEditing(strategy)}>Editar estrategia</button>}
-        {strategy && <button type="button" className="button button-secondary" onClick={duplicateStrategy}>Duplicar</button>}
-        {strategy && <button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(strategy)}>Eliminar</button>}
-        <button type="button" className="button button-primary" onClick={() => setEditing({})}>+ Nueva estrategia</button>
+        {strategy && access.canEdit && <button type="button" className="button button-secondary" onClick={() => setEditing(strategy)}>Editar estrategia</button>}
+        {strategy && access.canEdit && <button type="button" className="button button-secondary" onClick={duplicateStrategy}>Duplicar</button>}
+        {strategy && access.canDelete && <button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(strategy)}>Eliminar</button>}
+        {access.canEdit && <button type="button" className="button button-primary" onClick={() => setEditing({})}>+ Nueva estrategia</button>}
       </span>
     </div>
     {collection.loading

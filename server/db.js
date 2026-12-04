@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AGREEMENT_ID_PREFIX, INITIATIVE_ID_PREFIX, OPPORTUNITY_ID_PREFIX, planIdRename } from './ids.js';
 import { normalizeDeliveryTarget, normalizeNaq, parseTalentProfiles } from '../src/people.js';
+import { ADMIN_PROFILE_ID, ADMIN_PROFILE_NAME, MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, fullPermissions, memberPermissions } from '../src/permissions.js';
 
 const SERVICES_COLUMNS = `id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
       description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
@@ -65,6 +66,17 @@ const SCHEMA_STATEMENTS = [
      password_hash TEXT NOT NULL,
      role TEXT NOT NULL DEFAULT 'member',
      created_at TEXT NOT NULL
+   )`,
+  // Access profiles ("Usuarios y perfiles"): `permissions` is a JSON object
+  // `{ [moduleId]: { view, edit, delete, export } }` (see src/permissions.js).
+  `CREATE TABLE IF NOT EXISTS profiles (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     description TEXT NOT NULL DEFAULT '',
+     is_system INTEGER NOT NULL DEFAULT 0,
+     permissions TEXT NOT NULL DEFAULT '{}',
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token_hash TEXT PRIMARY KEY,
@@ -411,6 +423,15 @@ export function applySchema(db) {
   for (const statement of SCHEMA_STATEMENTS) db.exec(statement);
   const sessionColumns = db.prepare('PRAGMA table_info(sessions)').all().map((row) => row.name);
   if (!sessionColumns.includes('last_activity_at')) db.exec("ALTER TABLE sessions ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT ''");
+  // "Usuarios y perfiles": profile, account state and forced password change. `role` stays for compatibility.
+  const userColumns = db.prepare('PRAGMA table_info(users)').all().map((row) => row.name);
+  if (!userColumns.includes('profile_id')) db.exec('ALTER TABLE users ADD COLUMN profile_id TEXT REFERENCES profiles(id)');
+  if (!userColumns.includes('active')) db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+  if (!userColumns.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  if (!userColumns.includes('last_login_at')) db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
+  if (!userColumns.includes('updated_at')) db.exec("ALTER TABLE users ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_users_profile ON users(profile_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
   const columns = db.prepare('PRAGMA table_info(opportunities)').all().map((row) => row.name);
   const additions = [
     ['number', "TEXT NOT NULL DEFAULT ''"],
@@ -611,6 +632,37 @@ export function runMigrations(db) {
   migrateTalentSortOrder(db);
   migrateProjectSpanishValues(db);
   migrateTalentNames(db);
+  migrateUserProfiles(db);
+}
+
+const USER_PROFILES_MARKER = 'user_profiles_v1';
+
+/**
+ * Seeds the two system profiles and assigns a profile to every user that has none. Runs on every
+ * boot and only fills gaps, so it is idempotent and never overrides an administrator's choice:
+ * - "Administrador" (all permissions, protected) and "Miembro" (everything except users and
+ *   profiles administration, i.e. what members could do before profiles existed).
+ * - users without profile: role 'admin' → Administrador, any other role → Miembro.
+ * The first time it runs it also guarantees one active Administrador (the oldest account), so a
+ * database whose users were all 'member' never ends up without anyone able to manage accounts.
+ */
+export function migrateUserProfiles(db, now = new Date()) {
+  const stamp = now.toISOString();
+  withTransaction(db, () => {
+    const insert = db.prepare('INSERT OR IGNORE INTO profiles (id, name, description, is_system, permissions, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)');
+    insert.run(ADMIN_PROFILE_ID, ADMIN_PROFILE_NAME, 'Acceso completo a todos los módulos y a la administración de usuarios y perfiles.', JSON.stringify(fullPermissions()), stamp, stamp);
+    insert.run(MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, 'Acceso a todos los módulos operativos, sin administración de usuarios y perfiles.', JSON.stringify(memberPermissions()), stamp, stamp);
+    db.prepare("UPDATE users SET profile_id = ? WHERE profile_id IS NULL AND role = 'admin'").run(ADMIN_PROFILE_ID);
+    db.prepare('UPDATE users SET profile_id = ? WHERE profile_id IS NULL').run(MEMBER_PROFILE_ID);
+    if (!db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(USER_PROFILES_MARKER)) {
+      const admins = Number(db.prepare('SELECT COUNT(*) AS count FROM users WHERE profile_id = ? AND active = 1').get(ADMIN_PROFILE_ID).count);
+      if (admins === 0) {
+        const oldest = db.prepare('SELECT id FROM users WHERE active = 1 ORDER BY created_at, rowid LIMIT 1').get();
+        if (oldest) db.prepare("UPDATE users SET profile_id = ?, role = 'admin' WHERE id = ?").run(ADMIN_PROFILE_ID, oldest.id);
+      }
+      db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(USER_PROFILES_MARKER, stamp);
+    }
+  });
 }
 
 /** Backfills new name components without changing the existing full name used by legacy records. */

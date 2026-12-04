@@ -4,6 +4,10 @@ import {
   groupEventsByDay, monthGrid, parseIsoDate, periodTitle, shiftAnchor, splitCellEvents, toLocalIsoDate, weekDates,
 } from './calendar.js';
 import { listAllMilestones, listOperationRecords, listScheduledActions, updateOperationRecord } from './api.js';
+import { usePermissions } from './PermissionsContext.jsx';
+
+const NO_RECORDS = Promise.resolve({ records: [] });
+const NO_MILESTONES = Promise.resolve({ milestones: [] });
 
 // Below this width the month grid is too cramped, so the calendar opens in the agenda.
 const NARROW_SCREEN_QUERY = '(max-width: 720px)';
@@ -53,12 +57,14 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [focusDay, setFocusDay] = useState('');
   // Bumped by "Hoy" so the agenda scrolls back to today even when nothing else changed.
   const [scrollRequest, setScrollRequest] = useState(0);
+  // The calendar only gathers events of the modules the profile can view.
+  const { can } = usePermissions();
 
   // Assignments live in People; the calendar loads them itself and simply omits them on failure.
   const [assignments, setAssignments] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    listOperationRecords('assignments').then((payload) => { if (!cancelled) setAssignments(payload?.records || []); }).catch(() => {});
+    (can('people') ? listOperationRecords('assignments') : NO_RECORDS).then((payload) => { if (!cancelled) setAssignments(payload?.records || []); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
 
@@ -66,7 +72,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [deliveryProjects, setDeliveryProjects] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    listOperationRecords('delivery-projects').then((payload) => { if (!cancelled) setDeliveryProjects(payload?.records || []); }).catch(() => {});
+    (can('projects') ? listOperationRecords('delivery-projects') : NO_RECORDS).then((payload) => { if (!cancelled) setDeliveryProjects(payload?.records || []); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
 
@@ -74,7 +80,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [certifications, setCertifications] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    listOperationRecords('talent-certifications').then((payload) => { if (!cancelled) setCertifications(payload?.records || []); }).catch(() => {});
+    (can('training') ? listOperationRecords('talent-certifications') : NO_RECORDS).then((payload) => { if (!cancelled) setCertifications(payload?.records || []); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
 
@@ -89,7 +95,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [milestones, setMilestones] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([listAllMilestones(), listAllMilestones('delivery-projects')])
+    Promise.all([can('opportunities') ? listAllMilestones() : NO_MILESTONES, can('projects') ? listAllMilestones('delivery-projects') : NO_MILESTONES])
       .then(([opportunityMilestones, projectMilestones]) => {
         if (!cancelled) setMilestones([...(opportunityMilestones?.milestones || []), ...(projectMilestones?.milestones || [])]);
       })

@@ -23,6 +23,8 @@ import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, p
 import { ReportRecordFilter, TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
 import RecordActions from './RecordActions.jsx';
 import { findAssignmentNavigationTarget, trainingNavigationFilters } from './peopleNavigation.js';
+import { ModuleScope, useModuleAccess, usePermissions } from './PermissionsContext.jsx';
+import { PEOPLE_TAB_MODULES, filterTabsByModule } from './permissions.js';
 
 const EYEBROW = 'PERSONAS';
 const TALENT_CATEGORY_LABELS = { 'QA Tester': 'Analista de pruebas QA', 'QA Engineer': 'Ingeniero/a QA', 'QA Otros': 'Otros perfiles QA' };
@@ -46,15 +48,20 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const [assignmentTarget, setAssignmentTarget] = useState(null);
   const handledAssignmentTargets = useRef(new Set());
   const options = { onUnauthorized };
+  // Personas, Formación and Evaluación de desempeño are separate permission modules: only the
+  // sections the profile can view are listed and loaded (the server enforces the same rules).
+  const { permissions, can } = usePermissions();
+  const visibleTabs = permissions ? filterTabsByModule(PEOPLE_TABS, permissions, PEOPLE_TAB_MODULES) : PEOPLE_TABS;
+  const allowed = (module, load) => () => (can(module, 'view') ? load() : Promise.resolve({ records: [] }));
   const talents = useCollection(() => listOperationRecords('talents'), options);
-  const activities = useCollection(listActivityCatalog, options);
-  const skills = useCollection(() => listOperationRecords('talent-skills'), options);
-  const assignments = useCollection(() => listOperationRecords('assignments'), options);
-  const courses = useCollection(() => listOperationRecords('training-catalog'), options);
-  const plan = useCollection(() => listOperationRecords('training-plan'), options);
-  const reviews = useCollection(() => listOperationRecords('performance-reviews'), options);
-  const certifications = useCollection(() => listOperationRecords('talent-certifications'), options);
-  const strategies = useCollection(() => listOperationRecords('training-strategies'), options);
+  const activities = useCollection(allowed('people', listActivityCatalog), options);
+  const skills = useCollection(allowed('people', () => listOperationRecords('talent-skills')), options);
+  const assignments = useCollection(allowed('people', () => listOperationRecords('assignments')), options);
+  const courses = useCollection(() => (can('training', 'view') || can('people', 'view') ? listOperationRecords('training-catalog') : Promise.resolve({ records: [] })), options);
+  const plan = useCollection(allowed('training', () => listOperationRecords('training-plan')), options);
+  const reviews = useCollection(allowed('performance', () => listOperationRecords('performance-reviews')), options);
+  const certifications = useCollection(allowed('training', () => listOperationRecords('talent-certifications')), options);
+  const strategies = useCollection(allowed('training', () => listOperationRecords('training-strategies')), options);
   const selectTab = (id) => { setTab(id); savePeopleTab(id); onTabChange?.(id); };
   const selectTrainingTab = (id) => { setTrainingTab(id); saveTrainingTab(id); onTrainingTabChange?.(id); };
   // Strategy metrics navigate inside Formación with a ready-made filter.
@@ -100,19 +107,24 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   const reloadActivities = () => { activities.reload(); skills.reload(); };
   const shared = { onNotice, talents: talents.records };
 
-  return <TabStrip tabs={PEOPLE_TABS} active={tab} onSelect={selectTab} label="Personas">
-    {tab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} {...shared} />}
-    {tab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
-    {tab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
-    {tab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} assignmentTarget={assignmentTarget} onAssignmentTargetHandled={(key) => setAssignmentTarget((current) => current?.key === key ? null : current)} {...shared} />}
-    {tab === 'training' && <TabStrip tabs={TRAINING_TABS} active={trainingTab} onSelect={selectTrainingTab} label="Formación" className="ops-subtabs">
+  // A remembered tab the profile cannot view falls back to the first visible one.
+  const activeTab = visibleTabs.some((item) => item.id === tab) ? tab : visibleTabs[0]?.id;
+  if (!activeTab) return <p className="empty-state">Tu perfil no tiene acceso a ninguna sección de Personas.</p>;
+  return <TabStrip tabs={visibleTabs} active={activeTab} onSelect={selectTab} label="Personas">
+    <ModuleScope module={PEOPLE_TAB_MODULES[activeTab]}>
+    {activeTab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} {...shared} />}
+    {activeTab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
+    {activeTab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
+    {activeTab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} assignmentTarget={assignmentTarget} onAssignmentTargetHandled={(key) => setAssignmentTarget((current) => current?.key === key ? null : current)} {...shared} />}
+    {activeTab === 'training' && <TabStrip tabs={TRAINING_TABS} active={trainingTab} onSelect={selectTrainingTab} label="Formación" className="ops-subtabs">
       {trainingTab === 'trainingCatalog' && <TrainingCatalogPanel collection={courses} reloadPlan={() => { plan.reload(); certifications.reload(); }} onNotice={onNotice} filter={catalogFilter} />}
       {trainingTab === 'trainingPlan' && <TrainingPlanPanel collection={plan} courses={courses.records} filter={planFilter} {...shared} />}
       {trainingTab === 'talentCertifications' && <TalentCertificationsPanel collection={certifications} courses={courses.records} eyebrow={EYEBROW} certificationTarget={certificationTarget} onCertificationTargetHandled={onCertificationTargetHandled} filter={certificationFilter} {...shared} />}
       {trainingTab === 'trainingStrategy' && <TrainingStrategyPanel collection={strategies} certifications={certifications.records} courses={courses.records} plan={plan.records} eyebrow={EYEBROW} onNotice={onNotice} onOpenCertifications={onOpenCertifications} onOpenTrainingSection={onOpenTrainingSection} />}
     </TabStrip>}
-    {tab === 'performanceReview' && <PerformanceReviewPanel collection={reviews} {...shared} />}
-    {tab === 'vacations' && <VacationsPanel onNotice={onNotice} />}
+    {activeTab === 'performanceReview' && <PerformanceReviewPanel collection={reviews} {...shared} />}
+    {activeTab === 'vacations' && <VacationsPanel onNotice={onNotice} />}
+    </ModuleScope>
   </TabStrip>;
 }
 
@@ -351,6 +363,7 @@ function MatrixCell({ cell }) {
 const MATRIX_SUGGESTIONS = ['✅', '⚪'];
 
 function ActivityMatrixPanel({ collection, reload, onNotice }) {
+  const access = useModuleAccess();
   const [query, setQuery] = useState('');
   const actions = useRecordActions('activity-catalog', { reload, onNotice, describe: (row) => row.name, noun: 'la actividad' });
   const byId = new Map(collection.records.map((activity) => [activity.id, activity]));
@@ -362,7 +375,7 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
       <div className="secondary-panel-heading"><div><h2>Catálogo de actividades por niveles</h2><p>Actividades esperadas en cada nivel de carrera. Pulsa una fila para editarla. Una actividad usada en «Competencias por talento» no se puede eliminar.</p></div><span className="record-count">{rows.length} actividades</span></div>
     <div className="ops-toolbar">
       <SearchBox value={query} onChange={setQuery} label="Buscar actividades" />
-      <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva actividad</button>
+      {access.canEdit && <button type="button" className="button button-primary" onClick={() => actions.setEditing({})}>+ Nueva actividad</button>}
     </div>
     <ul className="ops-legend ops-legend-row" aria-label="Leyenda">
       <li><span className="ops-matrix-cell required" aria-hidden="true">✅</span> Requerido</li>
@@ -381,7 +394,7 @@ function ActivityMatrixPanel({ collection, reload, onNotice }) {
             <tbody>{rows.map((row) => <tr key={row.id} className="row-clickable" tabIndex={0} aria-label={`Editar ${row.name}`}
               onClick={(event) => { if (!event.target.closest('button, a, input, select, textarea, label')) actions.setEditing(byId.get(row.id)); }}
               onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); actions.setEditing(byId.get(row.id)); } }}><td>{row.id}</td><th scope="row">{row.name}</th><td>{row.category || '—'}</td>{row.cells.map((cell) => <td key={cell.level} className="ops-matrix-level"><MatrixCell cell={cell} /></td>)}
-              <td className="master-actions"><button type="button" className="button button-secondary" onClick={() => actions.setEditing(byId.get(row.id))} aria-label={`Editar ${row.name}`}>Editar</button><button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(byId.get(row.id))} aria-label={`Eliminar ${row.name}`}>Eliminar</button></td></tr>)}</tbody>
+              <td className="master-actions"><button type="button" className="button button-secondary" onClick={() => actions.setEditing(byId.get(row.id))} aria-label={`${access.canEdit ? 'Editar' : 'Ver'} ${row.name}`}>{access.canEdit ? 'Editar' : 'Ver'}</button>{access.canDelete && <button type="button" className="button button-secondary button-danger" onClick={() => actions.remove(byId.get(row.id))} aria-label={`Eliminar ${row.name}`}>Eliminar</button>}</td></tr>)}</tbody>
           </table>}
       {!collection.loading && !collection.error && rows.length === 0 && <p className="empty-state">{query.trim() ? 'No hay actividades que coincidan con la búsqueda.' : 'El catálogo de actividades está vacío.'}</p>}
     </div>
@@ -685,6 +698,7 @@ function performanceStatusSummary(group) {
 
 /** Group detail: every objective of one person and year, including its notes and actions. */
 function PerformanceGroupDialog({ group, reviewActions, collection, updatingId, setStatus, onClose }) {
+  const access = useModuleAccess();
   return <DetailsDialog eyebrow={EYEBROW} title={`${group.talentName} · ${group.year}`} onClose={onClose} rows={[
     { label: 'Talento', value: group.talentName },
     { label: 'Año', value: group.year },
@@ -697,13 +711,13 @@ function PerformanceGroupDialog({ group, reviewActions, collection, updatingId, 
         <div className="performance-objective-heading">
           <strong>{objective.objective}</strong>
           <span className="performance-objective-controls action-button-group">
-            <button type="button" className="inline-link" onClick={() => reviewActions.setEditing(objective)}>Editar</button>
-            <button type="button" className="inline-link comment-delete" onClick={() => reviewActions.remove(objective)}>Eliminar</button>
+            {access.canEdit && <button type="button" className="inline-link" onClick={() => reviewActions.setEditing(objective)}>Editar</button>}
+            {access.canDelete && <button type="button" className="inline-link comment-delete" onClick={() => reviewActions.remove(objective)}>Eliminar</button>}
           </span>
         </div>
         <span className="ops-status-cell">
           <span className={`status-pill ${STATUS_TONES[objective.status] || 'gray'}`} aria-hidden="true">{objective.status}</span>
-          <select className="ops-status-select" value={objective.status} disabled={updatingId === objective.id} onChange={(event) => setStatus(objective, event.target.value)} aria-label={`Estado de «${objective.objective}»`}>
+          <select className="ops-status-select" value={objective.status} disabled={!access.canEdit || updatingId === objective.id} onChange={(event) => setStatus(objective, event.target.value)} aria-label={`Estado de «${objective.objective}»`}>
             {PERFORMANCE_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
         </span>

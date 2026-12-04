@@ -11,6 +11,7 @@ import { createOperationRecord, deleteOperationRecord, getOperationRecordLinks, 
 import { AMOUNT_CURRENCY, formatAmountInput } from './money.js';
 import { isOpenActionRecord, toLocalIsoDate } from './calendar.js';
 import { expiryCountdown } from './expiry.js';
+import { useModuleAccess } from './PermissionsContext.jsx';
 
 /**
  * Building blocks shared by the "People" and "Proyectos" pages: accessible tabs, a table panel
@@ -77,9 +78,15 @@ export function SearchBox({ value, onChange, label, placeholder = 'Buscar…' })
  * Table panel: title, description, record count, search box, optional create button, notices and
  * the sortable/draggable DataTable with "Editar" / "Eliminar" actions.
  */
-export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate, onEdit, onDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder = null, countLabel = null, toolbarActions = null, children }) {
+export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate: requestedCreate, onEdit, onDelete: requestedDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder: requestedReorder = null, countLabel = null, toolbarActions = null, children }) {
+  // The profile of the enclosing ModuleScope decides what can be created, edited or deleted.
+  // Without "Crear/Editar" the edit button opens the same dialog read-only ("Ver").
+  const access = useModuleAccess();
+  const onCreate = access.canEdit ? requestedCreate : null;
+  const onDelete = access.canDelete ? requestedDelete : null;
+  const rowReorder = access.canEdit ? requestedReorder : null;
   const actions = onEdit || onDelete || onDetails
-    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>Editar</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
+    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>{access.canEdit ? 'Editar' : 'Ver'}</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
     : null;
   return <section className="secondary-panel">
     <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><span className="record-count">{countLabel ?? (rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`)}</span></div>
@@ -107,7 +114,13 @@ export function RecordPanel({ title, description, tableId, columns, rows, totalC
  * "Exportar" button with a dropdown menu of `options` ({ id, label, onSelect }). Closes on outside
  * click, Escape (returning focus to the button) or after choosing; arrow keys move between items.
  */
-export function ExportMenu({ options, disabled = false, label = 'Exportar' }) {
+export function ExportMenu(props) {
+  // Hidden for profiles without "Exportar" on the enclosing module.
+  const access = useModuleAccess();
+  return access.canExport ? <ExportMenuButton {...props} /> : null;
+}
+
+function ExportMenuButton({ options, disabled = false, label = 'Exportar' }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
   const buttonRef = useRef(null);
@@ -212,6 +225,8 @@ function MultiCheckField({ legend, options, selected, onChange, form, field, hin
  * Optional `children` render below the fields (for reusable notes/actions panels).
  */
 export function RecordDialog({ eyebrow, title, fields, initialValues, validate, formFields, toPayload = (values) => values, onSave, onClose, submitLabel = 'Guardar', className = '', children = null }) {
+  // Without "Crear/Editar" on the enclosing module the record opens read-only.
+  const readOnly = !useModuleAccess().canEdit;
   const [values, setValues] = useState(initialValues);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -281,7 +296,8 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
   };
   return <ResizableDialog kind="record-form" ref={dialogRef} className={`opportunity-dialog compact-dialog${className ? ` ${className}` : ''}`} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
-      <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
+      <div className="dialog-heading"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2>{readOnly && <p className="read-only-note">Solo lectura: tu perfil no permite modificar este registro.</p>}</div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
+      <fieldset className="dialog-fieldset" disabled={readOnly}>
       <div className="form-grid">
         {fields.filter((field) => !field.visible || field.visible(values)).map((field) => {
           if (field.type === 'checklist') return <ChecklistField key={field.id} legend={field.label} options={field.options || []} selected={values[field.id] || []} onChange={(next) => setValue(field, next)} form={fieldErrors} field={field.id} />;
@@ -299,9 +315,10 @@ export function RecordDialog({ eyebrow, title, fields, initialValues, validate, 
           return <FormField key={field.id} form={fieldErrors} field={field.id} label={field.label} required={field.required} className={field.wide ? 'wide' : ''}>{renderControl(field)}{field.hint && <span className="field-hint">{field.hint}</span>}</FormField>;
         })}
       </div>
+      </fieldset>
       {children}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{submitLabel}</button></div>
+      <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose}>{readOnly ? 'Cerrar' : 'Cancelar'}</button>{!readOnly && <button className="button button-primary" type="submit" disabled={saving}>{submitLabel}</button>}</div>
     </form>
   </ResizableDialog>;
 }

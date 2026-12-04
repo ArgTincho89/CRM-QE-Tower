@@ -18,7 +18,7 @@ describe('sidebar navigation', () => {
     assert.equal(operations.items.find((item) => item.id === 'crossSelling').label, 'Cross-selling');
     const account = NAV_GROUPS.at(-1);
     assert.equal(account.id, 'account');
-    assert.deepEqual(account.items.map((item) => [item.id, item.label]), [['settings', 'Configuración']]);
+    assert.deepEqual(account.items.map((item) => [item.id, item.label]), [['users', 'Usuarios y perfiles'], ['settings', 'Configuración']]);
   });
 
   test('master data is a single "Datos Maestros" entry after the operational sections', () => {
@@ -28,7 +28,7 @@ describe('sidebar navigation', () => {
 
   test('every page id is reachable exactly once, from the menu or the Recursos list', () => {
     const menuIds = NAV_ITEMS.map((item) => item.id);
-    const expectedPages = ['home', 'pipeline', 'initiatives', 'proposals', 'agreements', 'calendar', 'crossSelling', 'analytics', 'settings', 'masterData', 'talents', 'projects', 'resources', 'resource-quality-gates', 'resource-normativa-calidad', 'resource-agentic-quality-engineering'];
+    const expectedPages = ['home', 'pipeline', 'initiatives', 'proposals', 'agreements', 'calendar', 'crossSelling', 'analytics', 'settings', 'users', 'masterData', 'talents', 'projects', 'resources', 'resource-quality-gates', 'resource-normativa-calidad', 'resource-agentic-quality-engineering'];
     assert.equal(new Set(menuIds).size, menuIds.length);
     const pageIds = PAGE_ITEMS.map((item) => item.id);
     assert.equal(new Set(pageIds).size, pageIds.length);

@@ -7,6 +7,8 @@ import {
 import { MILESTONE_ENTITY_PATHS, isScheduledPendingAction } from './recordActions.js';
 import { getActionEditPayload, getMilestoneEditPayload, updateIfChanged } from './recordEdits.js';
 import { toLocalIsoDate } from './calendar.js';
+import { useModuleAccess } from './PermissionsContext.jsx';
+import { moduleForRecordType } from './permissions.js';
 
 /** Notes, actions, and milestones (opportunities and delivery projects) for one persisted CRM record. */
 export default function RecordActions({ type, id, onNextActionDateChange, onScheduledChange, onMilestonesChange, onMutation, onNotice }) {
@@ -29,6 +31,9 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
   const [editMilestoneTitleError, setEditMilestoneTitleError] = useState('');
   const today = toLocalIsoDate(new Date());
   const supportsMilestones = Boolean(MILESTONE_ENTITY_PATHS[type]);
+  // Notes, actions and milestones are part of the record: changing them needs "Crear/Editar";
+  // commenting an action only needs "Ver".
+  const { canEdit } = useModuleAccess(moduleForRecordType(type));
 
   // Milestones are announced only after a successful load, so legacy saved values stay visible
   // until the real list is known.
@@ -211,29 +216,29 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
           {item.milestoneTitle && <small>Hito: {item.milestoneTitle}</small>}
           {(item.comments || []).length > 0 && <ul className="action-comments">{item.comments.map((comment) => <li key={comment.id}><span>{comment.text}</span><small>{comment.userName} · {new Date(comment.createdAt).toLocaleString('es-ES')}</small></li>)}</ul>}
           {item.kind === 'action' && <div className="comment-entry"><input aria-label={`Comentario para ${item.text}`} value={commentTexts[item.id] || ''} onChange={(event) => setCommentTexts((current) => ({ ...current, [item.id]: event.target.value }))} onKeyDown={(event) => handleEnter(event, () => addComment(item))} placeholder="Añade un comentario" maxLength="500" /><button type="button" className="button button-secondary" onClick={() => addComment(item)}>Comentar</button></div>}
-          <div className="action-item-controls"><button type="button" className="inline-link" onClick={() => { setEditTextError(''); setEditing({ id: item.id, kind: item.kind, text: item.text, dueDate: item.dueDate || '', status: item.status, milestoneId: item.milestoneId || '' }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => remove(item)}>Eliminar</button></div>
+          {canEdit && <div className="action-item-controls"><button type="button" className="inline-link" onClick={() => { setEditTextError(''); setEditing({ id: item.id, kind: item.kind, text: item.text, dueDate: item.dueDate || '', status: item.status, milestoneId: item.milestoneId || '' }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => remove(item)}>Eliminar</button></div>}
         </>}
       </div>
-      {!isEditing && item.kind === 'action' && <button type="button" className="button button-secondary action-toggle" onClick={() => void toggle(item)}>{item.status === 'completed' ? 'Reabrir' : 'Completar'}</button>}
+      {canEdit && !isEditing && item.kind === 'action' && <button type="button" className="button button-secondary action-toggle" onClick={() => void toggle(item)}>{item.status === 'completed' ? 'Reabrir' : 'Completar'}</button>}
     </li>;
   };
 
   return <section className="record-actions">
     <h3>Notas y acciones</h3>
     {supportsMilestones && <section className="action-group opportunity-milestones"><h4>Hitos</h4>
-      <div className="action-entry action-entry-dated"><input value={newMilestone.title} aria-invalid={milestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setMilestoneTitleError(''); setNewMilestone((current) => ({ ...current, title: event.target.value })); }} placeholder="Nombre del hito" maxLength="200" /><label className="action-entry-date">Fecha<input type="date" value={newMilestone.dueDate} onChange={(event) => setNewMilestone((current) => ({ ...current, dueDate: event.target.value }))} /></label><button type="button" className="button button-secondary" onClick={() => void addMilestone()}>Agregar hito</button></div>
+      {canEdit && <div className="action-entry action-entry-dated"><input value={newMilestone.title} aria-invalid={milestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setMilestoneTitleError(''); setNewMilestone((current) => ({ ...current, title: event.target.value })); }} placeholder="Nombre del hito" maxLength="200" /><label className="action-entry-date">Fecha<input type="date" value={newMilestone.dueDate} onChange={(event) => setNewMilestone((current) => ({ ...current, dueDate: event.target.value }))} /></label><button type="button" className="button button-secondary" onClick={() => void addMilestone()}>Agregar hito</button></div>}
       {milestoneTitleError && <span className="field-error">{milestoneTitleError}</span>}
-      {milestones.length > 0 && <ul className="action-list">{milestones.map((milestone) => <li key={milestone.id}><div className="action-content">{editingMilestone?.id === milestone.id ? <div className="action-edit-form"><input value={editingMilestone.title} aria-invalid={editMilestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setEditMilestoneTitleError(''); setEditingMilestone((current) => ({ ...current, title: event.target.value })); }} /><input type="date" value={editingMilestone.dueDate} onChange={(event) => setEditingMilestone((current) => ({ ...current, dueDate: event.target.value }))} />{editMilestoneTitleError && <span className="field-error">{editMilestoneTitleError}</span>}<button type="button" className="button button-primary" onClick={() => void saveMilestone()}>Guardar</button><button type="button" className="button button-secondary" onClick={() => setEditingMilestone(null)}>Cancelar</button></div> : <><strong>{milestone.title}</strong><small>{milestone.dueDate || 'Sin fecha'}</small><div className="action-item-controls"><button type="button" className="inline-link" onClick={() => { setEditMilestoneTitleError(''); setEditingMilestone({ ...milestone }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeMilestone(milestone)}>Eliminar</button></div></>}</div></li>)}</ul>}
+      {milestones.length > 0 && <ul className="action-list">{milestones.map((milestone) => <li key={milestone.id}><div className="action-content">{editingMilestone?.id === milestone.id ? <div className="action-edit-form"><input value={editingMilestone.title} aria-invalid={editMilestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setEditMilestoneTitleError(''); setEditingMilestone((current) => ({ ...current, title: event.target.value })); }} /><input type="date" value={editingMilestone.dueDate} onChange={(event) => setEditingMilestone((current) => ({ ...current, dueDate: event.target.value }))} />{editMilestoneTitleError && <span className="field-error">{editMilestoneTitleError}</span>}<button type="button" className="button button-primary" onClick={() => void saveMilestone()}>Guardar</button><button type="button" className="button button-secondary" onClick={() => setEditingMilestone(null)}>Cancelar</button></div> : <><strong>{milestone.title}</strong><small>{milestone.dueDate || 'Sin fecha'}</small>{canEdit && <div className="action-item-controls"><button type="button" className="inline-link" onClick={() => { setEditMilestoneTitleError(''); setEditingMilestone({ ...milestone }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeMilestone(milestone)}>Eliminar</button></div>}</>}</div></li>)}</ul>}
       {milestones.length === 0 && <p className="empty-actions">Todavía no hay hitos.</p>}
     </section>}
-    <div className={`action-entry${kind === 'action' ? ' action-entry-dated' : ''}`}>
+    {canEdit && <div className={`action-entry${kind === 'action' ? ' action-entry-dated' : ''}`}>
       <select aria-label="Tipo de registro" value={kind} onChange={(event) => setKind(event.target.value)}><option value="action">Acción</option><option value="note">Nota</option></select>
       <input value={text} aria-invalid={actionTextError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setActionTextError(''); setText(event.target.value); }} onKeyDown={(event) => handleEnter(event, add)} placeholder={kind === 'note' ? 'Escribe una nota' : 'Añade una acción'} maxLength="500" />
       {actionTextError && <span className="field-error">{actionTextError}</span>}
       {kind === 'action' && <label className="action-entry-date">Fecha<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>}
       {kind === 'action' && supportsMilestones && <label className="action-entry-date">Hito<select value={milestoneId} onChange={(event) => setMilestoneId(event.target.value)}><option value="">Sin hito</option>{milestoneOptions}</select></label>}
       <button className="button button-secondary" type="button" onClick={() => void add()}>Añadir</button>
-    </div>
+    </div>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <section className="action-group"><h4>Pendientes</h4>{pending.length ? <ul className="action-list">{pending.map(renderItem)}</ul> : <p className="empty-actions">No hay acciones pendientes.</p>}</section>
     <section className="action-group"><h4>Completadas</h4>{done.length ? <ul className="action-list">{done.map(renderItem)}</ul> : <p className="empty-actions">No hay acciones completadas.</p>}</section>

@@ -3,6 +3,7 @@ import net from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import { migrateResolutionDate } from './db.js';
 import { startTestServer } from './testing.js';
+import { ADMIN_PROFILE_ID, fullPermissions } from '../src/permissions.js';
 
 const OPPORTUNITY_PAYLOAD = {
   title: 'Modernización de la plataforma de datos',
@@ -157,6 +158,9 @@ describe('CRM API', () => {
         email: 'owner@example.com',
         name: 'Owner One',
         role: 'admin',
+        profile: { id: ADMIN_PROFILE_ID, name: 'Administrador' },
+        permissions: fullPermissions(),
+        mustChangePassword: false,
       });
       assert.match(first.setCookie, /^crm_session=/);
       assert.match(first.setCookie, /; HttpOnly/);
@@ -350,6 +354,9 @@ describe('CRM API', () => {
       email: 'ada@example.com',
       name: 'Ada Lovelace',
       role: 'admin',
+      profile: { id: ADMIN_PROFILE_ID, name: 'Administrador' },
+      permissions: fullPermissions(),
+      mustChangePassword: false,
     });
 
     const me = await app.json('GET', '/api/me', { cookie: response.cookie });

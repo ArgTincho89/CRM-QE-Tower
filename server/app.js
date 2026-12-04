@@ -16,7 +16,11 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   verifyLoginPassword,
+  loadAccountUser,
 } from './auth.js';
+import { assertAccess, assertPasswordChangeNotPending, forbiddenError, resolveRouteAccess } from './authorization.js';
+import { changeOwnPassword, routeAdminApi } from './adminApi.js';
+import { ADMIN_PROFILE_ID, MEMBER_PROFILE_ID, hasPermission, moduleForRecordType } from '../src/permissions.js';
 import { withTransaction } from './db.js';
 import { buildMonthlyReport, buildYearAggregates, currentPeriod, ensureMonthlyReports, getMonthlyReport, isValidPeriod, listMonthlyReports, loadReportDataset } from './reports.js';
 import { AGREEMENT_ID_PREFIX, IdSpaceExhaustedError, INITIATIVE_ID_PREFIX, nextPrefixedId, OPPORTUNITY_ID_PREFIX } from './ids.js';
@@ -336,8 +340,17 @@ function isUniqueViolation(error) {
   return error?.errcode === 2067 || /UNIQUE constraint failed/.test(error?.message ?? '');
 }
 
-function publicUser(row) {
-  return { id: row.id, email: row.email, name: row.name, role: row.role };
+/** Account payload of /api/me, login and register: identity, profile and effective permissions. */
+function publicUser(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    profile: { id: user.profileId, name: user.profileName },
+    permissions: user.permissions,
+    mustChangePassword: Boolean(user.mustChangePassword),
+  };
 }
 
 function safeParseJson(raw, fallback) {
@@ -1010,9 +1023,12 @@ function getClientIp(req, config) {
   return req.socket?.remoteAddress ?? 'unknown';
 }
 
+/** The authenticated user, resolved once per request by handleApi (401 when there is none). */
 function requireUser(ctx, req) {
+  if (req.authUser) return req.authUser;
   const user = getSessionUser(req, ctx, ctx.now());
   if (!user) throw unauthorizedError();
+  req.authUser = user;
   return user;
 }
 
@@ -1102,11 +1118,15 @@ async function register(ctx, req, res) {
   try {
     role = withTransaction(db, () => {
       const countRow = db.prepare('SELECT COUNT(*) AS count FROM users').get();
+      // The very first account administers the installation; invited users join as "Miembro".
       const assignedRole = Number(countRow.count) === 0 ? 'admin' : 'member';
+      const profileId = assignedRole === 'admin' ? ADMIN_PROFILE_ID : MEMBER_PROFILE_ID;
       db.prepare(
-        `INSERT INTO users (id, email, name, password_hash, role, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(userId, email, name, passwordHash, assignedRole, createdAt);
+        `INSERT INTO users (id, email, name, password_hash, role, created_at, profile_id, active, must_change_password, updated_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+      ).run(userId, email, name, passwordHash, assignedRole, createdAt, profileId, createdAt, createdAt);
+      db.prepare('INSERT INTO entity_events (entity_type, entity_id, user_id, user_name, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run('user', userId, userId, name, 'registered', JSON.stringify({ name, email, profileId }), createdAt);
       return assignedRole;
     });
   } catch (error) {
@@ -1118,7 +1138,7 @@ async function register(ctx, req, res) {
 
   const { token } = createSession(db, userId, ctx.now());
   setSessionCookie(ctx, res, token);
-  sendJson(res, 201, { user: { id: userId, email, name, role } });
+  sendJson(res, 201, { user: publicUser(loadAccountUser(db, userId) ?? { id: userId, email, name, role }) });
 }
 
 async function login(ctx, req, res) {
@@ -1142,7 +1162,7 @@ async function login(ctx, req, res) {
   }
 
   const row = ctx.db
-    .prepare('SELECT id, email, name, role, password_hash FROM users WHERE email = ?')
+    .prepare('SELECT id, email, name, role, password_hash, active FROM users WHERE email = ?')
     .get(email);
 
   // A dummy scrypt run happens for unknown emails, so timing does not leak existence.
@@ -1154,9 +1174,14 @@ async function login(ctx, req, res) {
   }
 
   ctx.throttle.clear(throttleKey);
+  // Checked after the password, so the answer never reveals whether a disabled account exists.
+  if (Number(row.active) !== 1) {
+    throw new HttpError(403, 'account_disabled', 'La cuenta está desactivada. Contacta con un administrador.');
+  }
   const { token } = createSession(ctx.db, row.id, ctx.now());
+  ctx.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(ctx.now().toISOString(), row.id);
   setSessionCookie(ctx, res, token);
-  sendJson(res, 200, { user: publicUser(row) });
+  sendJson(res, 200, { user: publicUser(loadAccountUser(ctx.db, row.id)) });
 }
 
 function logout(ctx, req, res) {
@@ -1168,7 +1193,7 @@ function logout(ctx, req, res) {
 
 function me(ctx, req, res) {
   const user = requireUser(ctx, req);
-  sendJson(res, 200, { user });
+  sendJson(res, 200, { user: publicUser(user) });
 }
 
 function sessionActivity(ctx, req, res) {
@@ -2342,10 +2367,12 @@ function parseActionDueDate(value) {
 
 /** Dated actions, pending or completed, across every record, for the calendar. */
 function listScheduledActions(ctx, req, res) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
+  // Only actions of records whose module the user can view (Inicio and Calendario share this feed).
   const rows = ctx.db.prepare(`${MILESTONE_ACTION_SELECT}
     WHERE record_actions.kind = 'action' AND record_actions.due_date <> ''
-    ORDER BY record_actions.due_date, record_actions.created_at, record_actions.id`).all();
+    ORDER BY record_actions.due_date, record_actions.created_at, record_actions.id`).all()
+    .filter((row) => hasPermission(user.permissions, moduleForRecordType(row.entity_type), 'view'));
   sendJson(res, 200, { actions: rows.map((row) => ({ ...mapRecordAction(row), entityType: row.entity_type, entityId: row.entity_id })) });
 }
 
@@ -2892,6 +2919,25 @@ async function handleApi(ctx, req, res, pathname, query) {
   // CSRF guard runs before any handler, including the auth routes.
   assertSameOrigin(req);
 
+  // Authorization of every route: a session (401), no pending forced password change, and the
+  // module permission the route needs (403). See server/authorization.js.
+  const access = resolveRouteAccess(ctx.db, req.method, pathname);
+  if (!access.public && !access.unknown) {
+    const user = requireUser(ctx, req);
+    assertPasswordChangeNotPending(user, pathname);
+    assertAccess(user, access);
+  }
+
+  if (pathname === '/api/me/password') {
+    if (req.method !== 'POST') return rejectMethod(res, 'POST');
+    return changeOwnPassword(ctx, req, res, requireUser(ctx, req));
+  }
+
+  if (pathname.startsWith('/api/admin/')) {
+    const admin = routeAdminApi(ctx, req, res, pathname, requireUser(ctx, req));
+    if (admin) return admin;
+  }
+
   if (pathname === '/api/health') {
     if (req.method !== 'GET') return rejectMethod(res, 'GET');
     return health(ctx, res);
@@ -3175,7 +3221,13 @@ export function createServer(deps = {}) {
       : pathname.startsWith(RESOURCES_PREFIX)
         ? serveResource(req, res, pathname, {
           resourcesDir: config.resourcesDir,
-          isAuthenticated: () => getSessionUser(req, ctx, ctx.now()) !== null,
+          isAuthenticated: () => {
+            const user = getSessionUser(req, ctx, ctx.now());
+            if (!user) return false;
+            // "Recursos" is a module: a signed-in user without it gets 403, not the document.
+            if (user.mustChangePassword || !hasPermission(user.permissions, 'resources', 'view')) throw forbiddenError('No tienes permiso para consultar los recursos.');
+            return true;
+          },
         })
       : (req.method === 'GET' || req.method === 'HEAD'
         ? serveStatic(req, res, pathname, { distDir: config.distDir })

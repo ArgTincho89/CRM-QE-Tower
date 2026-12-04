@@ -1155,3 +1155,21 @@ a.button { text-decoration: none; }
 .report-detail-table { font-size: 12px; }
 .client-links { white-space: nowrap; color: #33445c; font-size: 13px; }
 .client-links-empty { color: #97a1af; }
+
+/* Usuarios y perfiles: read-only dialogs, unauthorized page and the permission matrix. */
+.dialog-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.read-only-note { margin: 0 24px 12px; padding: 8px 12px; border: 1px solid #f1dcb9; border-radius: 6px; background: #fff8ec; color: #8a5a00; font-size: 13px; line-height: 1.5; }
+.dialog-heading .read-only-note { margin: 8px 0 0; }
+.unauthorized-page { max-width: 680px; display: flex; align-items: flex-start; gap: 15px; padding: 22px; border: 1px solid #e8edf2; border-radius: 8px; background: white; }
+.unauthorized-page h2 { margin: 2px 0 7px; color: #354258; font: 700 16px 'Manrope', sans-serif; }
+.unauthorized-page p { margin: 0 0 14px; color: #7f8b9c; font-size: 14px; line-height: 1.6; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.profile-dialog { width: min(calc(100% - 36px), 760px); }
+.permission-matrix-fieldset { min-width: 0; margin: 4px 24px 12px; padding: 0; border: 0; }
+.permission-matrix-fieldset legend { margin-bottom: 4px; padding: 0; color: #354258; font-weight: 700; font-size: 14px; }
+.permission-matrix th[scope="row"] { font-weight: 600; text-align: left; }
+.permission-matrix .permission-cell { width: 1%; text-align: center; white-space: nowrap; }
+.permission-matrix input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }
+.permission-matrix-fieldset:disabled input[type="checkbox"] { cursor: not-allowed; }
+.permission-na { color: #b3bcc8; }
+.password-change-form .form-grid { margin-top: 4px; }

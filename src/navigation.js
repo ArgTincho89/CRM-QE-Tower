@@ -32,11 +32,13 @@ export const NAV_GROUPS = [
       { id: 'resources', label: 'Recursos', icon: 'book' },
     ],
   },
-  // The account page sits at the bottom of the menu, after every work section.
+  // The administration and account pages sit at the bottom of the menu, after every work section.
+  // "Usuarios y perfiles" is only listed for profiles with that permission (src/permissions.js).
   {
     id: 'account',
     label: '',
     items: [
+      { id: 'users', label: 'Usuarios y perfiles', icon: 'shield' },
       { id: 'settings', label: 'Configuración', icon: 'settings' },
     ],
   },

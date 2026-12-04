@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { parseCookies, serializeCookie } from './http.js';
+import { ADMIN_PROFILE_ID, fullPermissions, noPermissions, normalizePermissions } from '../src/permissions.js';
 
 const scryptAsync = promisify(scrypt);
 
@@ -211,7 +212,9 @@ export function destroySession(db, token) {
  * Expired rows for the presented token are deleted lazily, and a valid session is
  * extended only by refreshSession after an explicit client activity signal.
  *
- * Returns `{ id, email, name, role }` — never the password hash.
+ * Returns `{ id, email, name, role, profileId, profileName, permissions, mustChangePassword }` —
+ * never the password hash. The profile is read on every request, so permission changes apply on
+ * the next request. A deactivated account has its session deleted and resolves to null.
  */
 export function getSessionUser(req, { db, config }, now = new Date()) {
   const token = readSessionToken(req, config.sessionSecret);
@@ -220,13 +223,19 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
   const tokenHash = hashSessionToken(token);
   const row = db
     .prepare(
-      `SELECT s.expires_at, s.last_activity_at, s.created_at, u.id, u.email, u.name, u.role
+      `SELECT s.expires_at, s.last_activity_at, s.created_at, u.id, u.email, u.name, u.role,
+              u.active, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions
          FROM sessions s
          JOIN users u ON u.id = s.user_id
+         LEFT JOIN profiles p ON p.id = u.profile_id
         WHERE s.token_hash = ?`,
     )
     .get(tokenHash);
   if (!row) return null;
+  if (Number(row.active) !== 1) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    return null;
+  }
 
   const nowMs = now.getTime();
   const expiresMs = Date.parse(row.expires_at);
@@ -244,9 +253,59 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
     );
   }
 
-  const user = { id: row.id, email: row.email, name: row.name, role: row.role };
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    profileId: row.profile_id || '',
+    profileName: row.profile_name || '',
+    permissions: effectivePermissions(row.profile_id, row.profile_permissions),
+    mustChangePassword: Number(row.must_change_password) === 1,
+  };
+}
 
-  return user;
+/**
+ * Permissions a profile grants. Administrador always has every permission (including modules added
+ * later); any other profile has its stored, normalized JSON; a missing profile grants nothing.
+ */
+export function effectivePermissions(profileId, rawPermissions) {
+  if (!profileId) return noPermissions();
+  if (profileId === ADMIN_PROFILE_ID) return fullPermissions();
+  let parsed = {};
+  try {
+    parsed = JSON.parse(rawPermissions || '{}');
+  } catch {
+    parsed = {};
+  }
+  return normalizePermissions(parsed);
+}
+
+/** The account of `userId` in the same shape as getSessionUser, or null when it does not exist. */
+export function loadAccountUser(db, userId) {
+  const row = db.prepare(
+    `SELECT u.id, u.email, u.name, u.role, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions
+       FROM users u LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = ?`,
+  ).get(userId);
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    profileId: row.profile_id || '',
+    profileName: row.profile_name || '',
+    permissions: effectivePermissions(row.profile_id, row.profile_permissions),
+    mustChangePassword: Number(row.must_change_password) === 1,
+  };
+}
+
+/** Deletes every session of a user (deactivation, password reset), optionally keeping one token. */
+export function destroyUserSessions(db, userId, { exceptToken = null } = {}) {
+  if (exceptToken) {
+    return db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(userId, hashSessionToken(exceptToken)).changes;
+  }
+  return db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId).changes;
 }
 
 /**

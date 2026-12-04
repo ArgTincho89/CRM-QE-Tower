@@ -55,6 +55,17 @@ export const recordSessionActivity = () => request('/auth/activity', { method: '
 export const login = (body) => request('/auth/login', { method: 'POST', body });
 export const register = (body) => request('/auth/register', { method: 'POST', body });
 export const logout = () => request('/auth/logout', { method: 'POST' });
+// Own password: the current password is always required (also in the forced change after a reset).
+export const changeOwnPassword = (body) => request('/me/password', { method: 'POST', body });
+// "Usuarios y perfiles" (requires that module's permission).
+export const listAdminUsers = () => request('/admin/users');
+export const createAdminUser = (body) => request('/admin/users', { method: 'POST', body });
+export const updateAdminUser = (id, body) => request(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+export const resetAdminUserPassword = (id, body) => request(`/admin/users/${encodeURIComponent(id)}/reset-password`, { method: 'POST', body });
+export const listProfiles = () => request('/admin/profiles');
+export const createProfile = (body) => request('/admin/profiles', { method: 'POST', body });
+export const updateProfile = (id, body) => request(`/admin/profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+export const deleteProfile = (id) => request(`/admin/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const listOpportunities = () => request('/opportunities');
 export const listArchivedOpportunities = () => request('/opportunities?archived=1');
 export const createOpportunity = (body) => request('/opportunities', { method: 'POST', body });

@@ -19,6 +19,7 @@ import {
   SESSION_TTL_MS,
 } from './auth.js';
 import { createTempDatabase } from './testing.js';
+import { noPermissions } from '../src/permissions.js';
 
 const SECRET = 'unit-test-secret';
 
@@ -100,11 +101,16 @@ test('a signed session cookie resolves the user', () => {
     assert.equal(readSessionCookieValue(formatSessionCookieValue(token, SECRET), SECRET), token);
 
     const user = getSessionUser({ headers: { cookie: cookieHeader(token) } }, { db: temp.db, config });
+    // A user row without profile (inserted directly) is authenticated but grants nothing.
     assert.deepEqual(user, {
       id: userId,
       email: 'cookie@example.com',
       name: 'Cookie User',
       role: 'admin',
+      profileId: '',
+      profileName: '',
+      permissions: noPermissions(),
+      mustChangePassword: false,
     });
   } finally {
     temp.cleanup();

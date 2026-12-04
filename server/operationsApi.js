@@ -28,9 +28,12 @@ function serverDate(now) {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10);
 }
 
+/** The user already authenticated and authorized by handleApi (server/authorization.js). */
 function requireUser(ctx, req) {
+  if (req.authUser) return req.authUser;
   const user = getSessionUser(req, ctx, ctx.now());
   if (!user) throw new HttpError(401, 'unauthorized', 'La sesión no es válida o ha expirado.');
+  req.authUser = user;
   return user;
 }
 

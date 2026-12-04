@@ -110,8 +110,8 @@ test('schema migration preserves existing users and sessions', () => {
     CREATE TABLE opportunities (id TEXT PRIMARY KEY, title TEXT NOT NULL, account TEXT NOT NULL, amount TEXT NOT NULL, stage TEXT NOT NULL, tower TEXT NOT NULL, owner TEXT NOT NULL, due TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE initiatives (id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, client_id TEXT, tower_id TEXT, owner_id TEXT, bid_manager_id TEXT, amount TEXT NOT NULL, qa_percent REAL NOT NULL, status TEXT NOT NULL, closure_reason TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE talents (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    INSERT INTO users VALUES ('u-1','first@example.com','First User','hash','admin','2026-01-01');
-    INSERT INTO users VALUES ('u-2','second@example.com','Second User','hash','member','2026-01-01');
+    INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','first@example.com','First User','hash','admin','2026-01-01');
+    INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-2','second@example.com','Second User','hash','member','2026-01-01');
     INSERT INTO sessions VALUES ('token-1','u-1','2026-01-01','2027-01-01');
     INSERT INTO towers VALUES ('tower-legacy','Legacy Tower','active','2026-01-01','2026-01-01');
     INSERT INTO initiatives VALUES ('i-1','Legacy initiative','external',NULL,NULL,NULL,NULL,'0',0,'open','', '2026-01-01','2026-01-01');
@@ -385,7 +385,7 @@ test('workspace links are rebuilt to accept agreements, preserving rows, order a
   const original = new DatabaseSync(dbPath);
   original.exec(`
     CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at TEXT NOT NULL);
-    INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
+    INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
     CREATE TABLE workspace_links (
       id TEXT PRIMARY KEY,
       entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative')),
@@ -543,7 +543,7 @@ const SIX_DIGIT_REFERENCE_TABLES = [
 function createLegacyIdDatabase(dbPath, extraSql = '') {
   const db = openDatabase(dbPath);
   db.exec(`
-    INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
+    INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
     INSERT INTO clients (id, name, created_at, updated_at) VALUES ('c-1','Acme','2026-01-01','2026-01-01');
     INSERT INTO towers (id, name, created_at, updated_at) VALUES ('t-1','Data','2026-01-01','2026-01-01');
     INSERT INTO lobs (id, name, created_at, updated_at) VALUES ('l-1','Banca','2026-01-01','2026-01-01');
@@ -696,7 +696,7 @@ test('assigned_user_id columns and the notifications table are added idempotentl
   original.exec(`
     CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at TEXT NOT NULL);
     CREATE TABLE framework_agreements (id TEXT PRIMARY KEY, title TEXT NOT NULL, client_id TEXT, owner_id TEXT, end_date TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-    INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
+    INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
     INSERT INTO framework_agreements (id, title, created_at, updated_at) VALUES ('AM-000001','Legacy','2026-01-01','2026-01-01');
   `);
   original.close();
@@ -810,7 +810,7 @@ test('the entity_comments table and its index are created idempotently', () => {
     const userKey = db.prepare('PRAGMA foreign_key_list(entity_comments)').all().find((row) => row.from === 'user_id');
     assert.equal(userKey?.table, 'users');
     assert.equal(userKey?.on_delete, 'SET NULL');
-    db.exec("INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01')");
+    db.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01')");
     db.exec("INSERT INTO entity_comments (id,entity_type,entity_id,user_id,user_name,body,created_at,updated_at) VALUES ('c-1','agreement','AM-000001','u-1','Ada','Hola','x','x')");
     const row = db.prepare("SELECT mentions, edited FROM entity_comments WHERE id = 'c-1'").get();
     assert.deepEqual([row.mentions, row.edited], ['[]', 0]);
@@ -843,7 +843,7 @@ test('a legacy notifications table is rebuilt once to allow the mention kind, ke
         entity_type TEXT NOT NULL CHECK(entity_type IN ('opportunity','initiative','agreement')),
         entity_id TEXT NOT NULL, entity_title TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT
       );
-      INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
+      INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
       INSERT INTO notifications (id,user_id,actor_name,kind,entity_type,entity_id,entity_title,message,created_at,read_at) VALUES
         ('n-b','u-1','Bob','assignment','initiative','IN-000001','A','Bob te ha asignado la Iniciativa IN-000001: A','2026-01-01',NULL),
         ('n-a','u-1','Bob','assignment','agreement','AM-000001','B','Bob te ha asignado el Acuerdo Marco AM-000001: B','2026-01-01','2026-01-02');
@@ -886,7 +886,7 @@ test('a legacy record_actions table is rebuilt once to allow agreements and gain
         user_id TEXT REFERENCES users(id) ON DELETE SET NULL, user_name TEXT NOT NULL,
         created_at TEXT NOT NULL, completed_at TEXT
       );
-      INSERT INTO users VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
+      INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u-1','ada@example.com','Ada','hash','admin','2026-01-01');
       INSERT INTO record_actions (id,entity_type,entity_id,text,kind,status,user_id,user_name,created_at,completed_at) VALUES
         ('a-2','initiative','IN-000001','Segunda','action','completed','u-1','Ada','2026-01-02','2026-01-03'),
         ('a-1','opportunity','OP-000001','Primera','action','pending','u-1','Ada','2026-01-01',NULL);

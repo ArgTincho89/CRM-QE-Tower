@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.11.0 (según `package.json`) |
+| Versión documentada | 2.12.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -92,8 +92,10 @@ QE Operations Centre es una aplicación web de una sola página (React 19 + Vite
 | Email | Obligatorio, formato válido, máximo 254 caracteres. Se guarda en minúsculas |
 | Nombre | 1 a 80 caracteres |
 | Contraseña | 8 a 200 caracteres, con hash scrypt |
-| Primer usuario | Recibe el rol `admin` |
-| Resto de usuarios | Reciben el rol `member` |
+| Primer usuario | Recibe el perfil Administrador (rol técnico `admin`) |
+| Resto de usuarios registrados con código | Reciben el perfil Miembro (rol técnico `member`) |
+| Usuarios creados por un administrador | Desde «Usuarios y perfiles», con perfil y contraseña inicial. Deben cambiarla en su primer acceso |
+| Cuenta desactivada | No puede iniciar sesión: «La cuenta está desactivada. Contacta con un administrador.» (HTTP 403) |
 | Error de login | «Email o contraseña incorrectos.» |
 | Bloqueo por intentos | 5 fallos en 15 minutos por clave bloquean el acceso con HTTP 429 y el mensaje «Demasiados intentos fallidos. Vuelve a intentarlo en N segundos.» El contador es en memoria y propio de cada proceso |
 | Versión visible | En la pantalla de acceso y en el pie de la barra lateral (`vN`) |
@@ -108,24 +110,52 @@ QE Operations Centre es una aplicación web de una sola página (React 19 + Vite
 | Refresco de datos | Cada 20 s con la pestaña visible, y además al recuperar el foco o la visibilidad |
 | Protección CSRF | Las peticiones que modifican datos exigen el mismo origen (`assertSameOrigin`) |
 | Cierre | Botón «Cerrar sesión» en la barra superior |
+| Desactivación o restablecimiento | Desactivar una cuenta o restablecer su contraseña cierra de inmediato todas sus sesiones |
+| Cambio de contraseña pendiente | Mientras la cuenta tenga una contraseña temporal, solo puede cambiarla o cerrar sesión. El resto de la API responde 403 |
 
-### 3.3 Roles y permisos
+### 3.3 Perfiles y permisos
 
-| Rol | Etiqueta en Configuración | Permisos |
+Desde la versión 2.12.0 cada usuario tiene un **perfil de acceso** que define, por módulo, las acciones permitidas: **Ver**, **Crear/Editar**, **Eliminar** y **Exportar**. Crear/Editar, Eliminar y Exportar incluyen siempre Ver. Los perfiles se gestionan en «Usuarios y perfiles» (5.10).
+
+| Perfil de sistema | Permisos | Protección |
 |---|---|---|
-| `admin` | Administrador | Idénticos a los de Miembro |
-| `member` | Miembro | Idénticos a los de Administrador |
+| Administrador | Todos, en todos los módulos | No se puede eliminar, renombrar ni reducir. Debe existir siempre al menos un Administrador activo |
+| Miembro | Todos, excepto el módulo «Usuarios y perfiles» | No se puede eliminar ni renombrar. Sus permisos sí se pueden ajustar |
 
-La página Configuración indica que todos los usuarios autenticados tienen los mismos permisos. Las restricciones por usuario se limitan a:
+**Módulos de permisos**
 
-- Solo el autor puede editar o eliminar sus comentarios (HTTP 403 en otro caso).
-- Cada usuario ve y marca únicamente sus propias notificaciones.
+| Módulo | Secciones | Acciones disponibles |
+|---|---|---|
+| Oportunidades | Oportunidades (Kanban, Lista, Tabla) | Ver, Crear/Editar, Eliminar |
+| Iniciativas | Iniciativas y Cross-selling | Ver, Crear/Editar, Eliminar |
+| Acuerdos Marco | Acuerdos Marco | Ver, Crear/Editar, Eliminar |
+| Proyectos | Proyectos y Asignar NAQ | Ver, Crear/Editar, Eliminar |
+| Personas | Personas, Competencias, Catálogo de actividades, Asignaciones, Vacaciones | Ver, Crear/Editar, Eliminar |
+| Evaluación de desempeño | Personas > Evaluación de desempeño | Ver, Crear/Editar, Eliminar |
+| Formación | Personas > Formación | Ver, Crear/Editar, Eliminar, Exportar |
+| Calendario | Calendario | Ver |
+| Informes | Informes | Ver, Exportar |
+| Datos Maestros | Clientes, LoB, Towers, Responsables, Servicios y ejercicios | Ver, Crear/Editar, Eliminar |
+| Recursos | Recursos y documentos internos (`/resources/*`) | Ver |
+| Usuarios y perfiles | Usuarios y perfiles | Ver, Crear/Editar, Eliminar |
+| Configuración | Configuración | Ver |
+
+**Reglas de autorización**
+
+1. Se aplican en el **servidor**, en cada endpoint, con una única tabla de rutas. Sin permiso, la API responde **403** con un mensaje en español (por ejemplo, «No tienes permiso para consultar este módulo.»). Sin sesión sigue respondiendo 401.
+2. Los permisos se leen en cada petición: un cambio de perfil o de permisos se aplica en la siguiente petición, sin cerrar la sesión. La interfaz lo refleja en el siguiente refresco (20 s).
+3. La interfaz oculta las entradas de menú, pestañas y botones (Nuevo, Editar, Archivar, Eliminar, Exportar, arrastrar en Kanban) que el perfil no permite. Sin Crear/Editar, los formularios se abren en solo lectura. Abrir una sección sin permiso muestra «Acceso no autorizado».
+4. Archivar, restaurar, reordenar y las Notas y acciones o hitos de un registro requieren Crear/Editar de su módulo. Convertir una iniciativa en oportunidad requiere Crear/Editar en ambos módulos.
+5. Los comentarios requieren Ver del módulo del registro. Se mantiene que solo el autor edita o elimina sus comentarios, y cada usuario gestiona solo sus notificaciones.
+6. Inicio, notificaciones, `/api/me`, el directorio de usuarios (asignación y menciones) y la lectura de los catálogos de Datos Maestros están disponibles para cualquier usuario autenticado, porque alimentan los desplegables del resto de módulos. Modificarlos exige el permiso de Datos Maestros.
+7. El calendario solo incluye eventos de los módulos que el perfil puede ver.
+8. «Exportar» se controla en la interfaz: los archivos se generan en el navegador a partir de datos que el perfil ya puede ver.
 
 Los usuarios anónimos no acceden a la API, excepto `health`, `version`, `register` y `login`. Tampoco acceden a los recursos privados `/resources/*`.
 
 ### 3.4 Matriz de roles objetivo (RBAC)
 
-> **Estado: requisito pendiente.** Hoy todos los usuarios tienen los mismos permisos (3.3). Esta matriz define el modelo objetivo que resuelve RL-04 y RL-05 (sección 11). Los nombres de perfil son una propuesta a validar con el responsable del área.
+> **Estado: implementado parcialmente (2.12.0).** Ya existen perfiles configurables con permisos Ver, Crear/Editar, Eliminar y Exportar por módulo, aplicados en el servidor (3.3). Con ellos se pueden crear perfiles como los propuestos aquí. Queda pendiente el **filtrado por alcance** (sus towers, su equipo, propia) y la auditoría de accesos de RS-09. Los nombres de perfil son una propuesta a validar con el responsable del área.
 
 **Perfiles propuestos**
 
@@ -200,6 +230,8 @@ flowchart LR
     DM --> D4[Responsables]
     DM --> D5[Servicios]
     Recursos
+    Usuarios[Usuarios y perfiles] --> U1[Usuarios]
+    Usuarios --> U2[Perfiles]
     Config[Configuración]
   end
   Informes --> I1[Resumen actual]
@@ -221,7 +253,10 @@ flowchart LR
 | | Personas, Calendario, Informes | — |
 | — | Datos Maestros | — |
 | — | Recursos | — |
+| — | Usuarios y perfiles (solo con ese permiso) | — |
 | — | Configuración | — |
+
+Cada entrada solo aparece si el perfil tiene Ver en su módulo (3.3). Inicio está siempre disponible.
 
 ### 4.3 Barra superior
 
@@ -773,6 +808,46 @@ Ver el apartado 7 para fórmulas. Las pestañas son:
 - **Exportar:** cada pestaña tiene un botón «Exportar» con las opciones Excel y PDF. Sustituye al antiguo «Imprimir / PDF». El archivo incluye las cifras, los gráficos (como tablas), las tablas y los filtros seleccionados de la pestaña activa. Se llama `informe-<pestaña>-AAAA-MM-DD`. El PDF usa el diseño común descrito en 6.8. La pestaña Formación usa su propio «Exportar» (7.3).
 - **Errores de un informe:** si una pestaña o un periodo del informe mensual no se puede mostrar, aparece un aviso en su lugar. El resto de la aplicación sigue disponible.
 - **Snapshots antiguos:** un informe mensual guardado con un formato anterior (bloques que faltan, importes vacíos) se muestra con lo que contiene. Lo que falta aparece vacío o a 0.
+- **Permisos:** las pestañas por categoría solo aparecen si el perfil puede ver el módulo correspondiente; Servicios requiere Oportunidades o Proyectos. «Exportar» requiere el permiso Exportar de Informes.
+
+### 5.10 Usuarios y perfiles
+
+Entrada de menú situada justo antes de Configuración, visible solo con el permiso Ver del módulo «Usuarios y perfiles». Tiene dos pestañas.
+
+**Usuarios**
+
+- **Tabla:** Nombre, Email, Perfil, Estado (Activo / Inactivo, con aviso «Cambio de contraseña pendiente») y Último acceso. Acciones: Editar, Restablecer contraseña y Activar / Desactivar.
+- **«+ Nuevo usuario»:** Nombre, Email, Perfil y Contraseña inicial (mínimo 8 caracteres). El usuario debe cambiarla en su primer acceso.
+- **Restablecer contraseña:** fija una contraseña temporal, cierra las sesiones del usuario y le obliga a cambiarla al entrar.
+- **Desactivar:** pide confirmación, impide el inicio de sesión y cierra sus sesiones de inmediato. Reactivar devuelve el acceso con la misma contraseña.
+
+**Perfiles**
+
+- **Tabla:** Nombre, Descripción, N.º usuarios y Sistema. Acciones: Editar (o Ver) y Eliminar.
+- **«+ Nuevo perfil» / Editar:** Nombre (único, sin distinguir mayúsculas), Descripción y matriz de permisos con una fila por módulo y las columnas Ver, Crear/Editar, Eliminar y Exportar. Las acciones que no aplican al módulo no tienen casilla. Marcar cualquier acción marca Ver; desmarcar Ver vacía la fila.
+- El perfil Administrador se muestra en solo lectura.
+
+**Reglas de bloqueo (servidor)**
+
+| Regla | Mensaje o efecto |
+|---|---|
+| El perfil Administrador no se puede eliminar, renombrar ni reducir | 409 «perfil de sistema protegido» |
+| Debe quedar al menos un Administrador activo | No se puede desactivar ni cambiar de perfil al último |
+| Nadie puede desactivarse a sí mismo ni quitarse el acceso a «Usuarios y perfiles» | 409 |
+| Un perfil con usuarios asignados no se puede eliminar | 409 que indica cuántos usuarios tiene |
+| Los perfiles de sistema (Administrador y Miembro) no se pueden eliminar ni renombrar | 409 |
+| Solo un Administrador puede asignar o retirar el perfil Administrador, gestionar o restablecer a otro Administrador, o modificar ese perfil | 403 |
+| La propia contraseña no se restablece desde aquí | Se usa «Cambiar contraseña» en Configuración |
+
+**Cambiar contraseña (Configuración)**
+
+- Pide la contraseña actual, la nueva (mínimo 8 caracteres, distinta de la actual) y su confirmación. Los intentos fallidos se limitan como el inicio de sesión.
+- Al cambiarla se cierran las demás sesiones del usuario; la actual sigue abierta.
+- La misma pantalla, a pantalla completa, aparece tras crear la cuenta o restablecer la contraseña, y no deja usar la aplicación hasta completarla.
+
+**Auditoría:** las altas, cambios, activaciones, desactivaciones, restablecimientos y cambios de contraseña de usuarios, y las altas, cambios (con los permisos añadidos y retirados) y bajas de perfiles quedan en el historial de eventos (`entity_events`), sin contraseñas ni hashes.
+
+**Migración (2.12.0):** al arrancar, la base de datos crea los perfiles Administrador y Miembro, asigna Administrador a los usuarios con rol `admin` y Miembro al resto. Si no hubiera ningún Administrador activo, se promueve al usuario activo más antiguo. La migración es aditiva e idempotente.
 
 ---
 
@@ -997,7 +1072,13 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 | POST | /api/auth/login | Inicio de sesión |
 | POST | /api/auth/logout | Cierre de sesión |
 | POST | /api/auth/activity | Renovar la sesión deslizante |
-| GET | /api/me | Usuario actual |
+| GET | /api/me | Usuario actual, con perfil, permisos efectivos y si debe cambiar la contraseña |
+| POST | /api/me/password | Cambiar la propia contraseña (exige la actual) |
+| GET/POST | /api/admin/users | Usuarios (listar / crear con contraseña inicial) |
+| PATCH | /api/admin/users/:id | Editar nombre, email, perfil o estado activo |
+| POST | /api/admin/users/:id/reset-password | Restablecer la contraseña de otro usuario |
+| GET/POST | /api/admin/profiles | Perfiles (listar con n.º de usuarios / crear) |
+| PATCH/DELETE | /api/admin/profiles/:id | Editar / eliminar un perfil |
 | GET | /api/users | Usuarios (asignación y menciones) |
 | GET | /api/notifications | 50 últimas notificaciones + no leídas |
 | POST | /api/notifications/read-all | Marcar todas como leídas |
@@ -1037,7 +1118,9 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 | GET/POST, PATCH/DELETE `/:id` | /api/{talents, activity-catalog, talent-skills, assignments, performance-reviews, training-catalog, talent-certifications, training-strategies, training-plan, projects, delivery-projects} | Colecciones operativas |
 | GET | /api/<colección>/:id/links | Vínculos que bloquean la eliminación |
 | POST | /api/talents/reorder | Reordenar talentos |
-| GET | /resources/* | Recursos privados (requiere sesión) |
+| GET | /resources/* | Recursos privados (requiere sesión y permiso de Recursos) |
+
+Todas las rutas, salvo `health`, `version`, `register` y `login`, exigen sesión y el permiso del módulo según 3.3. Sin permiso responden 403.
 
 ### 9.2 Integraciones externas
 
@@ -1069,7 +1152,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.11.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.12.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1098,6 +1181,7 @@ Base de datos relacional SQLite (`node:sqlite`), con claves foráneas activas (c
 
 ```mermaid
 erDiagram
+  PROFILES ||--o{ USERS : "asigna permisos"
   USERS ||--o{ SESSIONS : "inicia"
   USERS ||--o{ NOTIFICATIONS : "recibe"
   USERS ||--o{ ENTITY_COMMENTS : "escribe"
@@ -1202,12 +1286,12 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 51 ficheros de prueba con `node --test` (cliente y servidor) y 712 pruebas en la versión 2.11.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 54 ficheros de prueba con `node --test` (cliente y servidor) y 742 pruebas en la versión 2.12.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
 | QA-01 | Pruebas automatizadas obligatorias en los **flujos críticos**: fórmulas de importe y ponderado, métricas e informes mensuales, conversión de iniciativa en oportunidad, reglas de borrado y desactivación de maestros, autenticación y sesión, acceso a recursos privados | Cumple: cubiertos por las pruebas actuales |
-| QA-02 | Pruebas de **permisos por rol** para cada endpoint en cuanto exista la matriz de 3.4 | Pendiente (depende de RL-05) |
+| QA-02 | Pruebas de **permisos por rol** para cada endpoint en cuanto exista la matriz de 3.4 | Cumple (2.12.0): la tabla de rutas y los 403 por perfil se prueban en `server/userProfiles.test.js` |
 | QA-03 | Pruebas de **integridad de la auditoría**: todo cambio genera su evento y el historial no se puede alterar | Parcial: se prueba que se generan eventos, no su inmutabilidad (RNF-08) |
 | QA-04 | El pipeline de CI ejecuta `npm test` y `npm run build` **antes** de desplegar, y bloquea el despliegue si fallan | Pendiente: el workflow solo ejecuta `flyctl deploy` |
 | QA-05 | Pruebas de extremo a extremo en navegador (por ejemplo, Playwright) para los recorridos principales: login, crear y mover una oportunidad, abrir el informe mensual, exportar | Pendiente: la interfaz se valida solo con pruebas unitarias y de estructura |
@@ -1273,8 +1357,8 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 | RL-01 | Mostrar en el registro y en el login una cláusula informativa de primera capa (responsable, finalidades, base jurídica, derechos, contacto del DPO) con enlace a la política completa | Arts. 13 RGPD y 11 LOPDGDD | Pendiente | `AuthScreen` no incluye ningún aviso de privacidad |
 | RL-02 | Registrar los tratamientos en el Registro de Actividades de Tratamiento (RAT) corporativo | Art. 30 RGPD | A verificar | Proceso organizativo |
 | RL-03 | Informar a los empleados (y a su representación legal, si procede) del tratamiento de sus datos de talento y desempeño antes de usarlos | Art. 20.3 y 64 ET; arts. 87–91 LOPDGDD | A verificar | Los datos de talento se cargan desde CSV mediante seed |
-| RL-04 | Restringir el acceso a la evaluación del desempeño al empleado, a su responsable y a RR. HH. (mínimo privilegio) | Arts. 5.1.f, 25 y 32 RGPD | **Pendiente** | `admin` y `member` tienen los mismos permisos: cualquier usuario autenticado ve las evaluaciones de todos |
-| RL-05 | Implantar un control de acceso por roles (RBAC) que separe al menos la gestión comercial, la gestión de personas y la administración | Art. 25 RGPD | Pendiente | Hoy el rol no se usa para autorizar. Modelo objetivo en 3.4 |
+| RL-04 | Restringir el acceso a la evaluación del desempeño al empleado, a su responsable y a RR. HH. (mínimo privilegio) | Arts. 5.1.f, 25 y 32 RGPD | **Parcial** | Desde 2.12.0 el módulo «Evaluación de desempeño» tiene permisos propios y se puede retirar por perfil. Falta restringirlo a las evaluaciones propias o del equipo a cargo (alcance) |
+| RL-05 | Implantar un control de acceso por roles (RBAC) que separe al menos la gestión comercial, la gestión de personas y la administración | Art. 25 RGPD | Cumple (2.12.0) | Perfiles configurables con permisos por módulo y acción, aplicados en el servidor (3.3). El filtrado por alcance de 3.4 sigue pendiente |
 | RL-06 | Minimización: recoger solo los datos necesarios y advertir en los campos de texto libre que no se introduzcan datos personales innecesarios ni de categorías especiales | Art. 5.1.c RGPD | Parcial | Los campos estructurados son proporcionados; el texto libre no lleva advertencia |
 | RL-07 | Definir y aplicar plazos de conservación por tipo de dato, con borrado o anonimización automática al vencer (por ejemplo, desempeño: N años tras el ejercicio; usuarios: baja + N meses) | Art. 5.1.e RGPD | Parcial | Solo se purgan las sesiones caducadas (`DELETE FROM sessions WHERE expires_at <= ?`). No hay política para el resto |
 | RL-08 | Derecho de acceso y portabilidad: poder exportar todos los datos de una persona (usuario o talento) en formato estructurado (JSON/CSV/Excel) | Arts. 15 y 20 RGPD | Parcial | Existen exportaciones a PDF/Excel de certificaciones y de Informes, pero no una exportación completa por interesado |
@@ -1301,13 +1385,13 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 | RS-06 | Limitar los intentos de login de forma persistente y compartida entre instancias | OWASP ASVS V2.2 | Parcial | Límite de 5 intentos en 15 minutos, pero guardado en memoria |
 | RS-07 | Forzar HTTPS y enviar la cabecera HSTS | OWASP ASVS V9 | Parcial | `force_https = true` en Fly; falta `Strict-Transport-Security` |
 | RS-08 | Cabeceras de seguridad globales: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options` | OWASP ASVS V14.4 | Parcial | `X-Frame-Options` solo en los recursos privados |
-| RS-09 | Registro de auditoría de seguridad: logins correctos y fallidos, altas de usuario, exportaciones y accesos a datos de desempeño, con conservación definida | Art. 32 RGPD; ENS op.exp.8 | Parcial | El historial registra cambios de negocio, pero no accesos ni eventos de seguridad |
+| RS-09 | Registro de auditoría de seguridad: logins correctos y fallidos, altas de usuario, exportaciones y accesos a datos de desempeño, con conservación definida | Art. 32 RGPD; ENS op.exp.8 | Parcial | El historial registra cambios de negocio y, desde 2.12.0, las altas, cambios, desactivaciones y restablecimientos de usuarios y los cambios de perfiles y permisos. No registra logins ni accesos a datos |
 | RS-10 | Cifrado de los datos en reposo (volumen y copias) | Art. 32.1.a RGPD | A verificar | Depende del cifrado de volúmenes de Fly.io |
 | RS-11 | Copias de seguridad periódicas cifradas, con RPO/RTO definidos y pruebas de restauración | Art. 32.1.c RGPD; ISO 27001 A.8.13 | Pendiente | No hay mecanismo de backup en el repositorio; los datos viven en un único volumen `/data` |
 | RS-12 | Gestión de vulnerabilidades de dependencias (por ejemplo, `npm audit` o Dependabot en CI) | ISO 27001 A.8.8 | Parcial | Superficie reducida (sin dependencias en tiempo de ejecución), pero sin escaneo automatizado |
 | RS-13 | Gestión de secretos fuera del repositorio | ISO 27001 A.8.24 | Cumple | `SESSION_SECRET` y `FLY_API_TOKEN` como secretos |
 | RS-14 | No publicar datos privados en artefactos públicos | Art. 32 RGPD | Cumple | Un test impide colocar datos en `public/`; los recursos se sirven solo con sesión |
-| RS-15 | Gestión del ciclo de vida de las cuentas: revocar el acceso cuando un empleado sale y revisar periódicamente los usuarios activos | ISO 27001 A.5.18 | Pendiente | No se pueden desactivar usuarios ni invalidar sus sesiones desde la aplicación |
+| RS-15 | Gestión del ciclo de vida de las cuentas: revocar el acceso cuando un empleado sale y revisar periódicamente los usuarios activos | ISO 27001 A.5.18 | Cumple (2.12.0) | «Usuarios y perfiles» permite desactivar cuentas (cierra sus sesiones al momento), ver el último acceso y revisar los usuarios activos. La revisión periódica es un proceso organizativo |
 
 ### 11.6 Requisitos de cookies y almacenamiento local
 
@@ -1337,11 +1421,11 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.11.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.12.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento y no muestran el indicador «Vence en N días» (6.9).
-5. **Roles.** `admin` y `member` no tienen diferencias funcionales.
+5. **Roles (resuelto en 2.12.0).** Antes `admin` y `member` no tenían diferencias funcionales. Ahora los permisos dependen del perfil de cada usuario (3.3 y 5.10). El rol técnico se conserva por compatibilidad.
 6. **Fórmula de ponderado.** La especificación de referencia (openspec) define Importe × Probabilidad. El código aplica (Importe × QA %) × Probabilidad.
 7. **Borrado físico.** La especificación de referencia indica que no hay borrado físico. El código permite eliminar de forma definitiva oportunidades, iniciativas, acuerdos y maestros sin vínculos.
 8. **Ciclos acoplados.** La especificación indica que iniciativa y oportunidad no están acopladas, pero la conversión pasa la iniciativa a Completada.
