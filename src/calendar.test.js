@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
-  AGENDA_TITLE, CALENDAR_EVENT_TYPES, addDays, agendaDays, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, daysInMonth, eventsInRange, filterEventsByType, groupEventsByDay,
+  AGENDA_TITLE, CALENDAR_EVENT_TYPES, addDays, isOpenActionRecord, agendaDays, agendaMonths, agendaStartDay, buildCalendarEvents, dayHeading, daysInMonth, eventsInRange, filterEventsByType, groupEventsByDay,
   monthGrid, monthTitle, parseIsoDate, periodTitle, shiftAnchor, splitCellEvents, startOfWeek, toLocalIsoDate,
   visibleRange, weekDates, weekdayIndex,
 } from './calendar.js';
@@ -370,4 +370,19 @@ describe('calendar events', () => {
     assert.equal(split.visible.length, 2);
     assert.equal(split.hidden, 3);
   });
+});
+
+test('isOpenActionRecord applies the calendar visibility rules of a "Fecha próxima acción"', () => {
+  assert.equal(isOpenActionRecord('initiative', { stage: 'pending' }), true);
+  assert.equal(isOpenActionRecord('initiative', { stage: 'pending', archivedAt: '2026-11-01T00:00:00Z' }), false);
+  assert.equal(isOpenActionRecord('initiative', { stage: 'completed' }), false);
+  assert.equal(isOpenActionRecord('opportunity', { stage: 'qualification' }), true);
+  assert.equal(isOpenActionRecord('opportunity', { stage: 'result', outcome: 'won' }), false);
+  assert.equal(isOpenActionRecord('opportunity', { stage: 'qualification', archived: true }), false);
+  assert.equal(isOpenActionRecord('agreement', {}), true);
+  assert.equal(isOpenActionRecord('agreement', { status: 'inactive' }), false);
+  assert.equal(isOpenActionRecord('delivery_project', { status: 'En pausa' }), true);
+  assert.equal(isOpenActionRecord('delivery_project', { status: 'Cerrado' }), false);
+  assert.equal(isOpenActionRecord('initiative', null), false);
+  assert.equal(isOpenActionRecord('certification', { status: 'Obtenida' }), false);
 });

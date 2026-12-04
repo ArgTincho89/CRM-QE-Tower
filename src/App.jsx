@@ -11,7 +11,7 @@ import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, desc
 import { countActiveDeliveryProjects, DELIVERY_TYPES } from './people.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
-import { filterAgreements } from './agreements.js';
+import { agreementExpiryDate, filterAgreements } from './agreements.js';
 import { computeWeightedAmount } from './pipelineSummary.js';
 import { navigateFromKpi } from './kpiNavigation.js';
 import { assignmentCalendarNavigation } from './peopleNavigation.js';
@@ -38,7 +38,7 @@ import DataTable from './DataTable.jsx';
 import MultiSelect from './MultiSelect.jsx';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
-import { DetailsDialog, formatDateTime } from './OperationsUi.jsx';
+import { DateWithExpiry, DetailsDialog, NextActionDate, formatDateTime } from './OperationsUi.jsx';
 import { AGREEMENT_FORM_FIELDS, INITIATIVE_FORM_FIELDS, MASTER_FORM_FIELDS, OPPORTUNITY_FORM_FIELDS, SERVICE_YEAR_FORM_FIELDS, mapServerFieldError, validateAgreementForm, validateInitiativeForm, validateMasterForm, validateOpportunityForm, validateServiceYearForm } from './formValidation.js';
 
 
@@ -1308,9 +1308,9 @@ function PipelineKpiCards({ kpis, kpiYear, onNavigate, opportunityBreakdownOpen,
     <Kpi icon="target" color="violet" label="Oportunidades activas" value={String(kpis.activeOpportunities)} detail="Sin resultado registrado" onClick={() => navigateFromKpi(onNavigate, 'opportunities')} actionLabel="Ver oportunidades" className="kpi-card-popover-host">
       <KpiBreakdown open={opportunityBreakdownOpen} items={kpis.opportunityTypes} onToggle={onToggleOpportunityBreakdown} />
     </Kpi>
+    <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigateFromKpi(onNavigate, 'agreements')} actionLabel="Ver acuerdos marco" />
     <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} onNavigate={onNavigate} />
     <Kpi icon="check" color="green" label="Importe ganado €" value={formatCurrency(kpis.won.amount)} detail={`${kpis.won.count} Ganadas`} onClick={() => navigateFromKpi(onNavigate, 'won')} actionLabel="Ver oportunidades ganadas" />
-    <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigateFromKpi(onNavigate, 'agreements')} actionLabel="Ver acuerdos marco" />
     <Kpi icon="briefcase" color="teal" label="Proyectos" value={String(kpis.projects)} detail="Proyectos de entrega sin cerrar" onClick={() => navigateFromKpi(onNavigate, 'projects')} actionLabel="Ver proyectos" />
   </section>;
 }
@@ -1339,8 +1339,8 @@ function UpcomingActionsPanel({ initiatives, opportunities, agreements, delivery
     {items.length === 0
       ? <p className="empty-state">No hay acciones pendientes en los próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días.</p>
       : <ul className="upcoming-actions-list">{items.map((item) => <li key={item.key}>
-        <button type="button" className={`upcoming-action-row upcoming-action-${item.status}`} onClick={() => onOpenEvent?.(item.event)} aria-label={`${item.relativeLabel}, ${formatActionDate(item.date)}. ${item.recordTypeLabel} ${item.recordName}${item.actionText ? `: ${item.actionText}` : ''}. Abrir registro`}>
-          <span className="upcoming-action-when"><span className="upcoming-action-date"><Icon name="calendar" size={14} />{formatActionDate(item.date)}</span><span className={`urgency-cue ${item.status === 'overdue' ? 'due' : item.status === 'today' ? 'soon' : 'later'}`}>{item.relativeLabel}</span></span>
+        <button type="button" className={`upcoming-action-row upcoming-action-${item.status}`} onClick={() => onOpenEvent?.(item.event)} aria-label={`${item.countdown.label}, ${formatActionDate(item.date)}. ${item.recordTypeLabel} ${item.recordName}${item.actionText ? `: ${item.actionText}` : ''}. Abrir registro`}>
+          <span className="upcoming-action-when"><span className="upcoming-action-date"><Icon name="calendar" size={14} />{formatActionDate(item.date)}</span><span className={`expiry-chip expiry-chip-${item.countdown.tone}`}>{item.countdown.label}</span></span>
           <span className="upcoming-action-main">
             <span className="upcoming-action-title"><span className={`status-pill ${item.recordTypeTone}`}>{item.recordTypeLabel}</span><strong title={item.recordName}>{item.recordName}</strong></span>
             {item.actionText && <span className="upcoming-action-text" title={item.actionText}>{item.actionText}</span>}
@@ -1517,7 +1517,7 @@ function OpportunityCard({ record, onCardClick, onDragStart, onDragEnd, onArchiv
       {urgency.label && <span className={`urgency-cue ${urgency.level}`}>{urgency.label}</span>}
       <div className="card-value-row">{isInitiative ? <><strong className={`priority-text ${String(record.priority || 'media').toLowerCase()}`}>{record.priority || 'Media'}</strong><span className="tower-pill">{record.statusLabel}</span></> : <><strong>{record.amount}</strong><span className="tower-pill">{record.tower}</span></>}</div>
       {!isInitiative && record.weightedAmount !== null && record.weightedAmount !== undefined && <small className="weighted-amount">Ponderado: {formatCurrency(Number(record.weightedAmount))}</small>}
-      {!isInitiative && record.nextActionDate && <small className="card-next-action" title="Fecha de próxima acción"><Icon name="clock" size={12} /><span className="sr-only">Próxima acción: </span>{record.nextActionDate}</small>}
+      {!isInitiative && record.nextActionDate && <small className="card-next-action" title="Fecha de próxima acción"><Icon name="clock" size={12} /><span className="sr-only">Próxima acción: </span><NextActionDate record={record} recordType="opportunity" /></small>}
       <div className="card-bottom"><span className="card-date"><Icon name={isInitiative ? 'calendar' : (record.due || '').includes('Ganada') ? 'check' : 'calendar'} size={13} />{isInitiative ? (record.nextActionDate || 'Sin próxima acción') : (record.due || 'Por definir')}</span>{!isInitiative && record.outcome && <span className={`status-pill ${opportunityOutcomes.find((item) => item.id === record.outcome)?.tone || 'gray'}`}>{opportunityOutcomes.find((item) => item.id === record.outcome)?.label || record.outcome}</span>}{!isInitiative && record.pep && <span className="pep-pill" title={record.pep}>PEP</span>}<AssigneeBadge name={record.assignedUserName} />{!isInitiative && <span className="card-owner"><Avatar name={record.owner} compact /></span>}</div>
     </button>
     <div className="card-menu-container" ref={menuRef} data-card-menu>
@@ -1668,7 +1668,7 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
       { id: 'amount', label: 'Importe', type: 'amount', value: (item) => item.amount, render: (item) => item.amount, cellClassName: 'table-amount' },
       { id: 'qaPercent', label: 'QA %', type: 'percent', value: (item) => Number(item.qaPercent || 0), render: (item) => `${Number(item.qaPercent || 0)}%` },
       { id: 'due', label: 'Próximo hito', type: 'date', value: (item) => item.due },
-      { id: 'nextActionDate', label: 'Próxima acción', type: 'date', value: (item) => item.nextActionDate },
+      { id: 'nextActionDate', label: 'Próxima acción', type: 'date', value: (item) => item.nextActionDate, render: (item) => <NextActionDate record={item} recordType="opportunity" archived={archivedView} /> },
       { id: 'closureReason', label: 'Motivo de cierre', value: (item) => item.closureReason },
       { id: 'deliveryDeadline', label: 'Fecha límite de entrega', type: 'date', value: (item) => item.deliveryDeadline },
       { id: 'resolutionDate', label: 'Fecha resolución', type: 'date', value: (item) => item.resolutionDate },
@@ -1751,7 +1751,7 @@ function InitiativeTable({ tableId, rows, archived, emptyMessage, onEdit, onArch
     { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), render: (item) => <span className={`status-pill ${item.stageTone}`}>{item.stageLabel}</span> },
     { id: 'status', label: 'Estado operativo', value: (item) => item.statusLabel },
     { id: 'priority', label: 'Prioridad', type: 'number', value: (item) => priorityOrder(item.priority), render: (item) => item.priority },
-    { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate },
+    { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate, render: (item) => <NextActionDate record={item} recordType="initiative" archived={archived} /> },
     { id: 'lobs', label: 'LoB', value: (item) => (item.lobs || []).map((lob) => lob.name).join(', ') },
     { id: 'towers', label: 'Towers', value: (item) => (item.towers || []).map((tower) => tower.name).join(', ') },
     { id: 'services', label: 'Servicios', value: (item) => item.servicesLabel },
@@ -2234,9 +2234,9 @@ function AgreementPanel({ agreements, query = '', filters = null, clients, peopl
     { id: 'registryId', label: 'ID registro', value: (item) => item.registryId },
     { id: 'client', label: 'Cliente', value: (item) => clients.find((x) => x.id === item.clientId)?.name },
     { id: 'amount', label: 'Importe', type: 'amount', value: (item) => Number(item.amount) || 0, render: (item) => formatCurrency(item.amount) },
-    { id: 'endDate', label: 'Fin de vigencia', type: 'date', value: (item) => item.endDate },
+    { id: 'endDate', label: 'Fin de vigencia', type: 'date', value: (item) => item.endDate, render: (item) => <DateWithExpiry date={item.endDate} expiryDate={agreementExpiryDate(item)} /> },
     { id: 'deliveryType', label: 'Tipo de Delivery', value: (item) => item.deliveryType },
-    { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate },
+    { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate, render: (item) => <NextActionDate record={item} recordType="agreement" /> },
     { id: 'owner', label: 'Responsable', value: (item) => people.find((x) => x.id === item.ownerId)?.name },
     { id: 'assignedUserName', label: 'Asignado a', value: (item) => item.assignedUserName },
     { id: 'links', label: 'Enlaces', value: (item) => (item.links || []).map((link) => link.title).join(', '), render: (item) => <WorkspaceLinkList links={item.links} /> },
@@ -2253,9 +2253,9 @@ function AgreementDetailsDialog({ agreement, clients = [], people = [], onClose 
     { label: 'ID registro', value: agreement.registryId },
     { label: 'Cliente', value: clientName },
     { label: 'Importe', value: formatCurrency(agreement.amount) },
-    { label: 'Fin de vigencia', value: agreement.endDate },
+    { label: 'Fin de vigencia', value: agreement.endDate ? <DateWithExpiry date={agreement.endDate} expiryDate={agreementExpiryDate(agreement)} /> : '' },
     { label: 'Tipo de Delivery', value: agreement.deliveryType },
-    { label: 'Fecha próxima acción', value: agreement.nextActionDate },
+    { label: 'Fecha próxima acción', value: agreement.nextActionDate ? <NextActionDate record={agreement} recordType="agreement" /> : '' },
     { label: 'Responsable', value: ownerName },
     { label: 'Asignado a', value: agreement.assignedUserName || agreement.assignedUserId },
     { label: 'Estado', value: agreement.status === 'active' ? 'Vigente' : 'Inactivo' },

@@ -161,4 +161,40 @@ test('Inicio shows eight equal KPI cards in a 4 × 2 grid with separate pipeline
   assert.doesNotMatch(css, /kpi-card-split|kpi-split-/);
   assert.match(app, /<Kpi icon="chart" color="green" label="Pipeline abierto"/);
   assert.match(app, /<Kpi icon="chart" color="orange" label="Pipeline ponderado"/);
+  // Row 1: Clientes, Iniciativas activas, Oportunidades activas, Acuerdos Marco.
+  // Row 2: Pipeline abierto, Pipeline ponderado (both from PipelineQeKpi), Importe ganado €, Proyectos.
+  const cards = app.slice(app.indexOf('function PipelineKpiCards('), app.indexOf('function UpcomingActionsPanel('));
+  const order = ['label="Clientes"', 'label="Iniciativas activas"', 'label="Oportunidades activas"', 'label="Acuerdos Marco"', '<PipelineQeKpi ', 'label="Importe ganado €"', 'label="Proyectos"']
+    .map((marker) => cards.indexOf(marker));
+  assert.ok(order.every((index) => index > 0), 'every KPI card is rendered');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'KPI cards follow the two-row order');
+});
+
+test('validity/expiry dates render their countdown chip without changing the sorted value', () => {
+  const css = read('./styles.css');
+  assert.match(css, /\.expiry-chip-warning\s*\{[^}]*color:\s*#8a4b00/);
+  assert.match(css, /\.expiry-chip-danger\s*\{[^}]*color:\s*#9b1c1c/);
+  assert.match(read('./OperationsUi.jsx'), /className=\{`expiry-chip expiry-chip-\$\{countdown\.tone\}`\} title=\{countdown\.title\}/);
+  const app = read('./App.jsx');
+  assert.match(app, /id: 'endDate', label: 'Fin de vigencia', type: 'date', value: \(item\) => item\.endDate, render: \(item\) => <DateWithExpiry date=\{item\.endDate\} expiryDate=\{agreementExpiryDate\(item\)\} \/>/);
+  assert.match(app, /label: 'Fin de vigencia', value: agreement\.endDate \? <DateWithExpiry/);
+  assert.match(read('./TrainingPanels.jsx'), /id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: \(row\) => row\.renewalDate,\s*render: \(row\) => <DateWithExpiry date=\{row\.renewalDate\} expiryDate=\{certificationExpiryDate\(row, byId\.get\(row\.courseId\)\)\}/);
+  assert.match(read('./PeoplePage.jsx'), /\.\.\.dateColumn\('expiryDate', 'Fecha de caducidad'\), render: \(row\) => <DateWithExpiry date=\{row\.expiryDate\} \/>/);
+});
+
+test('next action dates render the next-action chip in tables, details, cards and Inicio', () => {
+  assert.match(read('./styles.css'), /\.expiry-chip-neutral\s*\{[^}]*color:\s*#4f5967/);
+  const ui = read('./OperationsUi.jsx');
+  assert.match(ui, /export function NextActionDate\(/);
+  assert.match(ui, /isOpenActionRecord\(recordType, record\)/);
+  const app = read('./App.jsx');
+  assert.match(app, /label: 'Próxima acción', type: 'date', value: \(item\) => item\.nextActionDate, render: \(item\) => <NextActionDate record=\{item\} recordType="opportunity" archived=\{archivedView\} \/>/);
+  assert.match(app, /render: \(item\) => <NextActionDate record=\{item\} recordType="initiative" archived=\{archived\} \/>/);
+  assert.match(app, /render: \(item\) => <NextActionDate record=\{item\} recordType="agreement" \/>/);
+  assert.match(app, /label: 'Fecha próxima acción', value: agreement\.nextActionDate \? <NextActionDate record=\{agreement\} recordType="agreement" \/>/);
+  assert.match(app, /<span className="sr-only">Próxima acción: <\/span><NextActionDate record=\{record\} recordType="opportunity" \/>/);
+  assert.match(app, /<span className=\{`expiry-chip expiry-chip-\$\{item\.countdown\.tone\}`\}>\{item\.countdown\.label\}<\/span>/);
+  const projects = read('./ProjectsPage.jsx');
+  assert.match(projects, /\.\.\.dateColumn\('nextActionDate', 'Fecha próxima acción'\), render: \(row\) => <NextActionDate record=\{row\} recordType="delivery_project" \/>/);
+  assert.match(projects, /label: 'Fecha próxima acción', value: detail\.nextActionDate \? <NextActionDate record=\{detail\} recordType="delivery_project" \/>/);
 });

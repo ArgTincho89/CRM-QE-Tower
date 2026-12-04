@@ -318,7 +318,7 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .upcoming-action-when { display: grid; justify-items: start; gap: 4px; }
 .upcoming-action-date { display: inline-flex; align-items: center; gap: 5px; color: #6b788b; font-size: 13px; white-space: nowrap; }
 .upcoming-action-overdue .upcoming-action-date { color: #9b1c1c; font-weight: 600; }
-.upcoming-action-when .urgency-cue { margin: 0; }
+.upcoming-action-when .urgency-cue, .upcoming-action-when .expiry-chip { margin: 0; }
 .urgency-cue.later { background: #eef5fd; color: #3f6fa8; }
 .upcoming-action-main { display: grid; gap: 3px; min-width: 0; }
 .upcoming-action-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -680,6 +680,11 @@ td.master-actions > * + * { margin-left: 4px; }
 .urgency-cue.soon { background: #ffe3bf; color: #8a4b00; }
 .urgency-cue.due { background: #f9cfcf; color: #9b1c1c; }
 .list-date .urgency-cue { margin: 0 0 0 4px; }
+/* Countdown chip next to a date (see expiry.js): orange soon, red past, gray for later next actions. */
+.expiry-chip { display: inline-block; margin: 0 0 0 6px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: baseline; }
+.expiry-chip-warning { background: #ffe3bf; color: #8a4b00; }
+.expiry-chip-danger { background: #f9cfcf; color: #9b1c1c; }
+.expiry-chip-neutral { background: #eceff3; color: #4f5967; }
 
 .card-next-action { display: inline-flex; align-items: center; gap: 4px; color: #6b7a90; font-size: 11px; }
 .muted-text { color: #8a97a8; }

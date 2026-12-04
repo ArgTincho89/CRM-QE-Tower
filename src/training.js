@@ -188,6 +188,20 @@ export function expiryLabel(expiry) {
   return '';
 }
 
+/**
+ * The one validity date of a talent certification for its countdown chip: the pending renewal date
+ * ("Fecha de renovación" without "Fecha de finalización") when set, else the computed expiry
+ * (obtained date + catalog validity). '' when the certification is not obtained (status
+ * "Pendiente") or never expires without a pending renewal.
+ */
+export function certificationExpiryDate(record, course) {
+  if ((record?.status || DEFAULT_CERTIFICATION_STATUS) !== 'Obtenida') return '';
+  if (String(record?.renewalDate ?? '').trim() && !String(record?.completedDate ?? '').trim()) return String(record.renewalDate).trim();
+  // A blank status shows as "Obtenida", so it also expires like one.
+  const expiry = certificationExpiry({ ...record, status: 'Obtenida' }, course);
+  return expiry.kind === 'date' ? expiry.date : '';
+}
+
 /** Stored status, or "Caducada" for an obtained certification whose expiry date is before `today`. */
 export function effectiveCertificationStatus(record, course, today) {
   const expiry = certificationExpiry(record, course);

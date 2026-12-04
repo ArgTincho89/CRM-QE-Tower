@@ -9,11 +9,38 @@ import ResizableDialog from './ResizableDialog.jsx';
 import { mapServerFieldError } from './formValidation.js';
 import { createOperationRecord, deleteOperationRecord, getOperationRecordLinks, updateOperationRecord } from './api.js';
 import { AMOUNT_CURRENCY, formatAmountInput } from './money.js';
+import { isOpenActionRecord, toLocalIsoDate } from './calendar.js';
+import { expiryCountdown } from './expiry.js';
 
 /**
  * Building blocks shared by the "People" and "Proyectos" pages: accessible tabs, a table panel
  * with search and a create button, and a record dialog generated from field definitions.
  */
+
+/**
+ * "Vence en X días" chip of a date (see expiryCountdown and its 'validity' / 'nextAction'
+ * profiles); renders nothing when the profile has no chip for it (blank or invalid date, or a
+ * validity date more than 90 days away). Visual only: sorting and exports keep using the raw date.
+ */
+export function ExpiryChip({ date, today = toLocalIsoDate(new Date()), profile = 'validity' }) {
+  const countdown = expiryCountdown(date, today, profile);
+  if (!countdown) return null;
+  return <span className={`expiry-chip expiry-chip-${countdown.tone}`} title={countdown.title}>{countdown.label}<span className="sr-only"> ({String(date).slice(0, 10)})</span></span>;
+}
+
+/**
+ * A date followed by its chip; `expiryDate` (the date itself by default) drives the chip and is
+ * '' for records that must not show one (inactive, archived, closed or completed).
+ */
+export function DateWithExpiry({ date, expiryDate = date, today, profile = 'validity', empty = '—' }) {
+  const text = String(date ?? '').trim();
+  return <>{text || empty}<ExpiryChip date={expiryDate} today={today} profile={profile} /></>;
+}
+
+/** "Fecha próxima acción" with its chip, unless the record is archived (or listed as archived), closed or completed. */
+export function NextActionDate({ record, recordType, archived = false, today, empty = '—' }) {
+  return <DateWithExpiry date={record?.nextActionDate} expiryDate={!archived && isOpenActionRecord(recordType, record) ? record?.nextActionDate : ''} today={today} profile="nextAction" empty={empty} />;
+}
 
 /** WAI-ARIA tabs (arrow keys, Home/End) wrapping one tab panel. */
 export function TabStrip({ tabs, active, onSelect, label, children, className = '' }) {

@@ -10,11 +10,12 @@ import { ColumnChart, PieChart } from './StrategyCharts.jsx';
 import {
   CERTIFICATION_CATEGORIES, CERTIFICATION_FORM_FIELDS, CERTIFICATION_STATUSES, CERTIFICATION_STATUS_PLACEHOLDER, EXPIRED_CERTIFICATION_STATUS, STRATEGY_FORM_FIELDS,
   buildCertificationExport, buildCertificationMatrix, certificationCategory, certificationExportFilename, certificationExportPdfDocument, certificationExportSheets,
-  certificationMatchesFilters, countCertifiedPeople, effectiveCertificationStatus, investmentSummary, nextFreeStrategyYear, planYearSummary, pluralize, recordCountLabel,
+  certificationExpiryDate, certificationMatchesFilters, countCertifiedPeople, effectiveCertificationStatus, investmentSummary, nextFreeStrategyYear, planYearSummary, pluralize, recordCountLabel,
   strategyTargets, summarizeCertifications, validateCertificationForm, validateStrategyForm,
 } from './training.js';
 import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './exportFiles.js';
-import { ExportMenu, RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
+import { DateWithExpiry, ExportMenu, RecordDialog, RecordPanel, SearchBox, formatNumber, numberToInput, useRecordActions } from './OperationsUi.jsx';
+import { expiryCountdown } from './expiry.js';
 
 /**
  * People > Formación: "Certificaciones x talento" (matrix and list of talent_certifications) and
@@ -36,11 +37,13 @@ const certificationOptions = (courses) => [...courses]
   .map((course) => ({ value: course.id, label: course.name, group: certificationCategory(course) }))
   .sort((a, b) => [...CERTIFICATION_CATEGORIES, 'Otras'].indexOf(a.group) - [...CERTIFICATION_CATEGORIES, 'Otras'].indexOf(b.group));
 
-function certificationTitle(cell, columnName) {
+function certificationTitle(cell, columnName, course, today) {
   const { record, status } = cell;
   const parts = [`${columnName}: ${status}`];
   if (record.obtainedDate) parts.push(`obtenida el ${record.obtainedDate}`);
   if (record.renewalDate) parts.push(`renovación el ${record.renewalDate}`);
+  const countdown = expiryCountdown(certificationExpiryDate(record, course), today);
+  if (countdown) parts.push(countdown.title);
   return parts.join(' · ');
 }
 
@@ -132,7 +135,9 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           { id: 'category', label: 'Categoría', value: (row) => certificationCategory(byId.get(row.courseId) || { istqbCategory: row.courseCategory }) },
           { id: 'status', label: 'Estado', value: statusOf, render: (row) => <span className={`status-pill ${STATUS_PILLS[statusOf(row)] || 'gray'}`}>{statusOf(row)}</span> },
           { id: 'obtainedDate', label: 'Fecha de obtención', type: 'date', value: (row) => row.obtainedDate },
-          { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: (row) => row.renewalDate },
+          // The chip counts down to the renewal date, or to the computed expiry when there is none.
+          { id: 'renewalDate', label: 'Fecha de renovación', type: 'date', value: (row) => row.renewalDate,
+            render: (row) => <DateWithExpiry date={row.renewalDate} expiryDate={certificationExpiryDate(row, byId.get(row.courseId))} today={today} /> },
           { id: 'notes', label: 'Notas', value: (row) => row.notes, cellClassName: 'ops-wrap' },
         ]}
         rows={records} totalCount={collection.records.length} countLabel={`${recordCountLabel(records.length, collection.records.length)} · ${certifiedLabel}`} toolbarActions={exportMenu} query={query} onQueryChange={setQuery} searchLabel="Buscar certificaciones"
@@ -189,7 +194,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
                           onClick={() => actions.setEditing({ talentId: row.talentId, courseId: column.id })}><span aria-hidden="true">·</span></button></td>;
                       }
                       const look = STATUS_CELLS[cell.status] || STATUS_CELLS.Obtenida;
-                      const title = certificationTitle(cell, column.name);
+                      const title = certificationTitle(cell, column.name, byId.get(column.id), today);
                       return <td key={column.id} className="ops-matrix-level"><button type="button" className={`cert-cell ${look.tone}`} title={title} aria-label={`${row.talentName}. ${title}. Editar`}
                         onClick={() => actions.setEditing(cell.record)}><span aria-hidden="true">{look.symbol}</span></button></td>;
                     })}

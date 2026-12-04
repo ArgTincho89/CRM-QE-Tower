@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.9.1 (según `package.json`) |
+| Versión documentada | 2.10.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -263,17 +263,17 @@ Saludo «Buen día, {nombre}» y botón «Ir a oportunidades».
 | Año | Año de creación del registro, o «Todos» |
 | Tipo de delivery | Todos / LOB / Otra LOB / Propio |
 
-**Tarjetas KPI.** Todas se filtran por año de creación y tipo de delivery, y todas son clicables. Son ocho tarjetas del mismo tamaño en dos filas de cuatro (dos columnas en pantallas estrechas); «Pipeline abierto» y «Pipeline ponderado» son tarjetas independientes:
+**Tarjetas KPI.** Todas se filtran por año de creación y tipo de delivery, y todas son clicables. Son ocho tarjetas del mismo tamaño en dos filas de cuatro (dos columnas en pantallas estrechas); «Pipeline abierto» y «Pipeline ponderado» son tarjetas independientes. La primera fila muestra Clientes, Iniciativas activas, Oportunidades activas y Acuerdos Marco; la segunda, Pipeline abierto, Pipeline ponderado, Importe ganado € y Proyectos:
 
 | KPI | Cálculo | Destino al pulsar |
 |---|---|---|
 | Clientes | Clientes distintos referenciados por oportunidades, iniciativas y acuerdos. Se fusionan los alias por id y por nombre normalizado | Datos Maestros › Clientes |
 | Iniciativas activas | No completadas y no archivadas | Iniciativas |
 | Oportunidades activas | No archivadas, fuera de Resultado y sin resultado. El «Desglose por tipo» separa Pliego, Oferta, Dotación de personal y Sin tipo. Se abre como panel flotante sobre la página, sin cambiar la altura de la tarjeta, y se cierra al pulsar fuera o con Escape | Oportunidades › Tabla |
+| Acuerdos Marco | Acuerdos con estado activo | Acuerdos Marco |
 | Pipeline abierto | Σ Importe × QA % / 100 de las oportunidades abiertas no archivadas. El detalle muestra «N Abiertas» | Oportunidades con `outcome=open` |
 | Pipeline ponderado | Σ (Importe × QA % / 100) × Probabilidad / 100, solo con probabilidad informada. Si no hay ninguna, muestra «—» con «Sin probabilidad registrada» | Oportunidades con `outcome=open` |
 | Importe ganado € | Σ Importe de las ganadas no archivadas. El detalle muestra «N Ganadas» | Oportunidades con `outcome=won` |
-| Acuerdos Marco | Acuerdos con estado activo | Acuerdos Marco |
 | Proyectos | Proyectos de delivery no «Cerrado» | Proyectos |
 
 **Próximas acciones.** Lista situada bajo las tarjetas KPI. Reutiliza los eventos del Calendario (5.8), por lo que aplica sus mismas reglas de visibilidad. No depende de los controles de KPIs.
@@ -281,7 +281,7 @@ Saludo «Buen día, {nombre}» y botón «Ir a oportunidades».
 - **Qué incluye:** la «Fecha próxima acción» de iniciativas, oportunidades, acuerdos marco y proyectos, y las acciones pendientes con fecha de «Notas y acciones» de esos registros. Si una acción pendiente cae el mismo día que la fecha próxima acción de su registro, solo se muestra la acción.
 - **Qué excluye:** registros archivados, iniciativas completadas, oportunidades cerradas (Resultado con resultado), acuerdos no activos, proyectos «Cerrado», acciones completadas y notas. Tampoco muestra hitos, «Fin de vigencia» de acuerdos, fin de asignaciones ni renovaciones de certificaciones: son fechas, no acciones, y siguen en el Calendario.
 - **Horizonte y orden:** todas las acciones vencidas más las de los próximos 14 días. Se ordenan por fecha ascendente: primero las vencidas, después las de hoy y después las próximas. Se muestran como máximo 10 filas. El contador «N acciones» cuenta todas las del horizonte.
-- **Columnas de cada fila:** fecha (d/m/aaaa) con etiqueta relativa («Vencida · hace N días» en rojo, «Hoy», «Mañana» o «En N días»), tipo de registro (Iniciativa, Oportunidad, Acuerdo Marco o Proyecto), nombre del registro, texto de la acción si existe (en iniciativas sin acción de «Notas y acciones», el campo «Próxima acción»), y cliente y responsable si constan.
+- **Columnas de cada fila:** fecha (d/m/aaaa) con el indicador de próxima acción de 6.9 («Vencida hace N días» en rojo; «Vence hoy» o «Vence en N días», en naranja hasta 9 días y en gris a partir de 10), tipo de registro (Iniciativa, Oportunidad, Acuerdo Marco o Proyecto), nombre del registro, texto de la acción si existe (en iniciativas sin acción de «Notas y acciones», el campo «Próxima acción»), y cliente y responsable si constan.
 - **Navegación:** pulsar una fila abre el registro igual que desde el Calendario. Iniciativas, oportunidades y acuerdos abren su ficha sobre Inicio; los proyectos abren Proyectos › Proyectos con ese registro. El enlace «Ver todas en Calendario» abre el Calendario.
 - **Estado vacío:** «No hay acciones pendientes en los próximos 14 días.»
 
@@ -317,7 +317,7 @@ La página repite los KPIs de Inicio y añade la sección «Cartera comercial».
   - ID, tipo y N.º.
   - Título y cliente.
   - Importe, tower y ponderado.
-  - Fecha de próxima acción y fecha de vencimiento.
+  - Fecha de próxima acción (con el indicador de próxima acción de 6.9) y fecha de vencimiento.
   - Resultado y PEP.
   - Asignado y responsable.
 
@@ -327,7 +327,7 @@ La página repite los KPIs de Inicio y añade la sección «Cartera comercial».
   - Identificación: ID interno, N.º externo, ICRM, Oportunidad, Cliente.
   - Estado: Etapa, Resultado, Tipo.
   - Personas: Tower, Responsable, Asignado a, Responsable de propuestas.
-  - Importes y seguimiento: Importe, QA %, Próximo hito, Próxima acción, Motivo de cierre.
+  - Importes y seguimiento: Importe, QA %, Próximo hito, Próxima acción (con el indicador de próxima acción de 6.9, salvo en la vista de archivadas), Motivo de cierre.
   - Fechas: Fecha límite de entrega, Fecha resolución, Fecha inicio, Fecha fin.
   - Clasificación: Ámbito, Tipo de contrato, Tipo de servicio, Scoring IA, Reutilizable, Valor añadido, VA Servicios.
 - Acciones: Editar, Archivar y Eliminar.
@@ -466,7 +466,7 @@ stateDiagram-v2
 2. Una iniciativa archivada no se puede convertir ni editar.
 3. Una iniciativa con oportunidades generadas no se puede eliminar (HTTP 409). Antes hay que desvincularlas.
 4. **Activa** significa no archivada y no completada. Las Pausadas y Descartadas cuentan como activas.
-5. **Urgencia.** Las tarjetas se colorean según la fecha de próxima acción: «Vence hoy», «Vencida hace N días», «Vence mañana» o «Vence en N días» (aviso a partir de 5 días o menos).
+5. **Urgencia.** Las tarjetas se colorean según la fecha de próxima acción: «Vence hoy», «Vencida hace N días», «Vence mañana» o «Vence en N días» (aviso a partir de 5 días o menos). El Kanban y la Lista mantienen este aviso; la tabla muestra el indicador de próxima acción de 6.9.
 6. **Etapas heredadas.** Se reasignan así:
 
    | Etapa heredada | Etapa actual |
@@ -481,7 +481,7 @@ stateDiagram-v2
 
 - **Vistas:** Kanban de 4 columnas, Lista o Tabla. La elección se guarda.
 - **Filtros:** Estado operativo (Todos los estados, Activa, Pausada o Descartada) y «Ver archivadas». Un contador muestra «N activas · M completadas».
-- **Columnas de la tabla:** ID, Iniciativa, Categoría, Cliente, Etapa, Estado operativo, Prioridad, Fecha próxima acción, LoB, Towers, Servicios, Asignado a, Enlaces, Oportunidades generadas y Creada. En la vista de archivadas se añade «Archivada por».
+- **Columnas de la tabla:** ID, Iniciativa, Categoría, Cliente, Etapa, Estado operativo, Prioridad, Fecha próxima acción (con el indicador de próxima acción de 6.9, salvo en la vista de archivadas), LoB, Towers, Servicios, Asignado a, Enlaces, Oportunidades generadas y Creada. En la vista de archivadas se añade «Archivada por».
 
 ### 5.4 Cross-selling
 
@@ -508,6 +508,7 @@ Es una vista de tabla de Iniciativas filtrada por la categoría «Cross-selling�
 - **Estado:** siempre se crea como `active` («Vigente») y no se puede cambiar (ver 11).
 - **Filtros desde informes:** vencidos, próximos a vencer y por cliente.
 - **Ficha:** incluye Notas y acciones, Comentarios e Historial.
+- **Indicadores de fecha (tabla y Detalles):** «Fin de vigencia» muestra el indicador de vigencia de 6.9 («Vence en N días» en naranja a 90 días o menos, «Vencido hace N días» en rojo) y «Fecha próxima acción», el indicador de próxima acción. Ninguno se muestra en acuerdos inactivos o archivados, ni cuando el fin de vigencia es texto libre que no es una fecha ISO.
 
 ### 5.6 Proyectos
 
@@ -524,7 +525,7 @@ Es una vista de tabla de Iniciativas filtrada por la categoría «Cross-selling�
 | Oportunidad | Oportunidad | No | Se conserva el vínculo aunque la oportunidad ya no esté activa |
 | Importe vendido / Coste real | € | No | 2 decimales, sin IVA |
 | Fecha inicio / Fecha fin | Fecha | No | La fecha fin debe ser igual o posterior a la de inicio |
-| Fecha próxima acción | Fecha | No | Aparece en el Calendario. Las acciones pendientes con fecha pueden actualizarla |
+| Fecha próxima acción | Fecha | No | Aparece en el Calendario. Las acciones pendientes con fecha pueden actualizarla. En la tabla y en Detalles lleva el indicador de próxima acción de 6.9, salvo en proyectos «Cerrado» |
 | Fecha próximo hito | Solo lectura | — | El hito guardado más próximo |
 | Descripción | Texto | No | — |
 | Servicios | Multiselección | No | Del ejercicio en curso |
@@ -679,7 +680,7 @@ stateDiagram-v2
     | 0 o vacío | Gris |
 
   - Estado: por defecto No iniciada, En curso o Completada.
-  - Fechas: Inicio, Fin Prevista, Fin Real y Fecha de caducidad.
+  - Fechas: Inicio, Fin Prevista, Fin Real y Fecha de caducidad. La Fecha de caducidad lleva el indicador de vigencia de 6.9.
   - Evidencia y Próximo Paso.
 - **Filtro de año:** por fecha de inicio, con «Sin fecha» y «Todos».
 - **Filtro aplicado desde Informes:** al llegar desde una cifra de Informes > Formación, la tabla muestra solo las filas del plan de esa cifra (en todos los años) y el aviso «Filtro aplicado» con el número de filas. «Quitar filtro» vuelve a mostrar todas.
@@ -691,6 +692,7 @@ stateDiagram-v2
   - Fecha de finalización: marca la renovación como completada.
 - **Unicidad:** el par talento + certificación es único.
 - **Caducidad** = Fecha de obtención + Vigencia (meses). «Caducada» se calcula al vuelo y nunca se guarda.
+- **Indicador de vigencia (6.9):** cada certificación usa una sola fecha de vencimiento: la Fecha de renovación si existe y no tiene Fecha de finalización; si no, la caducidad calculada («No expira» no caduca). En el listado aparece junto a «Fecha de renovación» (si no hay fecha de renovación, junto a «—», y el texto emergente indica la fecha de caducidad). En la matriz se añade al texto emergente de la celda. No se muestra en certificaciones con estado «Pendiente».
 - **Vista matriz:** leyenda ✅ Obtenida, ⏳ Pendiente, ⚠ Caducada. Al pulsar una celda vacía se registra la certificación.
 - **Categorías:** Foundation, Core Advanced, ISTQB Specialist, Extras y Otras.
 - **Nivel actual:** el nivel ISTQB más alto de las certificaciones del talento con estado efectivo «Obtenida». Las pendientes y las caducadas no cuentan. Se aplica la misma regla en la matriz y en las exportaciones (Excel y PDF, tabla «Resumen por talento»).
@@ -841,6 +843,19 @@ Todas las exportaciones a PDF (Informes, Informes > Formación y Certificaciones
 - Los colores siguen los de la aplicación (azul marino, azul y grises de la hoja de estilos).
 
 ---
+
+### 6.9 Indicadores de vencimiento junto a las fechas
+
+Un mismo componente muestra junto a la fecha una etiqueta con los días que faltan, contados en días naturales del calendario local. Es solo visual: la ordenación de las tablas y las exportaciones siguen usando la fecha original. El texto emergente y la lectura por lector de pantalla incluyen la fecha exacta. Solo cuentan las fechas ISO válidas (AAAA-MM-DD); un valor vacío o en texto libre no muestra etiqueta.
+
+| Perfil | Fechas | Cuándo se muestra | Textos | Colores |
+|---|---|---|---|---|
+| Vigencia | «Fin de vigencia» de Acuerdos Marco; fecha de renovación o caducidad de las certificaciones por talento; «Fecha de caducidad» del plan de formación | Solo si faltan 90 días o menos, o si ya ha vencido | «Vence en N días», «Vence en 1 día», «Vence hoy», «Vencido hace N días», «Vencido hace 1 día» | Naranja de 90 días hasta el mismo día (incluido); rojo cuando ya ha vencido |
+| Próxima acción | «Fecha próxima acción» de iniciativas, oportunidades, acuerdos marco y proyectos | Siempre que haya fecha, sin límite superior | «Vence en N días», «Vence en 1 día», «Vence hoy», «Vencida hace N días», «Vencida hace 1 día» | Rojo si está vencida; naranja de 0 a 9 días; gris a partir de 10 días |
+
+- **Exclusiones:** no se muestra en acuerdos inactivos o archivados ni en certificaciones «Pendiente». Para la próxima acción tampoco en registros archivados, iniciativas completadas, oportunidades cerradas ni proyectos «Cerrado» (las mismas reglas que el Calendario y «Próximas acciones» de Inicio).
+- **Dónde aparece la próxima acción:** tablas de Iniciativas (y Cross-selling), Oportunidades, Acuerdos Marco y Proyectos; Detalles de acuerdos y de proyectos; tarjetas Kanban de oportunidades; y lista «Próximas acciones» de Inicio. El Kanban y la Lista de iniciativas conservan su aviso de urgencia propio (5.3.3).
+- **Fuera de alcance:** fechas fin de proyectos y del plan, hitos, Calendario e informes (ya muestran los días o son instantáneas mensuales).
 
 ## 7. Informes y fórmulas
 
@@ -1052,7 +1067,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.9.1). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.10.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1185,7 +1200,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 49 ficheros de prueba con `node --test` (cliente y servidor) y 695 pruebas en la versión 2.9.1, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 50 ficheros de prueba con `node --test` (cliente y servidor) y 705 pruebas en la versión 2.10.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1320,10 +1335,10 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.9.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.10.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
-4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.
+4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento y no muestran el indicador «Vence en N días» (6.9).
 5. **Roles.** `admin` y `member` no tienen diferencias funcionales.
 6. **Fórmula de ponderado.** La especificación de referencia (openspec) define Importe × Probabilidad. El código aplica (Importe × QA %) × Probabilidad.
 7. **Borrado físico.** La especificación de referencia indica que no hay borrado físico. El código permite eliminar de forma definitiva oportunidades, iniciativas, acuerdos y maestros sin vínculos.

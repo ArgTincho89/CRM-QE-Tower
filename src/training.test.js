@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ALL_YEARS, CERTIFICATION_STATUS_PLACEHOLDER, NO_DATE_YEAR, NO_CERTIFICATION_LEVEL, addMonths, buildCertificationMatrix, certificationExpiry, currentCertificationLevel,
+  ALL_YEARS, CERTIFICATION_STATUS_PLACEHOLDER, NO_DATE_YEAR, NO_CERTIFICATION_LEVEL, addMonths, buildCertificationMatrix, certificationExpiry, certificationExpiryDate, currentCertificationLevel,
   istqbCertificationLevel,
   certificationMatchesFilters, certificationRecommendation, coursePlanDefaults, courseSelectOptions, effectiveCertificationStatus, filterPlanByYear,
   investmentSummary, matchCourseByName, matchTalentByName, nextFreeStrategyYear, planYearOptions, planYearSummary, strategyTargets,
@@ -287,4 +287,15 @@ test('plan "Avance" tone: over 100 red, above 0 up to 100 green, 0 or empty gray
   assert.equal(planProgressTone(null), 'none');
   assert.equal(planProgressTone(''), 'none');
   assert.equal(planProgressTone('abc'), 'none');
+});
+
+test('one effective expiry date per certification: pending renewal, else computed expiry', () => {
+  const course = { validityMonths: 36 };
+  assert.equal(certificationExpiryDate({ status: 'Obtenida', obtainedDate: '2024-01-10', renewalDate: '2026-12-20' }, course), '2026-12-20', 'renewal date wins');
+  assert.equal(certificationExpiryDate({ status: 'Obtenida', obtainedDate: '2024-01-10' }, course), '2027-01-10', 'computed expiry');
+  assert.equal(certificationExpiryDate({ obtainedDate: '2024-01-10' }, course), '2027-01-10', 'blank status is Obtenida');
+  assert.equal(certificationExpiryDate({ status: 'Obtenida', obtainedDate: '2024-01-10', renewalDate: '2026-12-20', completedDate: '2026-12-01' }, course), '2027-01-10', 'completed renewal falls back');
+  assert.equal(certificationExpiryDate({ status: 'Obtenida', obtainedDate: '2024-01-10' }, { noExpiry: true }), '', '"No expira"');
+  assert.equal(certificationExpiryDate({ status: 'Obtenida', obtainedDate: '2024-01-10', renewalDate: '2026-12-20' }, { noExpiry: true }), '2026-12-20', 'an explicit renewal still counts');
+  assert.equal(certificationExpiryDate({ status: 'Pendiente', renewalDate: '2026-12-20' }, course), '', 'pending certifications have no chip');
 });

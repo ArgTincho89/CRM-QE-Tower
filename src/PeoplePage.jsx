@@ -14,7 +14,7 @@ import {
 import { loadPeopleTab, loadTrainingTab, savePeopleTab, saveTrainingTab } from './preferences.js';
 import { moveColumnTo, orderByIds } from './tableState.js';
 import {
-  DetailsDialog, RecordDialog, RecordPanel, SearchBox, TabStrip, formatDateTime, formatNumber, numberToInput, useCollection, useRecordActions as useSharedRecordActions,
+  DateWithExpiry, DetailsDialog, RecordDialog, RecordPanel, SearchBox, TabStrip, formatDateTime, formatNumber, numberToInput, useCollection, useRecordActions as useSharedRecordActions,
 } from './OperationsUi.jsx';
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
@@ -623,7 +623,7 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
         dateColumn('actualEndDate', 'Fecha Fin Real'),
         { id: 'evidence', label: 'Evidencia', value: (row) => row.evidence, cellClassName: 'ops-wrap' },
         { id: 'nextStep', label: 'Próximo Paso', value: (row) => row.nextStep, cellClassName: 'ops-wrap' },
-        dateColumn('expiryDate', 'Fecha de caducidad'),
+        { ...dateColumn('expiryDate', 'Fecha de caducidad'), render: (row) => <DateWithExpiry date={row.expiryDate} /> },
       ]}
       rows={rows} totalCount={yearRows.length} query={query} onQueryChange={setQuery} searchLabel="Buscar en el plan de formación"
       createLabel="Nueva fila del plan" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove}

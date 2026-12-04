@@ -13,3 +13,12 @@ export function matchesAgreementQuery(agreement, query, clients = [], people = [
 export function filterAgreements(agreements, query, clients = [], people = []) {
   return (agreements || []).filter((item) => matchesAgreementQuery(item, query, clients, people));
 }
+
+/**
+ * Date the "Fin de vigencia" countdown chip uses: the end date of an active ("Vigente"), not
+ * archived agreement, or '' (inactive or archived agreements never show the chip).
+ */
+export function agreementExpiryDate(agreement) {
+  if (!agreement || agreement.archivedAt || (agreement.status || 'active') !== 'active') return '';
+  return String(agreement.endDate ?? '');
+}

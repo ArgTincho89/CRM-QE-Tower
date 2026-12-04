@@ -3,6 +3,7 @@
 // initiatives, closed opportunities, inactive agreements, closed projects, and a record's next
 // action date replaced by an action on the same day) applies here unchanged.
 import { addDays, buildCalendarEvents, daysBetween, parseIsoDate, toLocalIsoDate } from './calendar.js';
+import { expiryCountdown } from './expiry.js';
 
 /** Days after today that the list covers; overdue actions always show. */
 export const UPCOMING_ACTIONS_HORIZON_DAYS = 14;
@@ -104,6 +105,8 @@ export function buildUpcomingActions({ initiatives = [], opportunities = [], agr
         days,
         status: classifyActionDay(days),
         relativeLabel: relativeActionLabel(days),
+        // Same "Vence en X días" chip as every "Fecha próxima acción" (red / orange / gray).
+        countdown: expiryCountdown(event.date, todayIso, 'nextAction'),
         recordType,
         recordTypeLabel: UPCOMING_ACTION_RECORD_TYPES[recordType].label,
         recordTypeTone: UPCOMING_ACTION_RECORD_TYPES[recordType].tone,

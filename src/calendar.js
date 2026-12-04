@@ -190,6 +190,21 @@ function isClosedOpportunity(item) {
 }
 
 /**
+ * True when a record's "Fecha próxima acción" is still live: not archived and not completed
+ * (initiatives), closed (opportunities with an outcome), inactive (agreements) or closed (delivery
+ * projects). `recordType` is 'initiative', 'opportunity', 'agreement' or 'delivery_project'. The
+ * Calendario, Inicio and the next-action chips share this rule.
+ */
+export function isOpenActionRecord(recordType, item) {
+  if (!item) return false;
+  if (recordType === 'initiative') return !item.archivedAt && !isInitiativeCompleted(item);
+  if (recordType === 'opportunity') return !item.archivedAt && !item.archived && !isClosedOpportunity(item);
+  if (recordType === 'agreement') return !item.archivedAt && (!item.status || item.status === 'active');
+  if (recordType === 'delivery_project') return isActiveDeliveryProject(item);
+  return false;
+}
+
+/**
  * All-day calendar events:
  * - Open initiatives, open opportunities and active framework agreements on their "Fecha próxima
  *   acción" (`nextActionDate`). Archived records, completed initiatives, closed opportunities
@@ -223,12 +238,12 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
   // Records whose actions may show, keyed "<entityType>:<id>".
   const visibleRecords = new Map();
   for (const item of initiatives || []) {
-    if (!item || item.archivedAt || isInitiativeCompleted(item)) continue;
+    if (!isOpenActionRecord('initiative', item)) continue;
     visibleRecords.set(`initiative:${item.id}`, item);
     push('initiative', item, item.nextActionDate, { urgency: initiativeUrgency(item, today) });
   }
   for (const item of opportunities || []) {
-    if (!item || item.archivedAt || item.archived || isClosedOpportunity(item)) continue;
+    if (!isOpenActionRecord('opportunity', item)) continue;
     visibleRecords.set(`opportunity:${item.id}`, item);
     push('opportunity', item, item.nextActionDate);
     const milestone = String(item.nextMilestone ?? '').trim();
@@ -243,7 +258,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     }
   }
   for (const item of agreements || []) {
-    if (!item || item.archivedAt || (item.status && item.status !== 'active')) continue;
+    if (!isOpenActionRecord('agreement', item)) continue;
     visibleRecords.set(`agreement:${item.id}`, item);
     push('agreement', item, item.nextActionDate);
     const endLabel = `Fin de vigencia: ${item.id} · ${item.title || ''}`;
@@ -256,7 +271,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     push('assignment', item, item.endDate, { title: label, label, description: label, completed: Boolean(item.completedDate) });
   }
   for (const item of deliveryProjects || []) {
-    if (!isActiveDeliveryProject(item)) continue;
+    if (!isOpenActionRecord('delivery_project', item)) continue;
     visibleRecords.set(`delivery_project:${item.id}`, item);
     const name = item.name || '';
     const actionLabel = `Próxima acción: ${name}`;

@@ -84,6 +84,9 @@ describe('buildUpcomingActions', () => {
     assert.deepEqual([opportunity.recordTypeLabel, opportunity.client, opportunity.responsible], ['Oportunidad', 'Beta', 'Ana Ruiz']);
     assert.deepEqual([project.recordTypeLabel, project.recordName, project.client, project.responsible], ['Proyecto', 'Portal', 'Gamma', 'Pedro']);
     assert.deepEqual([initiative.recordTypeLabel, initiative.actionText, initiative.client], ['Iniciativa', 'Llamar al cliente', 'Acme']);
+    assert.deepEqual(items.map((item) => [item.countdown.tone, item.countdown.label]), [
+      ['danger', 'Vencida hace 3 días'], ['warning', 'Vence hoy'], ['warning', 'Vence en 1 día'], ['warning', 'Vence en 6 días'],
+    ], 'Inicio shows the same next-action chip as the tables');
     // The agreement end date ("Fin de vigencia") is inside the horizon but is not an action.
     assert.ok(items.every((item) => !item.key.startsWith('agreement:end')));
   });
@@ -99,6 +102,7 @@ describe('buildUpcomingActions', () => {
     assert.equal(total, 2);
     assert.deepEqual(items.map((item) => item.recordId), ['O1', 'O2']);
     assert.equal(items[1].relativeLabel, 'En 14 días');
+    assert.deepEqual([items[1].countdown.tone, items[1].countdown.label], ['neutral', 'Vence en 14 días'], '10 days or more is gray');
   });
 
   test('limits the rows but counts every action in the horizon', () => {

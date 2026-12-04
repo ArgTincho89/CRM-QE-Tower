@@ -8,7 +8,7 @@ import {
 import { loadProjectTab, saveProjectTab } from './preferences.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList } from './WorkspaceLinks.jsx';
-import { DetailsDialog, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
+import { DetailsDialog, NextActionDate, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
 import RecordActions from './RecordActions.jsx';
 import RecordComments from './RecordComments.jsx';
 import { deriveNextMilestone } from './recordActions.js';
@@ -189,7 +189,7 @@ function DeliveryProjectsPanel({ clients, towers, services = [], opportunities =
         { id: 'actualCost', label: 'Coste real', value: (row) => row.actualCost, render: (row) => projectMoney(row.actualCost) },
         { id: 'status', label: 'Estado', value: (row) => row.status, render: (row) => <span className={`status-pill ${row.status === 'Cerrado' ? 'gray' : row.status === 'En pausa' ? 'orange' : 'green'}`}>{row.status}</span> },
         dateColumn('startDate', 'Fecha inicio'), dateColumn('endDate', 'Fecha fin'),
-        dateColumn('nextActionDate', 'Fecha próxima acción'),
+        { ...dateColumn('nextActionDate', 'Fecha próxima acción'), render: (row) => <NextActionDate record={row} recordType="delivery_project" /> },
         { id: 'serviceNames', label: 'Servicios', value: (row) => (row.serviceNames || []).join(', ') },
         { id: 'nextMilestoneDate', label: 'Fecha próximo hito', type: 'date', value: (row) => milestoneDate(row.id) },
         { id: 'links', label: 'Enlaces', value: (row) => (row.links || []).map((link) => link.title).join(', '), render: (row) => <WorkspaceLinkList links={row.links} /> },
@@ -245,7 +245,7 @@ function DeliveryProjectsPanel({ clients, towers, services = [], opportunities =
       { label: 'Estado', value: detail.status },
       { label: 'Fecha inicio', value: detail.startDate },
       { label: 'Fecha fin', value: detail.endDate },
-      { label: 'Fecha próxima acción', value: detail.nextActionDate },
+      { label: 'Fecha próxima acción', value: detail.nextActionDate ? <NextActionDate record={detail} recordType="delivery_project" /> : '' },
       { label: 'Fecha próximo hito', value: milestoneDate(detail.id) },
       { label: 'Descripción', value: detail.description },
       { label: 'Servicios', value: (detail.serviceNames || []).join(', ') },
