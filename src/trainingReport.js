@@ -92,6 +92,7 @@ function planReportRow(row, kind) {
     id: row.id,
     kind,
     origin: 'plan',
+    planIds: [row.id],
     talentId: row.talentId || '',
     talentName: text(row.talentName),
     courseId: row.courseId || '',
@@ -116,6 +117,7 @@ function certificationReportRow(record, today) {
     id: record.id,
     kind: 'certification',
     origin: 'talent',
+    planIds: [],
     talentId: record.talentId || '',
     talentName: text(record.talentName),
     courseId: record.courseId || '',
@@ -164,6 +166,7 @@ export function certificationReportRows(plan = [], certifications = [], today = 
     return {
       ...base,
       origin: 'both',
+      planIds: linked.map((row) => row.id),
       course: base.course || latest.course,
       progress: latest.progress,
       estimatedHours: round2(linked.reduce((sum, row) => sum + row.estimatedHours, 0)),
@@ -347,30 +350,99 @@ export function trainingDetailCells(row, tab = DEFAULT_TRAINING_REPORT_TAB) {
   return trainingDetailColumns(tab).map(({ key }) => (NUMBER_KEYS.has(key) ? formatNumber(row[key]) : row[key]));
 }
 
-/** On-screen / exported counters of a tab: `[label, value]`. */
-export function trainingReportCounters(summary, tab = DEFAULT_TRAINING_REPORT_TAB, totalCount = summary.total) {
-  const shown = summary.total === totalCount ? String(totalCount) : `${summary.total} de ${totalCount}`;
-  const hoursCounters = [['Horas estimadas', formatNumber(summary.estimatedHours)], ['Horas dedicadas', formatNumber(summary.dedicatedHours)]];
-  if (tab === 'courses') return [['Filas mostradas', shown], ['Personas', summary.people], ['Completadas', summary.completed], ...hoursCounters];
-  return [
-    ['Filas mostradas', shown],
-    ...(tab === 'all' ? [['Certificaciones', summary.certifications], ['Cursos', summary.courses]] : []),
-    ['Personas', summary.people],
-    ['Obtenidas/completadas', summary.completed],
-    ['En curso/pendientes', summary.inProgress],
-    ['Caducadas', summary.expired],
-    [`Renovación ≤ ${RENEWAL_HORIZON_DAYS} días`, summary.renewalDue],
-    ...hoursCounters,
+/**
+ * KPI cards of a tab, in on-screen order: `{ id, label, value, display, detail, hours, records }`.
+ * `value` is the raw figure, `display` its text (hours formatted, "N de M" when filtered),
+ * `hours` marks the hour cards and `records` are the (filtered) report rows behind the card, used
+ * to navigate to them.
+ * - Cursos: Cursos, Personas, Completadas, Horas estimadas, Horas dedicadas.
+ * - Certificaciones: Certificaciones, Personas, Obtenidas, En curso/pendientes, Caducadas,
+ *   Renovación próxima, Horas estimadas, Horas dedicadas.
+ * - Certificaciones y cursos: Total, Certificaciones, Cursos, Personas, En curso/pendientes,
+ *   Caducadas, Renovación próxima, Horas estimadas, Horas dedicadas and, last, "Certificaciones y
+ *   cursos completados".
+ */
+export function trainingReportCards(rows = [], { tab = DEFAULT_TRAINING_REPORT_TAB, today = '', totalCount } = {}) {
+  const list = (rows || []).filter(Boolean);
+  const total = totalCount ?? list.length;
+  const card = (id, label, records, extra = {}) => ({ id, label, value: records.length, display: String(records.length), detail: '', hours: false, records, ...extra });
+  const hoursCard = (id, label) => {
+    const value = round2(list.reduce((sum, row) => sum + toNumber(row[id]), 0));
+    return card(id, label, list.filter((row) => toNumber(row[id]) > 0), { value, display: formatNumber(value), hours: true });
+  };
+  const totalLabel = { courses: 'Cursos', certifications: 'Certificaciones', all: 'Total' }[tab] || 'Certificaciones';
+  const totalCard = card('total', totalLabel, list, { display: list.length === total ? String(total) : `${list.length} de ${total}` });
+  const peopleCount = new Set(list.map((row) => row.talentId).filter(Boolean)).size;
+  const people = card('people', 'Personas', list.filter((row) => row.talentId), { value: peopleCount, display: String(peopleCount) });
+  const completed = list.filter(isCompleted);
+  const hours = [hoursCard('estimatedHours', 'Horas estimadas'), hoursCard('dedicatedHours', 'Horas dedicadas')];
+  if (tab === 'courses') return [totalCard, people, card('completed', 'Completadas', completed), ...hours];
+  const tracking = [
+    card('inProgress', 'En curso/pendientes', list.filter(isInProgress)),
+    card('expired', 'Caducadas', list.filter(isExpired)),
+    card('renewalDue', 'Renovación próxima', list.filter((row) => isRenewalDue(row, today)), { detail: `≤ ${RENEWAL_HORIZON_DAYS} días o vencida` }),
   ];
+  if (tab === 'all') {
+    return [
+      totalCard,
+      card('certifications', 'Certificaciones', list.filter((row) => row.kind === 'certification')),
+      card('courses', 'Cursos', list.filter((row) => row.kind === 'course')),
+      people,
+      ...tracking,
+      ...hours,
+      card('completed', 'Certificaciones y cursos completados', completed),
+    ];
+  }
+  return [totalCard, people, card('completed', 'Obtenidas', completed), ...tracking, ...hours];
+}
+
+/** Exported counters of a tab, `[label, value]`: the on-screen cards, same labels and order. */
+export function trainingReportCounters(rows = [], options = {}) {
+  return trainingReportCards(rows, options).map((item) => [
+    item.detail ? `${item.label} (${item.detail})` : item.label,
+    item.hours || item.id === 'total' ? item.display : item.value,
+  ]);
+}
+
+/** Personas > Formación sub-tab of each source of the report rows. */
+export const TRAINING_NAVIGATION_TABS = { certifications: 'talentCertifications', plan: 'trainingPlan' };
+
+/**
+ * Where the report rows behind a card live: talent certifications ("Certificaciones por talento")
+ * and plan rows ("Plan de formación"); a merged row belongs to both (its talent certification and
+ * its linked plan rows). `trainingTab` is the sub-tab to open: `prefer` ('certifications' or
+ * 'plan') when that source holds some of the rows, else the source holding most of the rows (ties
+ * go to the certifications). Both id lists travel so each panel can show its own part. null when
+ * there is nothing to open.
+ */
+export function trainingNavigationTarget(records = [], { prefer = '' } = {}) {
+  const list = (records || []).filter(Boolean);
+  const certificationIds = [...new Set(list.filter((row) => row.origin !== 'plan').map((row) => row.id))];
+  const planIds = [...new Set(list.flatMap((row) => row.planIds || []))];
+  if (!certificationIds.length && !planIds.length) return null;
+  const planOnlyRows = list.filter((row) => row.origin === 'plan').length;
+  let source = certificationIds.length >= planOnlyRows ? 'certifications' : 'plan';
+  if (prefer === 'plan' && planIds.length) source = 'plan';
+  if (prefer === 'certifications' && certificationIds.length) source = 'certifications';
+  if (source === 'certifications' && !certificationIds.length) source = 'plan';
+  return { trainingTab: TRAINING_NAVIGATION_TABS[source], certificationIds, planIds };
+}
+
+/** Preferred destination of a card: hours live in the plan, expiry and renewals in the certifications. */
+export function trainingCardPreference(cardId) {
+  if (cardId === 'estimatedHours' || cardId === 'dedicatedHours') return 'plan';
+  if (cardId === 'expired' || cardId === 'renewalDue') return 'certifications';
+  return '';
 }
 
 const FILE_TITLES = { certifications: 'Formación certificaciones', courses: 'Formación cursos', all: 'Formación certificaciones y cursos' };
 
 /**
- * Report export (see src/reportExport.js) of one tab: on-screen counters, the applied filters
- * (with their labels), the per-year table and every detail row grouped by year.
+ * Report export (see src/reportExport.js) of one tab (`rows` = its filtered report rows and
+ * `summary` their summary): on-screen counters, the applied filters (with their labels), the
+ * per-year table and every detail row grouped by year.
  */
-export function buildTrainingReportExport({ tab = DEFAULT_TRAINING_REPORT_TAB, summary, totalCount = summary.total, filters = {}, filterLabels = {}, generatedAt = '' }) {
+export function buildTrainingReportExport({ tab = DEFAULT_TRAINING_REPORT_TAB, rows = [], summary, totalCount = summary.total, today = '', filters = {}, filterLabels = {}, generatedAt = '' }) {
   const tabLabel = TRAINING_REPORT_TABS.find((item) => item.id === tab)?.label || TRAINING_REPORT_TABS[0].label;
   const set = (value) => value && value !== ALL_FILTER;
   const applied = [
@@ -386,7 +458,7 @@ export function buildTrainingReportExport({ tab = DEFAULT_TRAINING_REPORT_TAB, s
     title: `Informe de formación · ${tabLabel}`,
     fileTitle: FILE_TITLES[tab] || FILE_TITLES.certifications,
     generatedAt,
-    counters: trainingReportCounters(summary, tab, totalCount),
+    counters: trainingReportCounters(rows, { tab, today, totalCount }),
     filters: applied,
     tables: [
       { heading: 'Por año', headers: trainingYearHeaders(tab), rows: summary.byYear.map(yearCells) },

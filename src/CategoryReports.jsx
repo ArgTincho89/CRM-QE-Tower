@@ -13,8 +13,9 @@ import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './export
 import { exportTimestamp, reportExportFilename, reportExportPdfDocument, reportExportSheets } from './reportExport.js';
 import { planProgressTone } from './training.js';
 import {
-  ALL_FILTER, DEFAULT_TRAINING_REPORT_TAB, RENEWAL_HORIZON_DAYS, TRAINING_REPORT_TABS,
-  buildTrainingReportExport, filterTrainingReportRows, summarizeTrainingReportTab, trainingDetailColumns, trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
+  ALL_FILTER, DEFAULT_TRAINING_REPORT_TAB, TRAINING_REPORT_TABS,
+  buildTrainingReportExport, filterTrainingReportRows, summarizeTrainingReportTab, trainingCardPreference, trainingDetailColumns, trainingNavigationTarget, trainingReportCards,
+  trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
 } from './trainingReport.js';
 import { opportunityOutcomes } from './data.js';
 import { MISSING_OPPORTUNITY_TYPE_FILTER } from './pipelineFilters.js';
@@ -213,7 +214,7 @@ function TrainingDetailCell({ row, column }) {
 }
 
 /** One tab of Informes > Formación: figures, filters, export and the expandable per-year table. */
-function TrainingPlanReport({ tab, plan, certifications, openPlan, openCertifications }) {
+function TrainingPlanReport({ tab, plan, certifications, openPlan, openRecords }) {
   const notify = useNotice();
   const baseId = useId();
   const today = toLocalIsoDate(new Date());
@@ -236,7 +237,7 @@ function TrainingPlanReport({ tab, plan, certifications, openPlan, openCertifica
   const exportReport = (format) => {
     try {
       const report = buildTrainingReportExport({
-        tab, summary, totalCount: tabRows.length, filters, generatedAt: exportTimestamp(),
+        tab, rows, summary, totalCount: tabRows.length, today, filters, generatedAt: exportTimestamp(),
         filterLabels: { talent: options.people.find((option) => option.value === filters.talentId)?.label },
       });
       if (format === 'pdf') downloadFile(buildPdf(reportExportPdfDocument(report)), reportExportFilename(report.fileTitle, today, 'pdf'), PDF_MIME);
@@ -250,20 +251,11 @@ function TrainingPlanReport({ tab, plan, certifications, openPlan, openCertifica
     {list.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></label>;
   const hasFilters = Object.keys(NO_TRAINING_FILTERS).some((key) => filters[key] !== ALL_FILTER);
-  const shown = summary.total === tabRows.length ? summary.total : `${summary.total} de ${tabRows.length}`;
-  const figures = isCourses
-    ? [['Filas del plan', shown, '', openPlan()], ['Personas', summary.people], ['Completadas', summary.completed], ['Horas estimadas', hours(summary.estimatedHours)], ['Horas dedicadas', hours(summary.dedicatedHours)]]
-    : [
-      ['Filas', shown, '', tab === 'all' ? null : openCertifications()],
-      ...(tab === 'all' ? [['Certificaciones', summary.certifications], ['Cursos', summary.courses]] : []),
-      ['Personas', summary.people],
-      ['Obtenidas/completadas', summary.completed],
-      ['En curso/pendientes', summary.inProgress],
-      ['Caducadas', summary.expired],
-      ['Renovación próxima', summary.renewalDue, `≤ ${RENEWAL_HORIZON_DAYS} días o vencida`],
-      ['Horas estimadas', hours(summary.estimatedHours)],
-      ['Horas dedicadas', hours(summary.dedicatedHours)],
-    ];
+  // Every card opens the exact rows behind it (with the report filters applied); 0 = not clickable.
+  const figures = trainingReportCards(rows, { tab, today, totalCount: tabRows.length }).map((card) => {
+    const target = card.value ? trainingNavigationTarget(card.records, { prefer: trainingCardPreference(card.id) }) : null;
+    return [card.label, card.hours ? hours(card.value) : card.display, card.detail, target ? openRecords(target) : null];
+  });
   return <>
     <p className="report-note">{copy.note}</p>
     <div className="ops-filters report-training-filters" role="group" aria-label={`Filtros del informe de ${copy.noun}`}>
@@ -325,13 +317,14 @@ export function TrainingReport({ onUnauthorized, onNavigate }) {
     savePeopleTab('training');
     saveTrainingTab('trainingPlan');
   });
-  const openCertifications = () => openPage(onNavigate, 'talents', { peopleFilter: { tab: 'training', trainingTab: 'talentCertifications', filter: {} } }, () => {
+  // Opens Personas > Formación on the target's sub-tab with the exact certification and plan ids.
+  const openRecords = ({ trainingTab, certificationIds, planIds }) => openPage(onNavigate, 'talents', { peopleFilter: { tab: 'training', trainingTab, filter: { certificationIds, planIds } } }, () => {
     savePeopleTab('training');
-    saveTrainingTab('talentCertifications');
+    saveTrainingTab(trainingTab);
   });
   return <ReportBlock id="report-training-title" title="Formación" description="Tres pestañas: Certificaciones (certificaciones por talento y certificaciones del plan de formación), Cursos (cursos internos del plan) y Certificaciones y cursos (ambas juntas). Año = el de obtención de la certificación; en el plan, la fecha de inicio, o la de fin prevista o real si falta.">
     <TabStrip tabs={TRAINING_REPORT_TABS} active={tab} onSelect={setTab} label="Informe de formación" className="report-subtabs">
-      {state || <TrainingPlanReport key={tab} tab={tab} plan={plan.records} certifications={certifications.records} openPlan={openPlan} openCertifications={openCertifications} />}
+      {state || <TrainingPlanReport key={tab} tab={tab} plan={plan.records} certifications={certifications.records} openPlan={openPlan} openRecords={openRecords} />}
     </TabStrip>
   </ReportBlock>;
 }

@@ -120,3 +120,25 @@ test('Informes > Formación years expand accessibly in place', () => {
   assert.match(reports, /<tr id=\{detailId\} className="report-detail-row" hidden=\{!open\}>/);
   assert.match(read('./PeoplePage.jsx'), /plan-progress-\$\{planProgressTone\(row\.progress\)\}/);
 });
+
+test('Informes > Formación cards open the exact rows; target panels show a clearable "Filtro aplicado"', () => {
+  const reports = read('./CategoryReports.jsx');
+  const people = read('./PeoplePage.jsx');
+  const training = read('./TrainingPanels.jsx');
+  assert.match(reports, /trainingReportCards\(rows, \{ tab, today, totalCount: tabRows\.length \}\)/);
+  assert.match(reports, /card\.value \? trainingNavigationTarget\(card\.records/, 'cards at 0 are not clickable');
+  assert.match(reports, /filter: \{ certificationIds, planIds \}/);
+  assert.match(people, /trainingNavigationFilters\(subtab, peopleNavigation\.filter \|\| \{\}\)/);
+  assert.match(people, /<ReportRecordFilter count=\{recordIds\.length\} singular="fila del plan"/);
+  assert.match(training, /<ReportRecordFilter count=\{recordIds\.length\} singular="certificación"/);
+  assert.match(training, /<span className="status-pill report-record-filter-chip">Filtro aplicado<\/span>/);
+  assert.match(training, /aria-label="Quitar el filtro aplicado desde Informes y ver todos los registros">Quitar filtro<\/button>/);
+});
+
+test('Personas > Vacaciones uses a padded panel with action cards', () => {
+  const people = read('./PeoplePage.jsx');
+  assert.match(people, /<div className="vacations-body">/);
+  assert.equal((people.match(/<article className="vacations-card"/g) || []).length, 2);
+  assert.match(people, /<ExternalLink className="button button-primary" url=\{VACATIONS_URL\} label="Lista de vacaciones" \/>/);
+  assert.match(read('./styles.css'), /\.vacations-body \{[^}]*padding: 0 20px 20px;/);
+});

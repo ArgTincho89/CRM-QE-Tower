@@ -216,12 +216,38 @@ export function certificationMatchesFilters(record, course, filters = {}, today 
   return true;
 }
 
-/** "Nivel actual" of a talent (sheet "04. Roadmap Certificaciones"). */
-export function certificationLevel(counts) {
-  if ((counts['Core Advanced'] || 0) >= 2) return 'Advanced+';
-  if ((counts['Core Advanced'] || 0) >= 1) return 'Core Advanced';
-  if ((counts.Foundation || 0) >= 1) return 'Foundation';
-  return 'Sin Foundation';
+/** "Nivel actual" values, highest first, and the label of a talent without ISTQB certifications. */
+export const CERTIFICATION_LEVELS = ['Advanced', 'Specialist', 'Foundation'];
+export const NO_CERTIFICATION_LEVEL = '—';
+const LEVEL_OF_CATEGORY = { 'Core Advanced': 'Advanced', 'ISTQB Specialist': 'Specialist', Foundation: 'Foundation' };
+
+/**
+ * ISTQB level of a catalog certification ('Advanced', 'Specialist', 'Foundation' or ''). The
+ * catalog's "Categoría ISTQB" decides (Core Advanced, ISTQB Specialist, Foundation). Entries
+ * outside those categories fall back to their name, only when it is an ISTQB one ("ISTQB", "CTAL",
+ * "CTFL"; case- and accent-insensitive): "Advanced"/"CTAL", then "Specialist", then
+ * "Foundation"/"CTFL". Non-ISTQB names ("Tmap Next foundation") never count.
+ */
+export function istqbCertificationLevel(course) {
+  const fromCategory = LEVEL_OF_CATEGORY[certificationCategory(course)];
+  if (fromCategory) return fromCategory;
+  const tokens = nameTokens(course?.name);
+  const has = (...words) => words.some((word) => tokens.some((token) => token === word || token.startsWith(word)));
+  if (!has('istqb', 'ctal', 'ctfl')) return '';
+  if (has('advanced', 'ctal')) return 'Advanced';
+  if (has('specialist')) return 'Specialist';
+  if (has('foundation', 'ctfl')) return 'Foundation';
+  return '';
+}
+
+/**
+ * "Nivel actual" of a talent from the catalog entries of its obtained certifications (effective
+ * status "Obtenida": pending and expired ones do not count): the highest ISTQB level, Advanced >
+ * Specialist > Foundation, or NO_CERTIFICATION_LEVEL without any.
+ */
+export function currentCertificationLevel(obtainedCourses = []) {
+  const levels = new Set((obtainedCourses || []).map(istqbCertificationLevel));
+  return CERTIFICATION_LEVELS.find((level) => levels.has(level)) || NO_CERTIFICATION_LEVEL;
 }
 
 /** "Recomendación" of a talent (sheet "04. Roadmap Certificaciones"). */
@@ -239,7 +265,7 @@ const emptyCounts = () => ({ ...Object.fromEntries([...CERTIFICATION_CATEGORIES,
  * category order then name, each with its `category`. `rows`: one per talent with records,
  * `{ talentId, talentName, cells: { [courseId]: { record, status, expiry } }, counts, level,
  * recommendation }`; counts hold obtained (not expired) certifications per category, `pending` and
- * `total`. Rows are ranked by total, then Core Advanced, then name.
+ * `total`; `level` is the "Nivel actual" (see currentCertificationLevel). Rows are ranked by total, then Core Advanced, then name.
  */
 export function buildCertificationMatrix(records = [], courses = [], today = '') {
   const courseById = new Map(courses.map((course) => [course.id, course]));
@@ -250,7 +276,7 @@ export function buildCertificationMatrix(records = [], courses = [], today = '')
     .sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category) || String(a.name).localeCompare(String(b.name), 'es', { sensitivity: 'base' }));
   const rows = new Map();
   for (const record of records) {
-    if (!rows.has(record.talentId)) rows.set(record.talentId, { talentId: record.talentId, talentName: record.talentName || '', cells: {}, counts: emptyCounts() });
+    if (!rows.has(record.talentId)) rows.set(record.talentId, { talentId: record.talentId, talentName: record.talentName || '', cells: {}, counts: emptyCounts(), obtained: [] });
     const row = rows.get(record.talentId);
     const course = courseById.get(record.courseId);
     const status = effectiveCertificationStatus(record, course, today);
@@ -259,9 +285,10 @@ export function buildCertificationMatrix(records = [], courses = [], today = '')
     else if (status === 'Obtenida') {
       row.counts[certificationCategory(course)] += 1;
       row.counts.total += 1;
+      row.obtained.push(course || { istqbCategory: record.courseCategory, name: record.courseName });
     }
   }
-  const ranked = [...rows.values()].map((row) => ({ ...row, level: certificationLevel(row.counts), recommendation: certificationRecommendation(row.counts) }))
+  const ranked = [...rows.values()].map(({ obtained, ...row }) => ({ ...row, level: currentCertificationLevel(obtained), recommendation: certificationRecommendation(row.counts) }))
     .sort((a, b) => b.counts.total - a.counts.total || b.counts['Core Advanced'] - a.counts['Core Advanced'] || a.talentName.localeCompare(b.talentName, 'es', { sensitivity: 'base' }));
   return { columns, rows: ranked };
 }
@@ -453,6 +480,7 @@ export function buildCertificationExport({ records = [], totalCount = records.le
     ['Estado', String(filters.status ?? '').trim()],
     ['Categoría', String(filters.category ?? '').trim()],
     ['Talento', talentName],
+    ['Selección desde Informes', String(filters.selection ?? '').trim()],
   ].filter(([, value]) => value);
   const summaryRows = matrix.rows.map((row, index) => [
     index + 1, row.talentName, ...CERTIFICATION_CATEGORIES.map((category) => row.counts[category]), row.counts.pending, row.counts.total, row.level,
@@ -497,14 +525,17 @@ export function certificationExportSheets(report) {
   ];
 }
 
-/** PDF document of a certification export: counters and filters, then both tables. */
+/**
+ * PDF document of a certification export (shared layout of buildPdf): counters as KPI tiles, the
+ * applied filters box, then both tables.
+ */
 export function certificationExportPdfDocument(report) {
   return {
     title: report.title,
     subtitle: `Generado el ${report.generatedAt}`,
     blocks: [
-      { type: 'keyValue', items: report.counters },
-      ...(report.filters.length ? [{ type: 'keyValue', heading: 'Filtros aplicados', items: report.filters }] : []),
+      { type: 'kpis', items: report.counters.map(([label, value]) => [label, String(value ?? '')]) },
+      { type: 'filters', heading: 'Filtros aplicados', items: report.filters },
       { type: 'table', ...report.summaryTable },
       { type: 'table', ...report.detailTable },
     ],

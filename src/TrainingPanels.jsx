@@ -44,12 +44,25 @@ function certificationTitle(cell, columnName) {
   return parts.join(' · ');
 }
 
+/**
+ * "Filtro aplicado" notice of a panel opened from a report card with the exact records behind it;
+ * "Quitar filtro" shows every record again.
+ */
+export function ReportRecordFilter({ count, singular, plural, onClear }) {
+  return <p className="report-record-filter" role="status">
+    <span className="status-pill report-record-filter-chip">Filtro aplicado</span>
+    <span>{pluralize(count, singular, plural)} {count === 1 ? 'seleccionada' : 'seleccionadas'} desde Informes.</span>
+    <button type="button" className="button button-secondary" onClick={onClear} aria-label="Quitar el filtro aplicado desde Informes y ver todos los registros">Quitar filtro</button>
+  </p>;
+}
+
 export function TalentCertificationsPanel({ collection, courses = [], talents = [], eyebrow, onNotice, certificationTarget = null, onCertificationTargetHandled, filter = null }) {
   const [view, setView] = useState('matrix');
   const [query, setQuery] = useState(filter?.query || '');
   const [statusFilter, setStatusFilter] = useState(filter?.status || '');
   const [categoryFilter, setCategoryFilter] = useState(filter?.category || '');
   const [talentFilter, setTalentFilter] = useState(filter?.talentId || '');
+  const [recordIds, setRecordIds] = useState(Array.isArray(filter?.recordIds) ? filter.recordIds : null);
   const today = toLocalIsoDate(new Date());
   const actions = useRecordActions('talent-certifications', { reload: collection.reload, onNotice, eyebrow, describe: (row) => `${row.talentName} · ${row.courseName}`, noun: 'la certificación' });
   // A calendar click queues the exact certification to edit; consume it once the list has loaded.
@@ -68,10 +81,12 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
     setStatusFilter(filter.status || '');
     setCategoryFilter(filter.category || '');
     setTalentFilter(filter.talentId || '');
+    setRecordIds(Array.isArray(filter.recordIds) ? filter.recordIds : null);
   }, [filter]);
   const byId = courseById(courses);
   const searched = filterRecords(collection.records, query, ['talentName', 'courseName', 'courseCategory', 'status', 'notes']);
-  const records = searched.filter((row) => certificationMatchesFilters(row, byId.get(row.courseId), { status: statusFilter, category: categoryFilter, talentId: talentFilter }, today));
+  const records = searched.filter((row) => certificationMatchesFilters(row, byId.get(row.courseId), { status: statusFilter, category: categoryFilter, talentId: talentFilter }, today))
+    .filter((row) => !recordIds || recordIds.includes(row.id));
   const matrix = buildCertificationMatrix(records, courses, today);
   const editing = actions.editing;
   const statusOf = (row) => effectiveCertificationStatus(row, byId.get(row.courseId), today);
@@ -88,14 +103,16 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
     <label className="filter-select ops-filter-select"><span>Talento</span><select value={talentFilter} onChange={(event) => setTalentFilter(event.target.value)}><option value="">Todos</option>{talentOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
     {viewSwitch}
   </div>;
-  const hasFilters = Boolean(query.trim() || statusFilter || categoryFilter || talentFilter);
+  const recordFilter = recordIds && <ReportRecordFilter count={recordIds.length} singular="certificación" plural="certificaciones" onClear={() => setRecordIds(null)} />;
+  const hasFilters = Boolean(query.trim() || statusFilter || categoryFilter || talentFilter || recordIds);
   const certifiedPeople = countCertifiedPeople(records, courses, today);
   const certifiedLabel = pluralize(certifiedPeople, 'persona certificada', 'personas certificadas');
   const exportCertifications = (format) => {
     try {
       const report = buildCertificationExport({
         records, totalCount: collection.records.length, courses, today,
-        filters: { query, status: statusFilter, category: categoryFilter, talentId: talentFilter, talentName: talentOptions.find((option) => option.value === talentFilter)?.label },
+        filters: { query, status: statusFilter, category: categoryFilter, talentId: talentFilter, talentName: talentOptions.find((option) => option.value === talentFilter)?.label,
+          selection: recordIds ? pluralize(recordIds.length, 'certificación', 'certificaciones') : '' },
       });
       if (format === 'pdf') downloadFile(buildPdf(certificationExportPdfDocument(report)), certificationExportFilename(today, 'pdf'), PDF_MIME);
       else downloadFile(buildXlsx(certificationExportSheets(report)), certificationExportFilename(today, 'xlsx'), XLSX_MIME);
@@ -123,6 +140,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
         onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar certificación de ${row.talentName}`}
         emptyMessage="Todavía no hay certificaciones registradas." loading={collection.loading} error={collection.error} onRetry={collection.reload}>
         {filterControls}
+        {recordFilter}
       </RecordPanel>
       : <section className="secondary-panel">
         <div className="secondary-panel-heading"><div><h2>Certificaciones por talento</h2><p>{description} Pulsa una celda para editarla o una celda vacía para registrarla.</p></div><span className="record-count">{pluralize(matrix.rows.length, 'talento', 'talentos')} · {certifiedLabel} · {pluralize(records.length, 'certificación', 'certificaciones')}</span></div>
@@ -134,6 +152,7 @@ export function TalentCertificationsPanel({ collection, courses = [], talents = 
           </div>
         </div>
         {filterControls}
+        {recordFilter}
         <ul className="ops-legend ops-legend-row" aria-label="Leyenda">
           <li><span className="ops-matrix-cell" aria-hidden="true">✅</span> Obtenida</li>
           <li><span className="ops-matrix-cell" aria-hidden="true">⏳</span> Pendiente</li>

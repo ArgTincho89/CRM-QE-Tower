@@ -76,7 +76,10 @@ test('sheets and PDF document carry the same counters, filters and tables', () =
   assert.deepEqual(sheets[1], { name: 'Por cliente', rows: [['Cliente', 'Acuerdos'], ['Acme', 2], ['Beta', '']], boldRows: [0] });
   const pdf = reportExportPdfDocument(report);
   assert.equal(pdf.subtitle, 'Generado el 2026-12-04 10:00');
-  assert.deepEqual(pdf.blocks.map((block) => block.type), ['keyValue', 'keyValue', 'table']);
+  assert.deepEqual(pdf.blocks.map((block) => block.type), ['kpis', 'filters', 'table']);
+  assert.deepEqual(pdf.blocks[0].items, [['Activos', '4']]);
+  assert.deepEqual(pdf.blocks[1], { type: 'filters', heading: 'Filtros aplicados', items: [['Año', '2026']] });
+  assert.deepEqual(reportExportPdfDocument({ title: 'Vacío' }).blocks, [{ type: 'filters', heading: 'Filtros aplicados', items: [] }], 'the filters box is always shown');
   assert.deepEqual(pdf.blocks[2].rows, [['Acme', '2'], ['Beta', '']]);
   assert.ok(buildXlsx(sheets).length > 0);
   assert.ok(buildPdf(pdf).length > 0);

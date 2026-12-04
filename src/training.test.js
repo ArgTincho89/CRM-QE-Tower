@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ALL_YEARS, CERTIFICATION_STATUS_PLACEHOLDER, NO_DATE_YEAR, addMonths, buildCertificationMatrix, certificationExpiry, certificationLevel,
+  ALL_YEARS, CERTIFICATION_STATUS_PLACEHOLDER, NO_DATE_YEAR, NO_CERTIFICATION_LEVEL, addMonths, buildCertificationMatrix, certificationExpiry, currentCertificationLevel,
+  istqbCertificationLevel,
   certificationMatchesFilters, certificationRecommendation, coursePlanDefaults, courseSelectOptions, effectiveCertificationStatus, filterPlanByYear,
   investmentSummary, matchCourseByName, matchTalentByName, nextFreeStrategyYear, planYearOptions, planYearSummary, strategyTargets,
   summarizeCertifications, validityLabel,
@@ -76,11 +77,50 @@ test('expiry derives from the obtained date and catalog validity', () => {
   assert.equal(effectiveCertificationStatus({ status: 'Obtenida', obtainedDate: '2020-01-01' }, { noExpiry: true }, '2026-01-01'), 'Obtenida');
 });
 
-test('level and recommendation follow the roadmap sheet rules', () => {
-  assert.equal(certificationLevel({ Foundation: 1, 'Core Advanced': 2 }), 'Advanced+');
-  assert.equal(certificationLevel({ Foundation: 1, 'Core Advanced': 1 }), 'Core Advanced');
-  assert.equal(certificationLevel({ Foundation: 1 }), 'Foundation');
-  assert.equal(certificationLevel({}), 'Sin Foundation');
+test('ISTQB level of a catalog entry comes from "Categoría ISTQB", else from an ISTQB name', () => {
+  assert.equal(istqbCertificationLevel({ name: 'ISTQB Advanced Test Analyst (CTAL-TA)', istqbCategory: 'Core Advanced' }), 'Advanced');
+  assert.equal(istqbCertificationLevel({ name: 'ISTQB Certified Tester AI Testing (CT-AI)', istqbCategory: 'ISTQB Specialist' }), 'Specialist');
+  assert.equal(istqbCertificationLevel({ name: 'ISTQB Certified Tester Agile Tester (CTFL-AT)', istqbCategory: 'foundation' }), 'Foundation');
+  assert.equal(istqbCertificationLevel({ name: 'Tmap Next foundation', istqbCategory: 'Extras' }), '', 'non-ISTQB names never count');
+  assert.equal(istqbCertificationLevel({ name: 'AWS Cloud Practitioner (CLF-C02)', istqbCategory: 'Extras' }), '');
+  assert.equal(istqbCertificationLevel({ name: 'istqb ADVANCED Level Security Tester', istqbCategory: '' }), 'Advanced', 'name fallback is case-insensitive');
+  assert.equal(istqbCertificationLevel({ name: 'ISTQB Mobile Application Testing Specialist', istqbCategory: 'Otras' }), 'Specialist');
+  assert.equal(istqbCertificationLevel({ name: 'ISTQB Foundation Level', istqbCategory: '' }), 'Foundation');
+  assert.equal(istqbCertificationLevel({ name: 'Certified Tester (CTFL)' }), 'Foundation', 'CTFL code alone identifies ISTQB');
+  assert.equal(istqbCertificationLevel(null), '');
+});
+
+test('"Nivel actual" is the highest ISTQB level: Advanced > Specialist > Foundation, else "—"', () => {
+  const foundation = { name: 'ISTQB Foundation (CTFL)', istqbCategory: 'Foundation' };
+  const specialist = { name: 'ISTQB AI Testing (CT-AI)', istqbCategory: 'ISTQB Specialist' };
+  const advanced = { name: 'ISTQB Advanced Test Manager (CTAL-TM)', istqbCategory: 'Core Advanced' };
+  const extra = { name: 'AWS Cloud Practitioner', istqbCategory: 'Extras' };
+  assert.equal(currentCertificationLevel([foundation, specialist, advanced]), 'Advanced');
+  assert.equal(currentCertificationLevel([foundation, specialist, extra]), 'Specialist');
+  assert.equal(currentCertificationLevel([extra, foundation]), 'Foundation');
+  assert.equal(currentCertificationLevel([extra]), NO_CERTIFICATION_LEVEL);
+  assert.equal(currentCertificationLevel([]), '—');
+});
+
+test('matrix level counts only obtained (not pending or expired) certifications', () => {
+  const courses = [
+    { id: 'f', name: 'ISTQB Foundation (CTFL)', istqbCategory: 'Foundation' },
+    { id: 's', name: 'ISTQB AI Testing (CT-AI)', istqbCategory: 'ISTQB Specialist' },
+    { id: 'a', name: 'ISTQB Advanced Test Analyst (CTAL-TA)', istqbCategory: 'Core Advanced', validityMonths: 12 },
+  ];
+  const records = [
+    { id: '1', talentId: 't1', talentName: 'Ana', courseId: 'f', status: 'Obtenida' },
+    { id: '2', talentId: 't1', talentName: 'Ana', courseId: 's', status: 'Pendiente' },
+    { id: '3', talentId: 't1', talentName: 'Ana', courseId: 'a', status: 'Obtenida', obtainedDate: '2020-01-01' },
+    { id: '4', talentId: 't2', talentName: 'Beto', courseId: 's', status: 'Obtenida' },
+    { id: '5', talentId: 't3', talentName: 'Carla', courseId: 'x', courseName: 'ISTQB Advanced Test Manager', status: 'Obtenida' },
+    { id: '6', talentId: 't4', talentName: 'Dani', courseId: 's', status: 'Pendiente' },
+  ];
+  const levels = Object.fromEntries(buildCertificationMatrix(records, courses, '2026-01-01').rows.map((row) => [row.talentName, row.level]));
+  assert.deepEqual(levels, { Ana: 'Foundation', Beto: 'Specialist', Carla: 'Advanced', Dani: '—' });
+});
+
+test('recommendation follows the roadmap sheet rules', () => {
   assert.equal(certificationRecommendation({}), 'Obtener ISTQB Foundation');
   assert.equal(certificationRecommendation({ Foundation: 1 }), 'Priorizar CTAL-TA / CTAL-TM / CTAL-TAE según rol');
   assert.equal(certificationRecommendation({ Foundation: 1, 'Core Advanced': 1 }), 'Complementar con Cloud / IA / DevOps / Security');
@@ -204,7 +244,7 @@ test('certification export repeats the on-screen counters, applied filters and b
   assert.deepEqual(report.counters, [['Registros mostrados', '5 de 9'], ['Talentos', 2], ['Personas certificadas', 1], ['Certificaciones', 5]]);
   assert.deepEqual(report.filters, [['Búsqueda', 'fun'], ['Categoría', 'Foundation'], ['Talento', 'Beto Pérez']]);
   assert.deepEqual(report.summaryTable.headers, ['Nº', 'Talento', 'Foundation', 'Core Advanced', 'ISTQB Specialist', 'Extras', 'Pendientes', 'Total', 'Nivel actual']);
-  assert.deepEqual(report.summaryTable.rows, [[1, 'Beto', 1, 0, 0, 1, 1, 2, 'Foundation'], [2, 'Ana', 0, 0, 0, 0, 1, 0, 'Sin Foundation']]);
+  assert.deepEqual(report.summaryTable.rows, [[1, 'Beto', 1, 0, 0, 1, 1, 2, 'Foundation'], [2, 'Ana', 0, 0, 0, 0, 1, 0, '—']]);
   assert.deepEqual(report.detailTable.headers, ['Talento', 'Certificación', 'Categoría', 'Estado', 'Fecha de obtención', 'Fecha de renovación', 'Notas']);
   assert.deepEqual(report.detailTable.rows.map((row) => [row[0], row[1], row[3]]), [
     ['Ana', 'Avanzado Y', 'Pendiente'], ['Ana', 'Fundación X', 'Caducada'], ['Beto', 'Avanzado Y', 'Pendiente'], ['Beto', 'Extra Z', 'Obtenida'], ['Beto', 'Fundación X', 'Obtenida'],
@@ -225,7 +265,12 @@ test('certification export repeats the on-screen counters, applied filters and b
   assert.equal(detalle.name, 'Detalle');
   assert.equal(detalle.rows.length, 6);
   const pdf = certificationExportPdfDocument(report);
-  assert.deepEqual(pdf.blocks.map((block) => block.heading || block.type), ['keyValue', 'Filtros aplicados', 'Resumen por talento', 'Detalle de certificaciones']);
+  assert.deepEqual(pdf.blocks.map((block) => block.heading || block.type), ['kpis', 'Filtros aplicados', 'Resumen por talento', 'Detalle de certificaciones']);
+  assert.deepEqual(pdf.blocks[0].items[0], ['Registros mostrados', '5 de 9']);
+  assert.equal(pdf.blocks[1].type, 'filters');
+  const selected = buildCertificationExport({ records, courses: COURSES, filters: { selection: '3 certificaciones' } });
+  assert.deepEqual(selected.filters, [['Selección desde Informes', '3 certificaciones']]);
+  assert.deepEqual(certificationExportPdfDocument(unfiltered).blocks[1], { type: 'filters', heading: 'Filtros aplicados', items: [] }, 'the filters box is always present');
   assert.equal(certificationExportFilename('2026-01-02', 'pdf'), 'certificaciones-por-talento-2026-01-02.pdf');
 });
 

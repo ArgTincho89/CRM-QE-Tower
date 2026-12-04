@@ -20,9 +20,9 @@ import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
 import { formatCurrency } from './money.js';
 import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planProgressTone, planYearOptions, validityLabel } from './training.js';
-import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
+import { ReportRecordFilter, TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
 import RecordActions from './RecordActions.jsx';
-import { findAssignmentNavigationTarget } from './peopleNavigation.js';
+import { findAssignmentNavigationTarget, trainingNavigationFilters } from './peopleNavigation.js';
 
 const EYEBROW = 'PERSONAS';
 const TALENT_CATEGORY_LABELS = { 'QA Tester': 'Analista de pruebas QA', 'QA Engineer': 'Ingeniero/a QA', 'QA Otros': 'Otros perfiles QA' };
@@ -80,7 +80,10 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
       const subtab = peopleNavigation.trainingTab || 'trainingPlan';
       setTrainingTab(subtab);
       saveTrainingTab(subtab);
-      if (subtab === 'trainingPlan') setPlanFilter(peopleNavigation.filter || {});
+      // Informes > Formación cards filter both panels to the exact rows behind the card.
+      const { planFilter: nextPlanFilter, certificationFilter: nextCertificationFilter } = trainingNavigationFilters(subtab, peopleNavigation.filter || {});
+      if (nextPlanFilter) setPlanFilter(nextPlanFilter);
+      if (nextCertificationFilter) setCertificationFilter(nextCertificationFilter);
     }
   }, [peopleNavigation]);
   useEffect(() => {
@@ -469,22 +472,35 @@ function AssignmentsPanel({ collection, talents, towers, lobs, clients, reportFi
 const COURSE_TEXT_FIELDS = [['family', 'Familia'], ['istqbCategory', 'Categoría ISTQB'], ['types', 'Tipos'], ['provider', 'Proveedor'], ['level', 'Nivel']];
 
 /** Link opened in a new tab, only for http(s) URLs. */
-function ExternalLink({ url, label = 'Abrir' }) {
+function ExternalLink({ url, label = 'Abrir', className }) {
   const href = safeExternalUrl(url);
-  return href ? <a href={href} target="_blank" rel="noopener noreferrer">{label}<span className="sr-only"> (se abre en una pestaña nueva)</span></a> : '—';
+  return href ? <a className={className} href={href} target="_blank" rel="noopener noreferrer">{label}<span className="sr-only"> (se abre en una pestaña nueva)</span></a> : '—';
 }
 
 /** SAP team-calendar shortcut through an explicitly installed userscript. */
 function VacationsPanel() {
-  return <section className="secondary-panel vacations-panel">
-    <div className="secondary-panel-heading"><div><h2>Vacaciones</h2><p>Consulta de ausencias en SuccessFactors.</p></div></div>
-    <div className="vacations-actions"><ExternalLink url={VACATIONS_URL} label="Lista de vacaciones" /></div>
-    <h3>Calendario de equipo (reportes directos)</h3>
-    <p>Para aplicar el filtro con un clic, instala y autoriza una sola vez el userscript en tu navegador. El CRM no puede inyectar código en SAP por ser otro origen.</p>
-    <p><a className="button button-secondary" href={TEAM_ABSENCE_USERSCRIPT_PATH} target="_blank" rel="noopener noreferrer">Instalar userscript de SAP<span className="sr-only"> (se abre en una pestaña nueva)</span></a></p>
-    <p>Después de instalarlo, abre el acceso directo. El userscript solo actúa en el tenant de SuccessFactors indicado y cuando la URL incluye el marcador dedicado; no lee credenciales ni realiza solicitudes externas.</p>
-    <p><ExternalLink url={TEAM_ABSENCE_URL} label="Abrir calendario de equipo con reportes directos" /></p>
-    <p>Acceso directo sin automatización: <ExternalLink url={VACATIONS_URL} label="abrir /sf/timeoff" />.</p>
+  return <section className="secondary-panel vacations-panel" aria-labelledby="vacations-title">
+    <div className="secondary-panel-heading"><div><h2 id="vacations-title">Vacaciones</h2><p>Consulta de ausencias en SuccessFactors. Los datos de vacaciones se gestionan en SAP; desde aquí se abren sus accesos directos.</p></div></div>
+    <div className="vacations-body">
+      <article className="vacations-card" aria-labelledby="vacations-list-title">
+        <h3 id="vacations-list-title">Lista de vacaciones</h3>
+        <p>Abre la consulta de ausencias de SuccessFactors (/sf/timeoff) con tu sesión corporativa.</p>
+        <div className="vacations-card-actions"><ExternalLink className="button button-primary" url={VACATIONS_URL} label="Lista de vacaciones" /></div>
+      </article>
+      <article className="vacations-card" aria-labelledby="vacations-team-title">
+        <h3 id="vacations-team-title">Calendario de equipo (reportes directos)</h3>
+        <ol className="vacations-steps">
+          <li>Para aplicar el filtro con un clic, instala y autoriza una sola vez el userscript en tu navegador. El CRM no puede inyectar código en SAP por ser otro origen.</li>
+          <li>Después de instalarlo, abre el acceso directo del calendario de equipo.</li>
+        </ol>
+        <div className="vacations-card-actions">
+          <a className="button button-secondary" href={TEAM_ABSENCE_USERSCRIPT_PATH} target="_blank" rel="noopener noreferrer">Instalar userscript de SAP<span className="sr-only"> (se abre en una pestaña nueva)</span></a>
+          <ExternalLink className="button button-primary" url={TEAM_ABSENCE_URL} label="Abrir calendario de equipo con reportes directos" />
+        </div>
+        <p className="vacations-note">El userscript solo actúa en el tenant de SuccessFactors indicado y cuando la URL incluye el marcador dedicado; no lee credenciales ni realiza solicitudes externas.</p>
+        <p className="vacations-note">Acceso directo sin automatización: <ExternalLink url={VACATIONS_URL} label="abrir /sf/timeoff" />.</p>
+      </article>
+    </div>
   </section>;
 }
 
@@ -570,11 +586,13 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
   const [query, setQuery] = useState('');
   const [yearFilter, setYearFilter] = useState(filter?.year || String(currentYear));
   const [statusFilter, setStatusFilter] = useState(filter?.status || '');
+  const [recordIds, setRecordIds] = useState(Array.isArray(filter?.recordIds) ? filter.recordIds : null);
   const actions = useRecordActions('training-plan', { reload: collection.reload, onNotice, describe: (row) => `${row.talentName} · ${row.courseLabel}`, noun: 'la fila del plan' });
   useEffect(() => {
     if (!filter) return;
     setYearFilter(filter.year || String(currentYear));
     setStatusFilter(filter.status || '');
+    setRecordIds(Array.isArray(filter.recordIds) ? filter.recordIds : null);
   }, [filter, currentYear]);
   const statusOptions = mergeOptions(PLAN_STATUS_DEFAULTS, collection.records.map((row) => row.status));
   const visibleStatusOptions = statusFilter === 'none' ? mergeOptions(statusOptions, ['Sin informar']) : statusOptions;
@@ -584,7 +602,8 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
     : baseYearOptions;
   const yearRows = filterPlanByYear(collection.records, yearFilter);
   const rows = filterRecords(yearRows, query, ['talentName', 'task', 'courseLabel', 'family', 'status', 'evidence', 'nextStep'])
-    .filter((row) => !statusFilter || (statusFilter === 'none' ? !row.status : row.status === statusFilter));
+    .filter((row) => !statusFilter || (statusFilter === 'none' ? !row.status : row.status === statusFilter))
+    .filter((row) => !recordIds || recordIds.includes(row.id));
   const editing = actions.editing;
   const courseById = new Map(courses.map((course) => [course.id, course]));
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
@@ -617,6 +636,7 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
         <label className="filter-select ops-filter-select"><span>Estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">Todos</option>{visibleStatusOptions.map((status) => <option key={status} value={status === 'Sin informar' ? 'none' : status}>{status}</option>)}</select></label>
         {yearFilter !== ALL_YEARS && <span className="field-hint">Filas cuya «Fecha Inicio» es de ese año; «Sin fecha» agrupa las filas sin fecha de inicio.</span>}
       </div>
+      {recordIds && <ReportRecordFilter count={recordIds.length} singular="fila del plan" plural="filas del plan" onClear={() => setRecordIds(null)} />}
     </RecordPanel>
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar fila del plan' : 'Nueva fila del plan'}
       fields={[

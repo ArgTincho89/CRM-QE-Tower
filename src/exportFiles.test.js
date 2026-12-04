@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPdf, buildXlsx, columnName, crc32, fitText, sanitizeSheetNames, textWidth, toWinAnsi } from './exportFiles.js';
+import {
+  PDF_APP_NAME, PDF_FOOTER_NOTE, PDF_NO_FILTERS, buildPdf, buildXlsx, columnName, crc32, fitText, isNumericCell, layoutPdf, numericColumns, sanitizeSheetNames, textWidth, toWinAnsi,
+} from './exportFiles.js';
 
 // Synthetic data only.
 const decoder = new TextDecoder();
@@ -145,5 +147,76 @@ test('pdf tables paginate, repeating the header row and numbering every page', (
   assert.equal((text.match(/\(Talento\) Tj/g) || []).length, pages, 'header row repeated on every page');
   assert.ok(text.includes(`(P\\341gina ${pages} de ${pages}) Tj`));
   assert.ok(text.includes('(Talento 120) Tj'));
+  parsePdf(text);
+});
+
+const texts = (page, role) => page.texts.filter((item) => item.role === role).map((item) => item.text);
+
+test('pdf layout: header band, KPI tiles, filters box and footer on every page', () => {
+  const rows = Array.from({ length: 90 }, (_, index) => [`Talento ${index + 1}`, 'Obtenida', String(index)]);
+  const { pages, width } = layoutPdf({
+    title: 'Informe de formación · Certificaciones',
+    subtitle: 'Generado el 2026-12-04 10:00',
+    blocks: [
+      { type: 'kpis', items: [['Certificaciones', '6'], ['Personas', '5'], ['Horas dedicadas', '42']] },
+      { type: 'filters', heading: 'Filtros aplicados', items: [['Año', '2026'], ['Persona', 'Ana']] },
+      { type: 'table', heading: 'Detalle', headers: ['Talento', 'Estado', 'Horas'], rows },
+    ],
+  });
+  assert.ok(pages.length >= 2, `90 rows need several pages (got ${pages.length})`);
+  pages.forEach((page, index) => {
+    assert.deepEqual(texts(page, 'app'), [PDF_APP_NAME.toUpperCase()]);
+    assert.deepEqual(texts(page, 'title'), ['Informe de formación · Certificaciones']);
+    assert.deepEqual(texts(page, 'subtitle'), ['Generado el 2026-12-04 10:00']);
+    assert.deepEqual(texts(page, 'footer-note'), [PDF_FOOTER_NOTE]);
+    assert.deepEqual(texts(page, 'page-number'), [`Página ${index + 1} de ${pages.length}`]);
+    assert.deepEqual(texts(page, 'table-header'), ['Talento', 'Estado', 'Horas'], 'header row repeated on every page');
+    assert.match(page.ops[0], / rg 0 537 842 58 re f$/, 'navy header band across the top');
+  });
+  assert.deepEqual(texts(pages[0], 'kpi-label'), ['Certificaciones', 'Personas', 'Horas dedicadas']);
+  assert.deepEqual(texts(pages[0], 'kpi-value'), ['6', '5', '42']);
+  assert.deepEqual(texts(pages[0], 'filters-heading'), ['Filtros aplicados']);
+  assert.deepEqual(texts(pages[0], 'filter'), ['Año:', '2026', 'Persona:', 'Ana']);
+  assert.deepEqual(texts(pages[0], 'heading'), ['Detalle']);
+  assert.deepEqual(texts(pages[1], 'heading'), ['Detalle (continuación)']);
+  assert.equal(pages.flatMap((page) => texts(page, 'cell')).filter((value) => value.startsWith('Talento ')).length, 90, 'every row is drawn once');
+  // Numbers are right-aligned at the column edge; text columns start at the left padding.
+  const numbers = pages[0].texts.filter((item) => item.role === 'cell' && /^\d+$/.test(item.text));
+  const edges = new Set(numbers.map((item) => Math.round(item.x + textWidth(item.text, item.size))));
+  assert.equal(edges.size, 1, 'all numbers end at the same x');
+  assert.ok([...edges][0] <= width - 36);
+  const names = pages[0].texts.filter((item) => item.role === 'cell' && item.text.startsWith('Talento '));
+  assert.equal(new Set(names.map((item) => item.x)).size, 1);
+  // Zebra: every second data row gets a background fill.
+  assert.ok(pages[0].ops.some((op) => op.startsWith('0.96 0.97 0.98 rg')), 'zebra fill colour present');
+});
+
+test('pdf layout shows "Sin filtros" and "Sin registros" placeholders', () => {
+  const { pages } = layoutPdf({ title: 'Vacío', blocks: [{ type: 'filters', items: [] }, { type: 'table', heading: 'Detalle', headers: ['A', 'B'], rows: [] }] });
+  assert.equal(pages.length, 1);
+  assert.deepEqual(texts(pages[0], 'filters-heading'), ['Filtros aplicados']);
+  assert.deepEqual(texts(pages[0], 'filter'), [PDF_NO_FILTERS]);
+  assert.deepEqual(texts(pages[0], 'cell'), ['Sin registros.']);
+  assert.deepEqual(texts(pages[0], 'page-number'), ['Página 1 de 1']);
+  assert.deepEqual(texts(pages[0], 'subtitle'), []);
+});
+
+test('pdf numeric detection: amounts, hours and percentages align right', () => {
+  assert.ok(isNumericCell('1.234,5'));
+  assert.ok(isNumericCell('40 h'));
+  assert.ok(isNumericCell('12 %'));
+  assert.ok(isNumericCell('1.000 €'));
+  assert.ok(!isNumericCell('2026-12-04'), 'dates stay left');
+  assert.ok(!isNumericCell('6 de 8'));
+  assert.deepEqual(numericColumns(['Nombre', 'Total', 'Vacía'], [['Ana', '3', ''], ['Bea', '', '']]), [false, true, false]);
+});
+
+test('every PDF page carries the confidentiality note in the byte stream', () => {
+  const text = latin1(buildPdf({ title: 'T', blocks: [{ type: 'table', headers: ['A'], rows: Array.from({ length: 80 }, (_, index) => [String(index)]) }] }));
+  const pages = Number(/\/Count (\d+) >>/.exec(text)[1]);
+  assert.ok(pages >= 2);
+  const note = `(Confidencial ${String.fromCharCode(92)}226 uso interno) Tj`;
+  assert.equal(text.split(note).length - 1, pages, 'the en dash is written as WinAnsi octal 226');
+  assert.match(text, /\/Author \(QE Operations Centre\)/);
   parsePdf(text);
 });

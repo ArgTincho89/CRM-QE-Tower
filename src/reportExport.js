@@ -63,7 +63,10 @@ export function reportExportSheets(report) {
   return sheets;
 }
 
-/** PDF document of a report export: counters and filters, then every table under its heading. */
+/**
+ * PDF document of a report export (shared layout of buildPdf): counters as KPI tiles, the applied
+ * filters box (always shown, "Sin filtros…" when empty), then every table under its heading.
+ */
 export function reportExportPdfDocument(report) {
   const counters = report.counters || [];
   const filters = report.filters || [];
@@ -71,8 +74,8 @@ export function reportExportPdfDocument(report) {
     title: report.title || '',
     subtitle: `Generado el ${report.generatedAt || ''}`,
     blocks: [
-      ...(counters.length ? [{ type: 'keyValue', items: counters.map(([label, value]) => [label, String(value ?? '')]) }] : []),
-      ...(filters.length ? [{ type: 'keyValue', heading: 'Filtros aplicados', items: filters }] : []),
+      ...(counters.length ? [{ type: 'kpis', items: counters.map(([label, value]) => [label, String(value ?? '')]) }] : []),
+      { type: 'filters', heading: 'Filtros aplicados', items: filters },
       ...(report.tables || []).map((raw) => {
         const table = normalizeTable(raw);
         return { type: 'table', heading: table.heading, headers: table.headers, rows: table.rows.map((row) => row.map((cell) => String(cell))) };

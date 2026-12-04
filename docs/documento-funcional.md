@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.7.0 (según `package.json`) |
+| Versión documentada | 2.8.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -673,6 +673,7 @@ stateDiagram-v2
   - Fechas: Inicio, Fin Prevista, Fin Real y Fecha de caducidad.
   - Evidencia y Próximo Paso.
 - **Filtro de año:** por fecha de inicio, con «Sin fecha» y «Todos».
+- **Filtro aplicado desde Informes:** al llegar desde una cifra de Informes > Formación, la tabla muestra solo las filas del plan de esa cifra (en todos los años) y el aviso «Filtro aplicado» con el número de filas. «Quitar filtro» vuelve a mostrar todas.
 
 **Certificaciones por talento**
 
@@ -683,14 +684,18 @@ stateDiagram-v2
 - **Caducidad** = Fecha de obtención + Vigencia (meses). «Caducada» se calcula al vuelo y nunca se guarda.
 - **Vista matriz:** leyenda ✅ Obtenida, ⏳ Pendiente, ⚠ Caducada. Al pulsar una celda vacía se registra la certificación.
 - **Categorías:** Foundation, Core Advanced, ISTQB Specialist, Extras y Otras.
-- **Nivel actual:**
+- **Nivel actual:** el nivel ISTQB más alto de las certificaciones del talento con estado efectivo «Obtenida». Las pendientes y las caducadas no cuentan. Se aplica la misma regla en la matriz y en las exportaciones (Excel y PDF, tabla «Resumen por talento»).
 
-  | Condición | Nivel |
+  | Condición (precedencia de arriba abajo) | Nivel |
   |---|---|
-  | Core Advanced ≥ 2 | Advanced+ |
-  | Core Advanced ≥ 1 | Core Advanced |
-  | Foundation ≥ 1 | Foundation |
-  | Ninguna de las anteriores | Sin Foundation |
+  | Alguna certificación Advanced | Advanced |
+  | Alguna certificación Specialist | Specialist |
+  | Alguna certificación Foundation (por ejemplo, Foundation Level o Agile Tester) | Foundation |
+  | Ninguna de las anteriores | — |
+
+  - El nivel de cada certificación sale de la «Categoría ISTQB» del catálogo: Core Advanced = Advanced, ISTQB Specialist = Specialist y Foundation = Foundation.
+  - Si la entrada del catálogo no tiene una de esas categorías, se usa su nombre, sin distinguir mayúsculas ni acentos, solo si es una certificación ISTQB (contiene «ISTQB», «CTAL» o «CTFL»): «Advanced» o «CTAL», después «Specialist» y después «Foundation» o «CTFL». Un nombre no ISTQB, como «Tmap Next foundation», no cuenta.
+- **Filtro aplicado desde Informes:** al llegar desde una cifra de Informes > Formación, la matriz y el listado muestran solo las certificaciones de esa cifra, con el aviso «Filtro aplicado» y el botón «Quitar filtro». La exportación lo indica en los filtros como «Selección desde Informes».
 
 - **Recomendación:** según el nivel, una de estas:
   - Obtener ISTQB Foundation.
@@ -714,6 +719,9 @@ stateDiagram-v2
 
 #### 5.7.7 Vacaciones
 
+- Panel con cabecera, texto explicativo y dos tarjetas con sus botones de acción, con márgenes interiores y adaptado a pantallas estrechas (las tarjetas se apilan y los botones ocupan todo el ancho):
+  - «Lista de vacaciones»: botón principal que abre la consulta de ausencias.
+  - «Calendario de equipo (reportes directos)»: pasos numerados, botón «Instalar userscript de SAP» y botón principal «Abrir calendario de equipo con reportes directos».
 - Consulta de ausencias en SAP SuccessFactors con «Lista de vacaciones» (`/sf/timeoff`).
 - Userscript opcional `/sap-team-absence.user.js` («Instalar userscript de SAP»). Abre el calendario de equipo con reportes directos.
 - El userscript solo actúa en el tenant indicado y con un marcador en la URL. No lee credenciales.
@@ -749,7 +757,7 @@ Ver el apartado 7 para fórmulas. Las pestañas son:
 | Informe mensual | Selector «Periodo del informe mensual» con secciones Iniciativas, Oportunidades generadas, Resultados del mes, Pipeline abierto al cierre del mes y Acuerdos Marco. Los meses cerrados son snapshots; el mes en curso se calcula en vivo |
 | Iniciativas, Oportunidades, Acuerdos Marco, Proyectos, Servicios, Personas, Formación | Informes por categoría (7.3). Formación tiene tres pestañas: Certificaciones, Cursos (cursos internos) y Certificaciones y cursos |
 
-- **Exportar:** cada pestaña tiene un botón «Exportar» con las opciones Excel y PDF. Sustituye al antiguo «Imprimir / PDF». El archivo incluye las cifras, los gráficos (como tablas), las tablas y los filtros seleccionados de la pestaña activa. Se llama `informe-<pestaña>-AAAA-MM-DD`. La pestaña Formación usa su propio «Exportar» (7.3).
+- **Exportar:** cada pestaña tiene un botón «Exportar» con las opciones Excel y PDF. Sustituye al antiguo «Imprimir / PDF». El archivo incluye las cifras, los gráficos (como tablas), las tablas y los filtros seleccionados de la pestaña activa. Se llama `informe-<pestaña>-AAAA-MM-DD`. El PDF usa el diseño común descrito en 6.8. La pestaña Formación usa su propio «Exportar» (7.3).
 - **Errores de un informe:** si una pestaña o un periodo del informe mensual no se puede mostrar, aparece un aviso en su lugar. El resto de la aplicación sigue disponible.
 - **Snapshots antiguos:** un informe mensual guardado con un formato anterior (bloques que faltan, importes vacíos) se muestra con lo que contiene. Lo que falta aparece vacío o a 0.
 
@@ -811,6 +819,17 @@ Se guardan en el navegador: la vista elegida (Kanban/Lista/Tabla), los filtros d
 - Hasta 20 por registro.
 - Título de máximo 120 y URL http(s) de máximo 500.
 - Se abren en pestaña nueva con `noopener`.
+
+### 6.8 Diseño de las exportaciones PDF
+
+Todas las exportaciones a PDF (Informes, Informes > Formación y Certificaciones por talento) comparten el mismo diseño, generado en el navegador sin dependencias externas (A4 horizontal, Helvetica):
+
+- **Cabecera** en una banda azul marino en todas las páginas: «QE OPERATIONS CENTRE», el título del informe y, a la derecha, la fecha de generación («Generado el AAAA-MM-DD HH:MM»).
+- **Cifras** como fichas (hasta seis por fila) con la etiqueta y el valor destacado.
+- **Filtros aplicados** en un recuadro; sin filtros indica «Sin filtros: se incluyen todos los registros.».
+- **Tablas** con título, fila de cabecera azul marino que se repite en cada página (el título continúa como «(continuación)»), filas alternas sombreadas y números alineados a la derecha. Una tabla vacía muestra «Sin registros.».
+- **Pie** en todas las páginas: «Confidencial – uso interno», el nombre de la aplicación con el título y «Página X de Y».
+- Los colores siguen los de la aplicación (azul marino, azul y grises de la hoja de estilos).
 
 ---
 
@@ -881,12 +900,25 @@ Los valores vacíos se agrupan como «Sin informar».
 
 Las tres pestañas ofrecen lo mismo:
 
-- **Cifras:** en Cursos, filas del plan, personas, completadas, horas estimadas y horas dedicadas. En Certificaciones, filas, personas, obtenidas/completadas, en curso/pendientes, caducadas, renovación próxima (fecha de renovación en los próximos 90 días o ya vencida, sin fecha de finalización) y horas. En Certificaciones y cursos, además, el número de certificaciones y de cursos.
+- **Cifras** (en este orden, de izquierda a derecha):
+
+  | Pestaña | Cifras |
+  |---|---|
+  | Cursos | Cursos, Personas, Completadas, Horas estimadas, Horas dedicadas |
+  | Certificaciones | Certificaciones, Personas, Obtenidas, En curso/pendientes, Caducadas, Renovación próxima, Horas estimadas, Horas dedicadas |
+  | Certificaciones y cursos | Total, Certificaciones, Cursos, Personas, En curso/pendientes, Caducadas, Renovación próxima, Horas estimadas, Horas dedicadas, Certificaciones y cursos completados |
+
+  - Renovación próxima: fecha de renovación en los próximos 90 días o ya vencida, sin fecha de finalización.
+  - Con filtros, la primera cifra muestra «N de M».
+- **Navegación desde las cifras:** cada cifra abre Personas > Formación filtrado exactamente a sus filas, respetando los filtros del informe. Una cifra a 0 no es pulsable.
+  - Las filas de certificaciones por talento se abren en «Certificaciones por talento» y las del plan, en «Plan de formación» (en todos los años). Una fila con origen «Certificación por talento y plan de formación» pertenece a los dos.
+  - Se abre la subpestaña que contiene más filas de la cifra (en empate, Certificaciones por talento). Las horas abren siempre el Plan de formación, donde se registran, y Caducadas y Renovación próxima abren Certificaciones por talento.
+  - Las dos subpestañas reciben su parte del filtro, así que al cambiar de una a otra se ven el resto de filas de la cifra. El aviso «Filtro aplicado» indica cuántas filas se muestran y «Quitar filtro» lo elimina.
 - **Filtros:** año, persona, curso o certificación y estado; además origen (Certificaciones y Certificaciones y cursos) y tipo (Certificaciones y cursos). «Limpiar filtros» los quita.
 - **Gráficos:** por estado y por curso (o certificación).
 - **Tabla por año:** año, filas, personas, completadas (obtenidas/completadas en las pestañas con certificaciones), horas estimadas y dedicadas.
 - **Detalle del año:** al pulsar un año se despliega debajo su detalle: QA, curso o certificación, estado, avance con los colores del plan, horas y fechas del plan. Las pestañas con certificaciones añaden origen y fechas de obtención y renovación, y Certificaciones y cursos añade el tipo. Se pliega al pulsarlo de nuevo. El botón indica si está desplegado y funciona con teclado.
-- **Exportar:** Excel o PDF con las cifras, los filtros aplicados, la tabla por año y el detalle de todas las filas con las mismas columnas. Archivo `informe-formacion-certificaciones-AAAA-MM-DD`, `informe-formacion-cursos-AAAA-MM-DD` o `informe-formacion-certificaciones-y-cursos-AAAA-MM-DD`, según la pestaña.
+- **Exportar:** Excel o PDF (con el diseño de 6.8) con las cifras (mismas etiquetas y orden que en pantalla), los filtros aplicados, la tabla por año y el detalle de todas las filas con las mismas columnas. Archivo `informe-formacion-certificaciones-AAAA-MM-DD`, `informe-formacion-cursos-AAAA-MM-DD` o `informe-formacion-certificaciones-y-cursos-AAAA-MM-DD`, según la pestaña.
 
 ---
 
@@ -1011,7 +1043,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.7.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.8.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1144,7 +1176,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 667 pruebas en la versión 2.7.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 680 pruebas en la versión 2.8.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1279,7 +1311,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.7.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.8.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.

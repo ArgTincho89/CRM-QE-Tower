@@ -1024,9 +1024,20 @@ a.button { text-decoration: none; }
 .strategy-metric-clickable { cursor: pointer; }
 .strategy-metric-clickable:hover, .strategy-metric-clickable:focus-visible { background: #f8fbff; border-color: #bdd3ee; border-left-color: var(--metric-accent, #3577cb); }
 .strategy-metric-clickable:focus-visible { outline: 2px solid #1268d5; outline-offset: 2px; }
-.vacations-panel { display: grid; gap: 10px; }
-.vacations-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.vacations-actions { padding-left: 20px; }
+/* Personas > Vacaciones: heading plus two action cards (list and team calendar). */
+.vacations-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; padding: 0 20px 20px; }
+.vacations-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 1px solid #e2e9f2; border-top: 3px solid var(--blue); border-radius: 8px; background: #fbfcfe; }
+.vacations-card h3 { margin: 0; color: #2d3b51; font: 700 15px 'Manrope', sans-serif; }
+.vacations-card p, .vacations-steps { margin: 0; color: #5d6a7d; font-size: 14px; line-height: 1.55; }
+.vacations-steps { display: grid; gap: 6px; padding-left: 20px; }
+.vacations-card-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 4px; }
+.vacations-card-actions .button { text-decoration: none; white-space: normal; text-align: center; }
+.vacations-card .vacations-note { color: #8a95a5; font-size: 12px; }
+@media (max-width: 620px) { .vacations-body { padding: 0 13px 16px; } .vacations-card { padding: 14px; } .vacations-card-actions .button { width: 100%; } }
+/* "Filtro aplicado" notice of a panel opened from an Informes card. */
+.report-record-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 20px 14px; padding: 8px 12px; border: 1px solid #cfe0f5; border-radius: 6px; background: #f3f8fe; color: #2d3b51; font-size: 13px; }
+.report-record-filter-chip { font-weight: 700; }
+.report-record-filter .button { min-height: 30px; margin-left: auto; }
 .bookmarklet-link { color: #1268d5; font-weight: 700; cursor: grab; text-decoration: underline; }
 .bookmarklet-link:active { cursor: grabbing; }
 .bookmarklet-code { overflow-x: auto; margin: 0; padding: 10px; border: 1px solid #e2e9f2; border-radius: 6px; background: #f7f9fc; color: #44536a; font-size: 12px; white-space: pre-wrap; word-break: break-all; }

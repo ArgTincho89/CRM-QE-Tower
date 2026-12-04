@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ORIGINS, TRAINING_DETAIL_HEADERS, TRAINING_REPORT_TABS, TRAINING_YEAR_HEADERS, buildTrainingReportExport, certificationReportRows, certificationYear,
-  filterTrainingReportRows, isInternalCoursePlanRow, planCourseName, summarizeTrainingReportTab, trainingDetailColumns, trainingDetailHeaders,
-  trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
+  filterTrainingReportRows, isInternalCoursePlanRow, planCourseName, summarizeTrainingReportTab, trainingCardPreference, trainingDetailColumns, trainingDetailHeaders,
+  trainingNavigationTarget, trainingReportCards, trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
 } from './trainingReport.js';
 import { reportExportFilename } from './reportExport.js';
 
@@ -171,12 +171,13 @@ test('detail columns per tab add Origen, Tipo and the certification dates', () =
 
 test('export carries counters, applied filters, the year table and every detail row', () => {
   const rows = trainingRowsOfTab(plan, 'courses');
-  const summary = summarizeTrainingReportTab(filterTrainingReportRows(rows, { talentId: 'T1' }), { tab: 'courses' });
-  const report = buildTrainingReportExport({ tab: 'courses', summary, totalCount: rows.length, filters: { year: 'all', talentId: 'T1', course: 'all', status: 'all' }, filterLabels: { talent: 'Ana' }, generatedAt: '2026-12-04 10:00' });
+  const filtered = filterTrainingReportRows(rows, { talentId: 'T1' });
+  const summary = summarizeTrainingReportTab(filtered, { tab: 'courses' });
+  const report = buildTrainingReportExport({ tab: 'courses', rows: filtered, summary, totalCount: rows.length, filters: { year: 'all', talentId: 'T1', course: 'all', status: 'all' }, filterLabels: { talent: 'Ana' }, generatedAt: '2026-12-04 10:00' });
   assert.equal(report.title, 'Informe de formación · Cursos');
   assert.equal(reportExportFilename(report.fileTitle, '2026-12-04', 'xlsx'), 'informe-formacion-cursos-2026-12-04.xlsx');
   assert.equal(report.generatedAt, '2026-12-04 10:00');
-  assert.deepEqual(report.counters[0], ['Filas mostradas', '1 de 3']);
+  assert.deepEqual(report.counters, [['Cursos', '1 de 3'], ['Personas', 1], ['Completadas', 0], ['Horas estimadas', '4'], ['Horas dedicadas', '0']]);
   assert.deepEqual(report.filters, [['Persona', 'Ana']]);
   assert.deepEqual(report.tables[0].headers, TRAINING_YEAR_HEADERS);
   assert.deepEqual(report.tables[0].rows, [['2025', 1, 1, 0, '4', '0']]);
@@ -191,8 +192,10 @@ test('export carries counters, applied filters, the year table and every detail 
 test('certification export lists every merged row with its origin and dates', () => {
   const rows = trainingRowsOfTab(plan, 'certifications', options);
   const summary = summarizeTrainingReportTab(rows, { tab: 'certifications', today: TODAY });
-  const report = buildTrainingReportExport({ tab: 'certifications', summary, filters: { origin: 'both' } });
-  assert.deepEqual(report.counters.map(([label]) => label), ['Filas mostradas', 'Personas', 'Obtenidas/completadas', 'En curso/pendientes', 'Caducadas', 'Renovación ≤ 90 días', 'Horas estimadas', 'Horas dedicadas']);
+  const report = buildTrainingReportExport({ tab: 'certifications', rows, summary, today: TODAY, filters: { origin: 'both' } });
+  assert.deepEqual(report.counters, [
+    ['Certificaciones', '6'], ['Personas', 5], ['Obtenidas', 2], ['En curso/pendientes', 3], ['Caducadas', 1], ['Renovación próxima (≤ 90 días o vencida)', 1], ['Horas estimadas', '50'], ['Horas dedicadas', '42'],
+  ]);
   assert.deepEqual(report.filters, [['Origen', ORIGINS.both]]);
   assert.equal(report.tables[1].rows.length, 6);
   assert.deepEqual(report.tables[1].rows[0], ['2026', 'Ana', 'ISTQB Foundation (CTFL)', ORIGINS.both, 'Obtenida', '100', '40', '42', '2026-02-01', '', '', '2026-03-15', '2027-06-15']);
@@ -202,13 +205,48 @@ test('certification export lists every merged row with its origin and dates', ()
 test('combined export has a Tipo column, type counters and all detail rows', () => {
   const rows = trainingRowsOfTab(plan, 'all', options);
   const summary = summarizeTrainingReportTab(rows, { tab: 'all', today: TODAY });
-  const report = buildTrainingReportExport({ tab: 'all', summary, totalCount: rows.length, filters: { kind: 'course' } });
+  const report = buildTrainingReportExport({ tab: 'all', rows, summary, totalCount: rows.length, today: TODAY, filters: { kind: 'course' } });
   assert.equal(report.title, 'Informe de formación · Certificaciones y cursos');
   assert.equal(reportExportFilename(report.fileTitle, '2026-12-04', 'xlsx'), 'informe-formacion-certificaciones-y-cursos-2026-12-04.xlsx');
-  assert.deepEqual(report.counters.slice(0, 3), [['Filas mostradas', '9'], ['Certificaciones', 6], ['Cursos', 3]]);
+  assert.deepEqual(report.counters.slice(0, 3), [['Total', '9'], ['Certificaciones', 6], ['Cursos', 3]]);
+  assert.deepEqual(report.counters.at(-1), ['Certificaciones y cursos completados', 2]);
   assert.deepEqual(report.filters, [['Tipo', 'Curso']]);
   assert.equal(report.tables[1].headers[1], 'Tipo');
   assert.equal(report.tables[1].rows.length, 9);
   assert.deepEqual(report.tables[1].rows.map((row) => row[1]).sort(), [...Array(6).fill('Certificación'), ...Array(3).fill('Curso')]);
   assert.deepEqual(report.tables[0].rows.map((row) => row[0]), ['2026', '2025', '2024', '2023', '2020', 'Sin fecha']);
+});
+
+test('KPI cards per tab: labels, order and the rows behind each card', () => {
+  const labels = (tab) => trainingReportCards(trainingRowsOfTab(plan, tab, options), { tab, today: TODAY }).map((card) => card.label);
+  assert.deepEqual(labels('courses'), ['Cursos', 'Personas', 'Completadas', 'Horas estimadas', 'Horas dedicadas']);
+  assert.deepEqual(labels('certifications'), ['Certificaciones', 'Personas', 'Obtenidas', 'En curso/pendientes', 'Caducadas', 'Renovación próxima', 'Horas estimadas', 'Horas dedicadas']);
+  assert.deepEqual(labels('all'), ['Total', 'Certificaciones', 'Cursos', 'Personas', 'En curso/pendientes', 'Caducadas', 'Renovación próxima', 'Horas estimadas', 'Horas dedicadas', 'Certificaciones y cursos completados']);
+  const rows = trainingRowsOfTab(plan, 'certifications', options);
+  const cards = Object.fromEntries(trainingReportCards(rows, { tab: 'certifications', today: TODAY, totalCount: 8 }).map((card) => [card.id, card]));
+  assert.equal(cards.total.display, '6 de 8');
+  assert.deepEqual(cards.completed.records.map((row) => row.id), ['TC1', 'TC4']);
+  assert.deepEqual(cards.renewalDue.records.map((row) => row.id), ['TC4']);
+  assert.equal(cards.renewalDue.detail, '≤ 90 días o vencida');
+  assert.deepEqual(cards.expired.records.map((row) => row.id), ['TC3']);
+  assert.deepEqual([cards.estimatedHours.value, cards.estimatedHours.hours, cards.estimatedHours.records.map((row) => row.id)], [50, true, ['TC1', 'P5']]);
+  assert.equal(cards.people.value, 5);
+  const empty = trainingReportCards([], { tab: 'courses' });
+  assert.ok(empty.every((card) => card.value === 0 && card.records.length === 0), 'cards of an empty tab have nothing to open');
+});
+
+test('a card opens the source holding its rows, with the certification and plan ids behind it', () => {
+  const rows = trainingRowsOfTab(plan, 'all', options);
+  const byId = (...ids) => rows.filter((row) => ids.includes(row.id));
+  assert.deepEqual(trainingNavigationTarget(byId('TC4')), { trainingTab: 'talentCertifications', certificationIds: ['TC4'], planIds: [] });
+  assert.deepEqual(trainingNavigationTarget(byId('P2', 'P3')), { trainingTab: 'trainingPlan', certificationIds: [], planIds: ['P2', 'P3'] });
+  // The merged row TC1 belongs to both sources: its talent certification and plan row P1.
+  assert.deepEqual(trainingNavigationTarget(byId('TC1', 'P5')), { trainingTab: 'talentCertifications', certificationIds: ['TC1'], planIds: ['P1', 'P5'] }, 'ties go to the certifications');
+  assert.equal(trainingNavigationTarget(byId('TC1', 'P2', 'P3')).trainingTab, 'trainingPlan', 'majority of plan rows');
+  assert.equal(trainingNavigationTarget(byId('TC1', 'P5'), { prefer: 'plan' }).trainingTab, 'trainingPlan');
+  assert.equal(trainingNavigationTarget(byId('P5'), { prefer: 'certifications' }).trainingTab, 'trainingPlan', 'a preference needs rows in that source');
+  assert.equal(trainingNavigationTarget([]), null);
+  assert.equal(trainingCardPreference('dedicatedHours'), 'plan');
+  assert.equal(trainingCardPreference('renewalDue'), 'certifications');
+  assert.equal(trainingCardPreference('total'), '');
 });

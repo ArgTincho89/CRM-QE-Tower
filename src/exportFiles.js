@@ -1,7 +1,7 @@
 /**
  * Dependency-free file generators for exports: a minimal OOXML workbook (.xlsx, ZIP with the STORE
- * method) and a minimal PDF 1.4 with tables. Both are pure and return a Uint8Array; only
- * `downloadFile` touches the browser.
+ * method) and a PDF 1.4 with the shared report layout (header band, KPI tiles, filters, tables).
+ * Both are pure and return a Uint8Array; only `downloadFile` touches the browser.
  */
 
 // ---------------------------------------------------------------------------
@@ -229,11 +229,52 @@ export function fitText(text, maxWidth, size, bold = false) {
 const PAGE_WIDTH = 842; // A4 landscape
 const PAGE_HEIGHT = 595;
 const MARGIN = 36;
-const FOOTER_SPACE = 28;
+const HEADER_HEIGHT = 58;
+const FOOTER_SPACE = 30;
 const TABLE_SIZE = 8;
-const ROW_HEIGHT = 14;
-const CELL_PADDING = 4;
+const HEADER_ROW_HEIGHT = 18;
+const ROW_HEIGHT = 15;
+const CELL_PADDING = 5;
+const TILE_HEIGHT = 46;
+const TILE_GAP = 8;
+const TILES_PER_ROW = 6;
 const fmt = (value) => (Math.round(value * 100) / 100).toString();
+
+/** Name shown in the header band of every PDF. */
+export const PDF_APP_NAME = 'QE Operations Centre';
+/** Note printed in the footer of every PDF page. */
+export const PDF_FOOTER_NOTE = 'Confidencial – uso interno';
+/** Text of the applied-filters box when no filter is applied. */
+export const PDF_NO_FILTERS = 'Sin filtros: se incluyen todos los registros.';
+
+// Brand colours of src/styles.css (--navy, --blue, --ink, --muted, --line), as PDF RGB triples.
+const hex = (value) => [1, 3, 5].map((index) => fmt(parseInt(value.slice(index, index + 2), 16) / 255)).join(' ');
+export const PDF_COLORS = {
+  navy: hex('#122a4d'),
+  blue: hex('#1268d5'),
+  ink: hex('#1c2738'),
+  muted: hex('#758196'),
+  line: hex('#e8ecf2'),
+  border: hex('#d5dee9'),
+  white: '1 1 1',
+  bandText: hex('#bcd6f7'),
+  tile: hex('#f5f8fd'),
+  zebra: hex('#f4f7fb'),
+  panel: hex('#f8fafc'),
+};
+
+/** True for a cell that reads as a number (amounts, hours, percentages): it is right-aligned. */
+export function isNumericCell(value) {
+  return /^[-+]?\d[\d.,]*(\s?(%|€|h))?$/.test(String(value ?? '').trim());
+}
+
+/** Per column: true when every non-empty cell (at least one) is numeric. */
+export function numericColumns(headers, rows) {
+  return headers.map((_, index) => {
+    const values = rows.map((row) => String(row[index] ?? '').trim()).filter(Boolean);
+    return values.length > 0 && values.every(isNumericCell);
+  });
+}
 
 function columnWidths(headers, rows, available) {
   const natural = headers.map((header, index) => {
@@ -244,71 +285,182 @@ function columnWidths(headers, rows, available) {
   return natural.map((width) => (width * available) / total);
 }
 
+/** `[label, value]` pairs laid out as "Label: value" runs that wrap within `maxWidth`. */
+function flowPairs(items, maxWidth, size) {
+  const lines = [[]];
+  let x = 0;
+  for (const [label, value] of items) {
+    const labelText = `${label}:`;
+    const valueText = fitText(String(value ?? ''), maxWidth * 0.6, size);
+    const width = textWidth(labelText, size, true) + 4 + textWidth(valueText, size);
+    if (x > 0 && x + width > maxWidth) { lines.push([]); x = 0; }
+    lines.at(-1).push({ label: labelText, value: valueText, x });
+    x += width + 22;
+  }
+  return lines;
+}
+
 /**
- * Minimal PDF 1.4 (A4 landscape, Helvetica/Helvetica-Bold, WinAnsiEncoding). `blocks`:
- * `{ type: 'keyValue', heading?, items: [[label, value]] }` and
- * `{ type: 'table', heading?, headers, rows }`. Tables paginate automatically repeating the header
- * row; every page gets "Página X de Y".
+ * Page layout of a PDF document (pure; see buildPdf for the document shape). Every page gets the
+ * header band (app name, title and subtitle), and the footer (confidentiality note and
+ * "Página X de Y"). Returns `{ width, height, pages: [{ ops, texts }] }`: `ops` are the PDF content
+ * operators and `texts` every text drawn (`{ text, x, y, size, bold, role }`), for tests.
  */
-export function buildPdf({ title = '', subtitle = '', blocks = [] }) {
+export function layoutPdf({ title = '', subtitle = '', blocks = [] }) {
   const pages = [];
-  let ops;
+  let page;
   let y;
   const contentWidth = PAGE_WIDTH - MARGIN * 2;
+  const right = MARGIN + contentWidth;
   const bottom = MARGIN + FOOTER_SPACE;
-  const newPage = () => { ops = []; pages.push(ops); y = PAGE_HEIGHT - MARGIN; };
-  const text = (value, x, baseline, size, bold = false) => ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${fmt(x)} ${fmt(baseline)} Tm (${pdfString(value)}) Tj ET`);
+  const fill = (color, x, top, width, height) => page.ops.push(`${color} rg ${fmt(x)} ${fmt(top - height)} ${fmt(width)} ${fmt(height)} re f`);
+  const line = (color, x1, y1, x2, y2, width = 0.5) => page.ops.push(`${color} RG ${width} w ${fmt(x1)} ${fmt(y1)} m ${fmt(x2)} ${fmt(y2)} l S`);
+  const text = (value, x, baseline, size, { bold = false, color = PDF_COLORS.ink, align = 'left', role = '' } = {}) => {
+    const content = String(value ?? '');
+    if (!content) return;
+    const left = align === 'right' ? x - textWidth(content, size, bold) : align === 'center' ? x - textWidth(content, size, bold) / 2 : x;
+    page.ops.push(`${color} rg BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${fmt(left)} ${fmt(baseline)} Tm (${pdfString(content)}) Tj ET`);
+    page.texts.push({ text: content, x: left, y: baseline, size, bold, role });
+  };
+  const newPage = () => {
+    page = { ops: [], texts: [] };
+    pages.push(page);
+    const top = PAGE_HEIGHT;
+    fill(PDF_COLORS.navy, 0, top, PAGE_WIDTH, HEADER_HEIGHT);
+    fill(PDF_COLORS.blue, 0, top - HEADER_HEIGHT, PAGE_WIDTH, 3);
+    const subtitleWidth = subtitle ? Math.min(contentWidth / 3, textWidth(subtitle, 9)) : 0;
+    text(PDF_APP_NAME.toUpperCase(), MARGIN, top - 22, 8, { bold: true, color: PDF_COLORS.bandText, role: 'app' });
+    text(fitText(title, contentWidth - subtitleWidth - 24, 15, true), MARGIN, top - 43, 15, { bold: true, color: PDF_COLORS.white, role: 'title' });
+    if (subtitle) text(fitText(subtitle, contentWidth / 3, 9), right, top - 43, 9, { color: PDF_COLORS.bandText, align: 'right', role: 'subtitle' });
+    y = top - HEADER_HEIGHT - 3 - 20;
+  };
   const ensure = (height) => { if (y - height < bottom) newPage(); };
+  const heading = (value, size = 11) => {
+    fill(PDF_COLORS.blue, MARGIN, y - 1, 3, size + 2);
+    text(fitText(value, contentWidth - 10, size, true), MARGIN + 9, y - size + 1, size, { bold: true, color: PDF_COLORS.navy, role: 'heading' });
+    y -= size + 10;
+  };
   newPage();
-  if (title) { text(fitText(title, contentWidth, 16, true), MARGIN, y - 16, 16, true); y -= 24; }
-  if (subtitle) { text(fitText(subtitle, contentWidth, 10), MARGIN, y - 10, 10); y -= 18; }
+
   for (const block of blocks) {
     if (block.type === 'table') {
-      const headers = block.headers || [];
-      const rows = (block.rows || []).map((row) => row.map((cell) => (cell === null || cell === undefined ? '' : String(cell))));
+      const headers = (block.headers || []).map((header) => String(header ?? ''));
+      const rows = (block.rows || []).map((row) => headers.map((_, index) => {
+        const cell = row?.[index];
+        return cell === null || cell === undefined ? '' : String(cell);
+      }));
       const widths = columnWidths(headers, rows, contentWidth);
-      const drawRow = (cells, bold) => {
-        if (bold) ops.push(`0.91 0.94 0.97 rg ${fmt(MARGIN)} ${fmt(y - ROW_HEIGHT)} ${fmt(contentWidth)} ${ROW_HEIGHT} re f 0 g`);
+      const numeric = numericColumns(headers, rows);
+      const drawCells = (cells, baseline, style) => {
         let x = MARGIN;
         cells.forEach((cell, index) => {
           const width = widths[index] || 0;
-          const value = fitText(cell, width - CELL_PADDING * 2, TABLE_SIZE, bold);
-          if (value) text(value, x + CELL_PADDING, y - ROW_HEIGHT + 4, TABLE_SIZE, bold);
+          const value = fitText(cell, width - CELL_PADDING * 2, TABLE_SIZE, style.bold);
+          if (numeric[index]) text(value, x + width - CELL_PADDING, baseline, TABLE_SIZE, { ...style, align: 'right' });
+          else text(value, x + CELL_PADDING, baseline, TABLE_SIZE, style);
           x += width;
         });
-        ops.push(`0.82 G 0.5 w ${fmt(MARGIN)} ${fmt(y - ROW_HEIGHT)} m ${fmt(MARGIN + contentWidth)} ${fmt(y - ROW_HEIGHT)} l S 0 G`);
-        y -= ROW_HEIGHT;
+      };
+      const drawHeader = () => {
+        fill(PDF_COLORS.navy, MARGIN, y, contentWidth, HEADER_ROW_HEIGHT);
+        drawCells(headers, y - HEADER_ROW_HEIGHT + 6, { bold: true, color: PDF_COLORS.white, role: 'table-header' });
+        y -= HEADER_ROW_HEIGHT;
+      };
+      const startTable = (continued) => {
+        if (block.heading) heading(continued ? `${block.heading} (continuación)` : block.heading);
+        drawHeader();
       };
       // Keep the heading with the header row and at least one data row.
-      ensure((block.heading ? 22 : 0) + ROW_HEIGHT * 2 + 6);
-      y -= 6;
-      if (block.heading) { text(block.heading, MARGIN, y - 12, 12, true); y -= 20; }
-      drawRow(headers, true);
-      for (const row of rows) {
-        if (y - ROW_HEIGHT < bottom) { newPage(); drawRow(headers, true); }
-        drawRow(row, false);
+      ensure((block.heading ? 21 : 0) + HEADER_ROW_HEIGHT + ROW_HEIGHT + 4);
+      startTable(false);
+      if (rows.length === 0) {
+        text(block.empty || 'Sin registros.', MARGIN + CELL_PADDING, y - ROW_HEIGHT + 5, TABLE_SIZE, { color: PDF_COLORS.muted, role: 'cell' });
+        line(PDF_COLORS.line, MARGIN, y - ROW_HEIGHT, right, y - ROW_HEIGHT);
+        y -= ROW_HEIGHT;
+      }
+      rows.forEach((row, index) => {
+        if (y - ROW_HEIGHT < bottom) { newPage(); startTable(true); }
+        if (index % 2 === 1) fill(PDF_COLORS.zebra, MARGIN, y, contentWidth, ROW_HEIGHT);
+        drawCells(row, y - ROW_HEIGHT + 5, { color: PDF_COLORS.ink, role: 'cell' });
+        line(PDF_COLORS.line, MARGIN, y - ROW_HEIGHT, right, y - ROW_HEIGHT);
+        y -= ROW_HEIGHT;
+      });
+      y -= 16;
+    } else if (block.type === 'kpis') {
+      const items = block.items || [];
+      if (!items.length) continue;
+      if (block.heading) { ensure(21 + TILE_HEIGHT); heading(block.heading); }
+      const perRow = Math.min(TILES_PER_ROW, items.length);
+      const width = (contentWidth - TILE_GAP * (perRow - 1)) / perRow;
+      for (let start = 0; start < items.length; start += perRow) {
+        ensure(TILE_HEIGHT + TILE_GAP);
+        items.slice(start, start + perRow).forEach(([label, value], index) => {
+          const x = MARGIN + index * (width + TILE_GAP);
+          fill(PDF_COLORS.border, x, y, width, TILE_HEIGHT);
+          fill(PDF_COLORS.tile, x + 0.6, y - 0.6, width - 1.2, TILE_HEIGHT - 1.2);
+          fill(PDF_COLORS.blue, x, y, 3, TILE_HEIGHT);
+          text(fitText(label, width - 16, 7.5), x + 10, y - 15, 7.5, { color: PDF_COLORS.muted, role: 'kpi-label' });
+          text(fitText(value ?? '', width - 16, 15, true), x + 10, y - 36, 15, { bold: true, color: PDF_COLORS.navy, role: 'kpi-value' });
+        });
+        y -= TILE_HEIGHT + TILE_GAP;
       }
       y -= 10;
+    } else if (block.type === 'filters') {
+      const items = block.items || [];
+      const size = 9;
+      const lines = items.length ? flowPairs(items, contentWidth - 24, size) : [];
+      const height = 26 + Math.max(1, lines.length) * 14;
+      ensure(height + 10);
+      fill(PDF_COLORS.border, MARGIN, y, contentWidth, height);
+      fill(PDF_COLORS.panel, MARGIN + 0.6, y - 0.6, contentWidth - 1.2, height - 1.2);
+      text(block.heading || 'Filtros aplicados', MARGIN + 12, y - 16, 9, { bold: true, color: PDF_COLORS.navy, role: 'filters-heading' });
+      let baseline = y - 31;
+      if (!lines.length) text(block.empty || PDF_NO_FILTERS, MARGIN + 12, baseline, size, { color: PDF_COLORS.muted, role: 'filter' });
+      for (const runs of lines) {
+        for (const run of runs) {
+          text(run.label, MARGIN + 12 + run.x, baseline, size, { bold: true, color: PDF_COLORS.ink, role: 'filter' });
+          text(run.value, MARGIN + 12 + run.x + textWidth(run.label, size, true) + 4, baseline, size, { color: PDF_COLORS.ink, role: 'filter' });
+        }
+        baseline -= 14;
+      }
+      y -= height + 16;
     } else {
       const items = block.items || [];
       const lineHeight = 14;
-      ensure((block.heading ? 18 : 0) + lineHeight);
-      if (block.heading) { text(block.heading, MARGIN, y - 11, 11, true); y -= 17; }
+      if (block.heading) { ensure(21 + lineHeight); heading(block.heading); }
       const labelWidth = Math.min(contentWidth / 3, Math.max(0, ...items.map(([label]) => textWidth(`${label}:`, 10, true))) + 8);
       for (const [label, value] of items) {
         ensure(lineHeight);
-        text(`${label}:`, MARGIN, y - 10, 10, true);
-        text(fitText(value ?? '', contentWidth - labelWidth, 10), MARGIN + labelWidth, y - 10, 10);
+        text(`${label}:`, MARGIN, y - 10, 10, { bold: true, color: PDF_COLORS.ink });
+        text(fitText(value ?? '', contentWidth - labelWidth, 10), MARGIN + labelWidth, y - 10, 10, { color: PDF_COLORS.ink });
         y -= lineHeight;
       }
-      y -= 8;
+      y -= 10;
     }
   }
-  pages.forEach((pageOps, index) => {
-    const label = `Página ${index + 1} de ${pages.length}`;
-    pageOps.push(`0.4 g BT /F1 8 Tf 1 0 0 1 ${fmt((PAGE_WIDTH - textWidth(label, 8)) / 2)} ${MARGIN} Tm (${pdfString(label)}) Tj ET 0 g`);
+  pages.forEach((current, index) => {
+    page = current;
+    line(PDF_COLORS.border, MARGIN, MARGIN + 13, right, MARGIN + 13);
+    text(PDF_FOOTER_NOTE, MARGIN, MARGIN, 8, { color: PDF_COLORS.muted, role: 'footer-note' });
+    text(fitText(title ? `${PDF_APP_NAME} · ${title}` : PDF_APP_NAME, contentWidth / 2, 8), PAGE_WIDTH / 2, MARGIN, 8, { color: PDF_COLORS.muted, align: 'center', role: 'footer-title' });
+    text(`Página ${index + 1} de ${pages.length}`, right, MARGIN, 8, { color: PDF_COLORS.muted, align: 'right', role: 'page-number' });
   });
+  return { width: PAGE_WIDTH, height: PAGE_HEIGHT, pages };
+}
 
+/**
+ * PDF 1.4 (A4 landscape, Helvetica/Helvetica-Bold, WinAnsiEncoding) with the shared report layout
+ * of layoutPdf: header band, KPI tiles, applied-filters box, tables with a styled header row
+ * repeated on every page, zebra rows and right-aligned numbers, and a footer with the
+ * confidentiality note and "Página X de Y". `blocks`:
+ * `{ type: 'kpis', heading?, items: [[label, value]] }`,
+ * `{ type: 'filters', heading?, items: [[label, value]], empty? }`,
+ * `{ type: 'keyValue', heading?, items: [[label, value]] }` and
+ * `{ type: 'table', heading?, headers, rows, empty? }`.
+ */
+export function buildPdf(document) {
+  const { pages } = layoutPdf(document);
+  const title = document?.title || '';
   // Objects: 1 catalog, 2 pages, 3-4 fonts, 5 info, then a page and its content per page.
   const objects = [];
   const pageIds = pages.map((_, index) => 6 + index * 2);
@@ -316,9 +468,9 @@ export function buildPdf({ title = '', subtitle = '', blocks = [] }) {
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`;
   objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
   objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
-  objects[5] = `<< /Title (${pdfString(title)}) /Producer (CRM QE Tower) >>`;
-  pages.forEach((pageOps, index) => {
-    const stream = pageOps.join('\n');
+  objects[5] = `<< /Title (${pdfString(title)}) /Author (${pdfString(PDF_APP_NAME)}) /Producer (${pdfString(PDF_APP_NAME)}) >>`;
+  pages.forEach((current, index) => {
+    const stream = current.ops.join('\n');
     objects[pageIds[index]] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${pageIds[index] + 1} 0 R >>`;
     objects[pageIds[index] + 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
   });
