@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.10.1 (según `package.json`) |
+| Versión documentada | 2.11.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -239,6 +239,8 @@ flowchart LR
 - Los KPIs y los informes son clicables. Llevan al módulo correspondiente con filtros precargados, como `outcome=open`, `outcome=won`, «expired», «endingSoon» o cliente.
 
 ### 4.5 Recursos
+
+La pantalla Recursos se divide en dos tarjetas: **Documentos internos** (se abren dentro de la aplicación) y **Enlaces externos** (se abren en una pestaña nueva). En pantallas anchas se muestran una al lado de la otra; en estrechas, una debajo de la otra. Cada grupo mantiene el orden de la tabla.
 
 | Recurso | Tipo |
 |---|---|
@@ -950,7 +952,7 @@ Las tres pestañas ofrecen lo mismo:
 
 | Maestro | Campos | Reglas |
 |---|---|---|
-| Clientes | Nombre (obligatorio, máximo 120, único sin distinguir mayúsculas), Sector | Estado Activo/Inactivo |
+| Clientes | Nombre (obligatorio, máximo 120, único sin distinguir mayúsculas), Sector | Estado Activo/Inactivo. La tabla muestra la columna «Vínculos» con el número de oportunidades, iniciativas, acuerdos marco y proyectos que referencian al cliente, archivados incluidos (por ejemplo, «2 oport. · 1 inic. · 1 acuerdo · 1 proy.»; «Sin vínculos» si no hay ninguno). Se ordena por el total |
 | LoB | Nombre, Descripción | No se puede desactivar mientras la usen towers, oportunidades o iniciativas (409) |
 | Towers | Nombre, Responsable (obligatorio), LoB (máximo una) | Sin estado activo/inactivo |
 | Responsables | Nombre, Correo electrónico (opcional) | Estado Activo/Inactivo |
@@ -1067,7 +1069,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.10.1). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.11.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1200,7 +1202,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 50 ficheros de prueba con `node --test` (cliente y servidor) y 706 pruebas en la versión 2.10.1, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 51 ficheros de prueba con `node --test` (cliente y servidor) y 712 pruebas en la versión 2.11.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1335,7 +1337,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.10.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.11.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento y no muestran el indicador «Vence en N días» (6.9).

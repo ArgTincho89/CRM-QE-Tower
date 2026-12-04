@@ -203,3 +203,15 @@ test('compliance warning pill is a distinct amber, not the red-like orange', () 
   const css = read('./styles.css');
   assert.match(css, /\.status-pill\.warning \{ background: #fff3c4; color: #8a5a00; \}/);
 });
+
+test('Datos Maestros › Clientes shows a sortable "Vínculos" column', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /linkSources=\{\{ opportunities, initiatives, agreements, deliveryProjects \}\}/);
+  assert.match(app, /\{ id: 'clientLinks', label: 'Vínculos', type: 'number'/);
+});
+
+test('Recursos renders one card per resource section', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /RESOURCE_SECTIONS\.map\(\(section\) => <section key=\{section\.id\} className="resource-list-card"/);
+  assert.match(read('./styles.css'), /\.resource-sections \{[^}]*display: grid;/);
+});

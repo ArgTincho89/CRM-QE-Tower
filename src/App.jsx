@@ -3,7 +3,7 @@ import { useNotice } from './NoticeContext.jsx';
 import { initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses, opportunityContractTypes, opportunityMarketScopes, opportunityOrigins, opportunityOutcomes, opportunityServiceTypes, opportunityTypes, proposals, stages } from './data.js';
 import { REUSABLE_REASON_LIMIT, contractTypeLabel, formatAiScore, marketScopeLabel, parseAiScore, serviceTypeLabel } from './opportunityFields.js';
 import { NO_CLIENT_LABEL, applyOriginChange, describeOpportunityOutcome, describeOpportunityType, isActiveOpportunity, opportunityClientLabel, opportunityNumberLabel, originInitiativeOptions, requiresOriginInitiative } from './opportunities.js';
-import { DEFAULT_MASTER_DATA_TAB, DEFAULT_PEOPLE_TAB, DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, DEFAULT_TRAINING_TAB, MASTER_DATA_TABS, NAV_GROUPS, RESOURCE_LINKS, RESOURCE_PAGES, resolveNavigationTarget } from './navigation.js';
+import { DEFAULT_MASTER_DATA_TAB, DEFAULT_PEOPLE_TAB, DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, DEFAULT_TRAINING_TAB, MASTER_DATA_TABS, NAV_GROUPS, RESOURCE_PAGES, RESOURCE_SECTIONS, resolveNavigationTarget } from './navigation.js';
 import { canNavigateBack, createNavigationEntry, navigationHash, navigationState, parseNavigationHash, parseNavigationState, readNavigationEntry } from './navigationHistory.js';
 import { COLLAPSED_CARD_LIMIT, getColumnVisibility, moveOpportunityToStage, toggleColumnExpanded } from './kanban.js';
 import { AMOUNT_CURRENCY, formatAmountInput, formatCurrency, parseAmount } from './money.js';
@@ -25,6 +25,7 @@ import AuthScreen from './AuthScreen.jsx';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
 import { actionCountLabel, buildUpcomingActions, formatActionDate, UPCOMING_ACTIONS_HORIZON_DAYS } from './upcomingActions.js';
+import { clientLinkCounts, formatClientLinks } from './clientLinks.js';
 import { watchSessionActivity } from './sessionTimeout.js';
 import { deriveNextMilestone } from './recordActions.js';
 import CardHistory from './CardHistory.jsx';
@@ -1584,12 +1585,14 @@ function MasterDataPage({ tab, onSelectTab, children }) {
   </section>;
 }
 
-/** "Recursos": the list of external links and internal documents reachable from the menu. */
+/** "Recursos": internal documents and external links, each group in its own card. */
 function ResourcesPage({ onNavigate }) {
-  return <section className="resource-list-card" aria-label="Enlaces y documentos">
-    <h2 className="resource-list-title">Enlaces y documentos</h2>
+  return <div className="resource-sections">
+    {RESOURCE_SECTIONS.map((section) => <section key={section.id} className="resource-list-card" aria-labelledby={`resource-section-${section.id}`}>
+    <h2 className="resource-list-title" id={`resource-section-${section.id}`}>{section.title}</h2>
+    <p className="resource-list-description">{section.description}</p>
     <ul className="resource-list">
-      {RESOURCE_LINKS.map((item) => <li key={item.id}>
+      {section.items.map((item) => <li key={item.id}>
         {item.href
           ? <a className="resource-list-item" href={item.href} target="_blank" rel="noopener noreferrer">
             <span className="resource-list-icon"><Icon name={item.icon} size={17} /></span>
@@ -1603,7 +1606,8 @@ function ResourcesPage({ onNavigate }) {
           </button>}
       </li>)}
     </ul>
-  </section>;
+    </section>)}
+  </div>;
 }
 
 /** An internal document from /resources/, embedded full size with a loading state. */
@@ -1624,7 +1628,7 @@ function ResourcePage({ title, src, onBack }) {
 function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, user, homeKpis, kpiYear, kpiYears, kpiDeliveryType, onKpiYearChange, onKpiDeliveryTypeChange, opportunityBreakdownOpen, onToggleOpportunityBreakdown, opportunities = [], deliveryProjects = [], actionsVersion = 0, onOpenEvent, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
   if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div><button className="button button-primary" onClick={() => onNavigate('pipeline', { view: 'table' })}>Ir a oportunidades <Icon name="arrow" size={16} /></button></div><KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={onKpiYearChange} onDeliveryTypeChange={onKpiDeliveryTypeChange} /><PipelineKpiCards kpis={homeKpis} kpiYear={kpiYear} onNavigate={onNavigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={onToggleOpportunityBreakdown} /><UpcomingActionsPanel initiatives={initiatives} opportunities={opportunities} agreements={agreements} deliveryProjects={deliveryProjects} clients={clients} people={people} actionsVersion={actionsVersion} onOpenEvent={onOpenEvent} onNavigate={onNavigate} /></section>;
   if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
-  if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
+  if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} linkSources={{ opportunities, initiatives, agreements, deliveryProjects }} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;
   if (page === 'services') return <ServicesPanel services={services} serviceYears={serviceYears} activeYear={activeServiceYear} onSelectYear={onSelectServiceYear} onNewYear={onNewServiceYear} onDeleteYear={onDeleteYear} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'lobs') return <MasterPanel title="LoB" records={lobs} kind="lobs" headers={['LoB', 'Descripción']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
@@ -1981,7 +1985,9 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
   </ResizableDialog>;
 }
 
-function MasterPanel({ title, records, kind, headers, onEdit, onDeactivate, onDelete }) {
+function MasterPanel({ title, records, kind, headers, linkSources = null, onEdit, onDeactivate, onDelete }) {
+  // Clientes: "Vínculos" summarises the records that reference each client (archived ones included).
+  const linkCounts = useMemo(() => (kind === 'clients' && linkSources ? clientLinkCounts(linkSources) : null), [kind, linkSources]);
   const columns = { clients: ['name', 'sector'], people: ['name', 'email'], towers: ['name', 'responsibleName', 'lobName'], services: ['name', 'description'], lobs: ['name', 'description'] }[kind];
   const hasLifecycle = kind !== 'towers';
   const description = kind === 'services'
@@ -1997,6 +2003,7 @@ function MasterPanel({ title, records, kind, headers, onEdit, onDeactivate, onDe
     : { id: field, label: headers[index], value: (record) => record[field] });
   return <><section className="secondary-panel"><div className="secondary-panel-heading"><div><h2>{title}</h2><p>{description}</p></div><span className="record-count">{records.length} registros</span></div><div className="table-wrap"><DataTable tableId={`master-${kind}`} rows={records} columns={[
     ...columns.map(columnFor),
+    ...(linkCounts ? [{ id: 'clientLinks', label: 'Vínculos', type: 'number', value: (record) => linkCounts.get(record.id)?.total || 0, render: (record) => { const label = formatClientLinks(linkCounts.get(record.id)); return <span className={linkCounts.has(record.id) ? 'client-links' : 'client-links client-links-empty'} title={label}>{label}</span>; } }] : []),
     ...(isServices ? [{ id: 'links', label: 'Enlaces', value: (record) => (record.links || []).map((link) => link.title).join(', '), render: (record) => <WorkspaceLinkList links={record.links} /> }] : []),
     ...(hasLifecycle ? [{ id: 'status', label: 'Estado', value: (record) => (record.active ? 'Activo' : 'Inactivo') }] : []),
   ]} onRowClick={(record) => onEdit(kind, record)} rowAriaLabel={(record) => `Editar ${record.name}`} actions={{ label: 'Acciones', className: 'master-actions', render: (record) => <>{isServices && <button className="button button-secondary" onClick={() => setDetail(record)}>Detalles</button>}<button className="button button-secondary" onClick={() => onEdit(kind, record)}>Editar</button>{hasLifecycle && record.active && <button className="button button-secondary" onClick={() => onDeactivate(kind, record)}>Desactivar</button>}<button className="button button-secondary button-danger" onClick={() => onDelete(kind, record)}>Eliminar</button></> }} />{records.length === 0 && <p className="empty-state">Todavía no hay registros. Crea uno para poder seleccionarlo en iniciativas y oportunidades.</p>}</div></section>{detail && <ServiceDetailsDialog service={detail} onClose={() => setDetail(null)} />}</>;

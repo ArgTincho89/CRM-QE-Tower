@@ -216,3 +216,12 @@ describe('People and Proyectos pages', () => {
     assert.equal(ids[ids.indexOf('projects') + 1], 'services');
   });
 });
+
+test('Recursos splits internal documents from external links, keeping each group in display order', async () => {
+  const { RESOURCE_SECTIONS } = await import('./navigation.js');
+  assert.deepEqual(RESOURCE_SECTIONS.map((section) => section.title), ['Documentos internos', 'Enlaces externos']);
+  const [documents, external] = RESOURCE_SECTIONS;
+  assert.ok(documents.items.length > 0 && documents.items.every((item) => item.resource && !item.href));
+  assert.ok(external.items.length > 0 && external.items.every((item) => item.href && !item.resource));
+  assert.equal(documents.items.length + external.items.length, RESOURCE_LINKS.length);
+});

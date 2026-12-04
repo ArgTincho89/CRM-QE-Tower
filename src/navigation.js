@@ -54,6 +54,15 @@ export const RESOURCE_LINKS = [
   { id: 'resource-agentic-quality-engineering', label: 'Agentic Quality Engineering', icon: 'book', resource: '/resources/agentic-quality-engineering.html' },
 ];
 
+/**
+ * The "Recursos" page in two groups: internal documents (open in-app) first, then external links
+ * (open in a new tab). Each group keeps the RESOURCE_LINKS display order.
+ */
+export const RESOURCE_SECTIONS = [
+  { id: 'documents', title: 'Documentos internos', description: 'Documentación del área QE. Se abre dentro de la aplicación.', items: RESOURCE_LINKS.filter((item) => item.resource) },
+  { id: 'external', title: 'Enlaces externos', description: 'Espacios corporativos. Se abren en una pestaña nueva.', items: RESOURCE_LINKS.filter((item) => item.href) },
+];
+
 export const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 
 /**
