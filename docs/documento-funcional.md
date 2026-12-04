@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.8.0 (según `package.json`) |
+| Versión documentada | 2.9.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -275,6 +275,15 @@ Saludo «Buen día, {nombre}» y botón «Ir a oportunidades».
 | Importe ganado € | Σ Importe de las ganadas no archivadas. El detalle muestra «N Ganadas» | Oportunidades con `outcome=won` |
 | Acuerdos Marco | Acuerdos con estado activo | Acuerdos Marco |
 | Proyectos | Proyectos de delivery no «Cerrado» | Proyectos |
+
+**Próximas acciones.** Lista situada bajo las tarjetas KPI. Reutiliza los eventos del Calendario (5.8), por lo que aplica sus mismas reglas de visibilidad. No depende de los controles de KPIs.
+
+- **Qué incluye:** la «Fecha próxima acción» de iniciativas, oportunidades, acuerdos marco y proyectos, y las acciones pendientes con fecha de «Notas y acciones» de esos registros. Si una acción pendiente cae el mismo día que la fecha próxima acción de su registro, solo se muestra la acción.
+- **Qué excluye:** registros archivados, iniciativas completadas, oportunidades cerradas (Resultado con resultado), acuerdos no activos, proyectos «Cerrado», acciones completadas y notas. Tampoco muestra hitos, «Fin de vigencia» de acuerdos, fin de asignaciones ni renovaciones de certificaciones: son fechas, no acciones, y siguen en el Calendario.
+- **Horizonte y orden:** todas las acciones vencidas más las de los próximos 14 días. Se ordenan por fecha ascendente: primero las vencidas, después las de hoy y después las próximas. Se muestran como máximo 10 filas. El contador «N acciones» cuenta todas las del horizonte.
+- **Columnas de cada fila:** fecha (d/m/aaaa) con etiqueta relativa («Vencida · hace N días» en rojo, «Hoy», «Mañana» o «En N días»), tipo de registro (Iniciativa, Oportunidad, Acuerdo Marco o Proyecto), nombre del registro, texto de la acción si existe (en iniciativas sin acción de «Notas y acciones», el campo «Próxima acción»), y cliente y responsable si constan.
+- **Navegación:** pulsar una fila abre el registro igual que desde el Calendario. Iniciativas, oportunidades y acuerdos abren su ficha sobre Inicio; los proyectos abren Proyectos › Proyectos con ese registro. El enlace «Ver todas en Calendario» abre el Calendario.
+- **Estado vacío:** «No hay acciones pendientes en los próximos 14 días.»
 
 ### 5.2 Oportunidades
 
@@ -1043,7 +1052,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.8.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.9.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1176,7 +1185,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 680 pruebas en la versión 2.8.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 49 ficheros de prueba con `node --test` (cliente y servidor) y 693 pruebas en la versión 2.9.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1311,7 +1320,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.8.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.9.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.

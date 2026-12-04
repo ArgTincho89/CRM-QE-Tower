@@ -20,10 +20,11 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
+import { actionCountLabel, buildUpcomingActions, formatActionDate, UPCOMING_ACTIONS_HORIZON_DAYS } from './upcomingActions.js';
 import { watchSessionActivity } from './sessionTimeout.js';
 import { deriveNextMilestone } from './recordActions.js';
 import CardHistory from './CardHistory.jsx';
@@ -1092,7 +1093,7 @@ function App() {
     ? advancedFilteredPipelineCards.length
     : showingArchivedOpportunities ? filteredArchivedOpportunities.length : filteredPipelineOpportunities.length;
 
-  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} agreementNavigation={agreementNavigation} query={query} onNavigate={navigate} user={user} homeKpis={kpis} kpiYear={kpiYear} kpiYears={kpiYears} kpiDeliveryType={kpiDeliveryType} onKpiYearChange={setKpiYear} onKpiDeliveryTypeChange={setKpiDeliveryType} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
+  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} agreementNavigation={agreementNavigation} query={query} onNavigate={navigate} user={user} homeKpis={kpis} kpiYear={kpiYear} kpiYears={kpiYears} kpiDeliveryType={kpiDeliveryType} onKpiYearChange={setKpiYear} onKpiDeliveryTypeChange={setKpiDeliveryType} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} opportunities={opportunities} deliveryProjects={deliveryProjects} actionsVersion={actionsVersion} onOpenEvent={openCalendarEvent} onLogout={handleLogout} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
 
   return (
     <div className={`app-shell page-${page}`}>
@@ -1282,6 +1283,43 @@ function PipelineKpiCards({ kpis, kpiYear, onNavigate, opportunityBreakdownOpen,
     <Kpi icon="check" color="green" label="Importe ganado €" value={formatCurrency(kpis.won.amount)} detail={`${kpis.won.count} Ganadas`} onClick={() => navigateFromKpi(onNavigate, 'won')} actionLabel="Ver oportunidades ganadas" />
     <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigateFromKpi(onNavigate, 'agreements')} actionLabel="Ver acuerdos marco" />
     <Kpi icon="briefcase" color="teal" label="Proyectos" value={String(kpis.projects)} detail="Proyectos de entrega sin cerrar" onClick={() => navigateFromKpi(onNavigate, 'projects')} actionLabel="Ver proyectos" />
+  </section>;
+}
+
+/**
+ * "Próximas acciones" on Inicio: every overdue action plus the next 14 days, built from the same
+ * calendar events as the Calendario. A row opens its record exactly like a calendar event does.
+ */
+function UpcomingActionsPanel({ initiatives, opportunities, agreements, deliveryProjects, clients, people, actionsVersion = 0, onOpenEvent, onNavigate }) {
+  // Pending dated actions; like in the Calendario, simply omitted on failure.
+  const [actions, setActions] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    listScheduledActions().then((payload) => { if (!cancelled) setActions(payload?.actions || []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [actionsVersion]);
+  const { items, total } = useMemo(
+    () => buildUpcomingActions({ initiatives, opportunities, agreements, deliveryProjects, actions, clients, people }, new Date()),
+    [initiatives, opportunities, agreements, deliveryProjects, actions, clients, people],
+  );
+  return <section className="panel-card upcoming-actions" aria-labelledby="upcoming-actions-title">
+    <div className="panel-heading">
+      <div><h3 id="upcoming-actions-title">Próximas acciones</h3><p>Vencidas y próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días · <strong>{actionCountLabel(total)}</strong></p></div>
+      <button type="button" className="inline-link" onClick={() => onNavigate('calendar')}>Ver todas en Calendario</button>
+    </div>
+    {items.length === 0
+      ? <p className="empty-state">No hay acciones pendientes en los próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días.</p>
+      : <ul className="upcoming-actions-list">{items.map((item) => <li key={item.key}>
+        <button type="button" className={`upcoming-action-row upcoming-action-${item.status}`} onClick={() => onOpenEvent?.(item.event)} aria-label={`${item.relativeLabel}, ${formatActionDate(item.date)}. ${item.recordTypeLabel} ${item.recordName}${item.actionText ? `: ${item.actionText}` : ''}. Abrir registro`}>
+          <span className="upcoming-action-when"><span className="upcoming-action-date"><Icon name="calendar" size={14} />{formatActionDate(item.date)}</span><span className={`urgency-cue ${item.status === 'overdue' ? 'due' : item.status === 'today' ? 'soon' : 'later'}`}>{item.relativeLabel}</span></span>
+          <span className="upcoming-action-main">
+            <span className="upcoming-action-title"><span className={`status-pill ${item.recordTypeTone}`}>{item.recordTypeLabel}</span><strong title={item.recordName}>{item.recordName}</strong></span>
+            {item.actionText && <span className="upcoming-action-text" title={item.actionText}>{item.actionText}</span>}
+            {(item.client || item.responsible) && <small>{[item.client, item.responsible].filter(Boolean).join(' · ')}</small>}
+          </span>
+          <Icon name="chevron" size={16} />
+        </button>
+      </li>)}</ul>}
   </section>;
 }
 
@@ -1568,8 +1606,8 @@ function ResourcePage({ title, src, onBack }) {
   </>;
 }
 
-function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, user, homeKpis, kpiYear, kpiYears, kpiDeliveryType, onKpiYearChange, onKpiDeliveryTypeChange, opportunityBreakdownOpen, onToggleOpportunityBreakdown, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
-  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div><button className="button button-primary" onClick={() => onNavigate('pipeline', { view: 'table' })}>Ir a oportunidades <Icon name="arrow" size={16} /></button></div><KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={onKpiYearChange} onDeliveryTypeChange={onKpiDeliveryTypeChange} /><PipelineKpiCards kpis={homeKpis} kpiYear={kpiYear} onNavigate={onNavigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={onToggleOpportunityBreakdown} /></section>;
+function SecondaryPage({ page, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, user, homeKpis, kpiYear, kpiYears, kpiDeliveryType, onKpiYearChange, onKpiDeliveryTypeChange, opportunityBreakdownOpen, onToggleOpportunityBreakdown, opportunities = [], deliveryProjects = [], actionsVersion = 0, onOpenEvent, onLogout, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
+  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div><button className="button button-primary" onClick={() => onNavigate('pipeline', { view: 'table' })}>Ir a oportunidades <Icon name="arrow" size={16} /></button></div><KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={onKpiYearChange} onDeliveryTypeChange={onKpiDeliveryTypeChange} /><PipelineKpiCards kpis={homeKpis} kpiYear={kpiYear} onNavigate={onNavigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={onToggleOpportunityBreakdown} /><UpcomingActionsPanel initiatives={initiatives} opportunities={opportunities} agreements={agreements} deliveryProjects={deliveryProjects} clients={clients} people={people} actionsVersion={actionsVersion} onOpenEvent={onOpenEvent} onNavigate={onNavigate} /></section>;
   if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Rol</dt><dd>{user?.role === 'admin' ? 'Administrador' : 'Miembro'}</dd></div></dl><p className="settings-help">El tablero es compartido por todos los usuarios autenticados, que tienen los mismos permisos para consultar y modificar sus registros. Cada acción sobre una tarjeta queda registrada en su historial.</p><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div>;
   if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;

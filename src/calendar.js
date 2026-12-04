@@ -87,6 +87,11 @@ export function addDays(iso, amount) {
   return fromDayNumber(dayNumber(iso) + amount);
 }
 
+/** Whole days from `from` to `to` (negative when `to` is earlier). */
+export function daysBetween(from, to) {
+  return dayNumber(to) - dayNumber(from);
+}
+
 /** Day of the week with Monday = 0 … Sunday = 6. */
 export function weekdayIndex(iso) {
   // Day 0 of the epoch (1970-01-01) was a Thursday (index 3).
