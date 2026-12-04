@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.9.0 (según `package.json`) |
+| Versión documentada | 2.9.1 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -263,13 +263,13 @@ Saludo «Buen día, {nombre}» y botón «Ir a oportunidades».
 | Año | Año de creación del registro, o «Todos» |
 | Tipo de delivery | Todos / LOB / Otra LOB / Propio |
 
-**Tarjetas KPI.** Todas se filtran por año de creación y tipo de delivery, y todas son clicables:
+**Tarjetas KPI.** Todas se filtran por año de creación y tipo de delivery, y todas son clicables. Son ocho tarjetas del mismo tamaño en dos filas de cuatro (dos columnas en pantallas estrechas); «Pipeline abierto» y «Pipeline ponderado» son tarjetas independientes:
 
 | KPI | Cálculo | Destino al pulsar |
 |---|---|---|
 | Clientes | Clientes distintos referenciados por oportunidades, iniciativas y acuerdos. Se fusionan los alias por id y por nombre normalizado | Datos Maestros › Clientes |
 | Iniciativas activas | No completadas y no archivadas | Iniciativas |
-| Oportunidades activas | No archivadas, fuera de Resultado y sin resultado. El «Desglose por tipo» separa Pliego, Oferta, Dotación de personal y Sin tipo | Oportunidades › Tabla |
+| Oportunidades activas | No archivadas, fuera de Resultado y sin resultado. El «Desglose por tipo» separa Pliego, Oferta, Dotación de personal y Sin tipo. Se abre como panel flotante sobre la página, sin cambiar la altura de la tarjeta, y se cierra al pulsar fuera o con Escape | Oportunidades › Tabla |
 | Pipeline abierto | Σ Importe × QA % / 100 de las oportunidades abiertas no archivadas. El detalle muestra «N Abiertas» | Oportunidades con `outcome=open` |
 | Pipeline ponderado | Σ (Importe × QA % / 100) × Probabilidad / 100, solo con probabilidad informada. Si no hay ninguna, muestra «—» con «Sin probabilidad registrada» | Oportunidades con `outcome=open` |
 | Importe ganado € | Σ Importe de las ganadas no archivadas. El detalle muestra «N Ganadas» | Oportunidades con `outcome=won` |
@@ -1052,7 +1052,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.9.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.9.1). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1185,7 +1185,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 49 ficheros de prueba con `node --test` (cliente y servidor) y 693 pruebas en la versión 2.9.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 49 ficheros de prueba con `node --test` (cliente y servidor) y 695 pruebas en la versión 2.9.1, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1320,7 +1320,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.9.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.9.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.

@@ -1245,7 +1245,7 @@ function NotificationBell({ notifications, unreadCount, onOpen, onMarkAllRead })
  * disclosure whose panel is passed as `children` and rendered inside the same card).
  * Long labels, values and details wrap or truncate; the full text stays in the tooltip.
  */
-function Kpi({ icon, color, label, value, detail, onClick, actionLabel, children }) {
+function Kpi({ icon, color, label, value, detail, onClick, actionLabel, children, className = '' }) {
   const body = <>
     <span className={`kpi-icon ${color}`}><Icon name={icon} size={18} /></span>
     <span className="kpi-content">
@@ -1254,7 +1254,7 @@ function Kpi({ icon, color, label, value, detail, onClick, actionLabel, children
       <small title={detail}>{detail}</small>
     </span>
   </>;
-  return <article className={`kpi-card${onClick ? ' kpi-card-interactive' : ''}`}>
+  return <article className={`kpi-card${onClick ? ' kpi-card-interactive' : ''}${className ? ` ${className}` : ''}`}>
     {onClick
       ? <button type="button" className="kpi-card-main" onClick={onClick} aria-label={`${label}: ${value}. ${actionLabel || ''}`.trim()} title={actionLabel}>{body}</button>
       : <div className="kpi-card-main">{body}</div>}
@@ -1272,12 +1272,41 @@ function KpiControls({ kpiYear, kpiYears, deliveryType, onYearChange, onDelivery
 }
 
 /** Pipeline QE and its probability-weighted value in one card split by a thin divider. */
+/**
+ * "Desglose por tipo" of the active opportunities card. It floats over the page instead of growing
+ * the card, so every KPI card keeps the row height and no label is clipped. Closes on an outside
+ * click or Escape (focus returns to the toggle).
+ */
+function KpiBreakdown({ open, items, onToggle }) {
+  const containerRef = useRef(null);
+  const toggleRef = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) onToggle();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') { onToggle(); toggleRef.current?.focus(); }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onToggle]);
+  return <div className="kpi-breakdown-control" ref={containerRef}>
+    <button ref={toggleRef} type="button" className="button button-secondary" aria-expanded={open} aria-controls="kpi-opportunity-breakdown" onClick={onToggle}>{open ? 'Ocultar desglose' : 'Desglose por tipo'}<Icon name="chevron" size={14} /></button>
+    <ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo" hidden={!open}>{items.map((item) => <li key={item.id}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></li>)}</ul>
+  </div>;
+}
+
 function PipelineKpiCards({ kpis, kpiYear, onNavigate, opportunityBreakdownOpen, onToggleOpportunityBreakdown }) {
   return <section className="kpi-grid" aria-label="Indicadores principales">
     <Kpi icon="users" color="blue" label="Clientes" value={String(kpis.activeClients)} detail={kpiYear === ALL_YEARS ? 'Cuentas únicas con actividad' : `Cuentas únicas en registros de ${kpiYear}`} onClick={() => navigateFromKpi(onNavigate, 'clients')} actionLabel="Ver clientes" />
     <Kpi icon="share" color="teal" label="Iniciativas activas" value={String(kpis.activeInitiatives)} detail="Sin completadas ni archivadas" onClick={() => navigateFromKpi(onNavigate, 'initiatives')} actionLabel="Ver iniciativas" />
-    <Kpi icon="target" color="violet" label="Oportunidades activas" value={String(kpis.activeOpportunities)} detail="Sin resultado registrado" onClick={() => navigateFromKpi(onNavigate, 'opportunities')} actionLabel="Ver oportunidades">
-      <div className="kpi-breakdown-control"><button type="button" className="button button-secondary" aria-expanded={opportunityBreakdownOpen} aria-controls="kpi-opportunity-breakdown" onClick={onToggleOpportunityBreakdown}>{opportunityBreakdownOpen ? 'Ocultar desglose' : 'Desglose por tipo'}</button><ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo" hidden={!opportunityBreakdownOpen}>{kpis.opportunityTypes.map((item) => <li key={item.id}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></li>)}</ul></div>
+    <Kpi icon="target" color="violet" label="Oportunidades activas" value={String(kpis.activeOpportunities)} detail="Sin resultado registrado" onClick={() => navigateFromKpi(onNavigate, 'opportunities')} actionLabel="Ver oportunidades" className="kpi-card-popover-host">
+      <KpiBreakdown open={opportunityBreakdownOpen} items={kpis.opportunityTypes} onToggle={onToggleOpportunityBreakdown} />
     </Kpi>
     <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} onNavigate={onNavigate} />
     <Kpi icon="check" color="green" label="Importe ganado €" value={formatCurrency(kpis.won.amount)} detail={`${kpis.won.count} Ganadas`} onClick={() => navigateFromKpi(onNavigate, 'won')} actionLabel="Ver oportunidades ganadas" />
@@ -1328,25 +1357,11 @@ function PipelineQeKpi({ pipelineQe, weightedPipeline, openCount, onNavigate }) 
   const hasWeighted = weightedPipeline !== null && weightedPipeline !== undefined;
   const weightedValue = hasWeighted ? formatCurrency(weightedPipeline) : '—';
   const weightedDetail = hasWeighted ? 'Importe QE × probabilidad' : 'Sin probabilidad registrada';
-  return <article className="kpi-card kpi-card-split" aria-label={`Pipeline abierto: ${pipelineValue}. Pipeline ponderado: ${weightedValue}`}>
-    <button type="button" className="kpi-card-main" onClick={() => navigateFromKpi(onNavigate, 'pipeline')} aria-label={`Pipeline abierto: ${pipelineValue}. Ver oportunidades abiertas`}>
-      <span className="kpi-icon green"><Icon name="chart" size={18} /></span>
-      <span className="kpi-content">
-        <span className="kpi-label" title="Pipeline abierto">Pipeline abierto</span>
-        <span className="kpi-value-row"><strong title={pipelineValue}>{pipelineValue}</strong></span>
-        <small>{openCount} Abiertas</small>
-        <small title="Importe × participación QA">Importe × participación QA</small>
-      </span>
-    </button>
-    <div className="kpi-split-divider" aria-hidden="true" />
-    <button type="button" className="kpi-card-main kpi-split-bottom" onClick={() => navigateFromKpi(onNavigate, 'pipeline')} aria-label={`Pipeline ponderado: ${weightedValue}. Ver oportunidades abiertas`}>
-      <span className="kpi-content">
-        <span className="kpi-label" title="Pipeline ponderado">Pipeline ponderado</span>
-        <span className="kpi-value-row"><strong title={weightedValue}>{weightedValue}</strong></span>
-        <small title={weightedDetail}>{weightedDetail}</small>
-      </span>
-    </button>
-  </article>;
+  // Two independent cards so the KPI grid is a balanced 4 × 2 with equal card sizes.
+  return <>
+    <Kpi icon="chart" color="green" label="Pipeline abierto" value={pipelineValue} detail={`${openCount} Abiertas · Importe × participación QA`} onClick={() => navigateFromKpi(onNavigate, 'pipeline')} actionLabel="Ver oportunidades abiertas" />
+    <Kpi icon="chart" color="orange" label="Pipeline ponderado" value={weightedValue} detail={weightedDetail} onClick={() => navigateFromKpi(onNavigate, 'pipeline')} actionLabel="Ver oportunidades abiertas" />
+  </>;
 }
 
 const VIEW_SWITCH_OPTIONS = [['kanban', 'grid', 'Kanban'], ['list', 'list', 'Lista'], ['table', 'table', 'Tabla']];

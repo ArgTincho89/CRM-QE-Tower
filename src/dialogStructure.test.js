@@ -142,3 +142,23 @@ test('Personas > Vacaciones uses a padded panel with action cards', () => {
   assert.match(people, /<ExternalLink className="button button-primary" url=\{VACATIONS_URL\} label="Lista de vacaciones" \/>/);
   assert.match(read('./styles.css'), /\.vacations-body \{[^}]*padding: 0 20px 20px;/);
 });
+
+test('Inicio KPI cards share the row height and the opportunity breakdown floats without clipping', () => {
+  const css = read('./styles.css');
+  const app = read('./App.jsx');
+  assert.match(css, /\.kpi-grid \{[^}]*align-items: stretch;/);
+  assert.match(css, /\.kpi-card-popover-host \{[^}]*overflow: visible;/);
+  assert.match(css, /\.kpi-breakdown \{[^}]*position: absolute;[^}]*width: max-content;/);
+  assert.match(app, /function KpiBreakdown\(/);
+  assert.match(app, /event\.key === 'Escape'/);
+  assert.match(app, /className="kpi-card-popover-host"/);
+});
+
+test('Inicio shows eight equal KPI cards in a 4 × 2 grid with separate pipeline cards', () => {
+  const css = read('./styles.css');
+  const app = read('./App.jsx');
+  assert.match(css, /\.kpi-grid \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
+  assert.doesNotMatch(css, /kpi-card-split|kpi-split-/);
+  assert.match(app, /<Kpi icon="chart" color="green" label="Pipeline abierto"/);
+  assert.match(app, /<Kpi icon="chart" color="orange" label="Pipeline ponderado"/);
+});
