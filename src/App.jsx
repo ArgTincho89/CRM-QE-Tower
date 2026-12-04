@@ -27,7 +27,7 @@ import { toLocalIsoDate } from './calendar.js';
 import { watchSessionActivity } from './sessionTimeout.js';
 import { deriveNextMilestone } from './recordActions.js';
 import CardHistory from './CardHistory.jsx';
-import ReportsPage from './Reports.jsx';
+import ReportsPage, { ReportErrorBoundary } from './Reports.jsx';
 import PeoplePage from './PeoplePage.jsx';
 import ProjectsPage from './ProjectsPage.jsx';
 import RecordComments from './RecordComments.jsx';
@@ -1168,7 +1168,7 @@ function App() {
           : page === 'projects'
               ? <ProjectsPage clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={serviceYears.currentYear} users={users} currentUserId={user.id} projectNavigation={projectNavigation} onTabChange={(tab) => navigate('projects', { tab })} onNotice={showNotice} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
           : page === 'analytics'
-             ? <ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} services={services} currentYear={serviceYears.currentYear} analyticsNavigation={analyticsNavigation} onTabChange={(tab) => navigate('analytics', { tab })} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} />
+             ? <ReportErrorBoundary message="No se pudieron mostrar los informes. El resto de la aplicación sigue disponible." resetLabel="Reintentar" onReset={() => {}}><ReportsPage opportunities={opportunities} initiatives={initiatives} agreements={agreements} towers={towers} clients={clients} services={services} currentYear={serviceYears.currentYear} analyticsNavigation={analyticsNavigation} onTabChange={(tab) => navigate('analytics', { tab })} onNavigate={navigate} onUnauthorized={() => setSession({ status: 'anonymous', user: null })} /></ReportErrorBoundary>
           : (page === 'initiatives' || page === 'crossSelling')
               ? <InitiativeBoard page={page} initiatives={initiatives} archivedInitiatives={archivedInitiatives} archivedView={initiativesArchivedView} archivedLoading={initiativesArchivedLoading} onToggleArchived={toggleInitiativesArchivedView} onRestore={restoreArchivedInitiative} query={query} initiativeNavigation={initiativeNavigation} expandedColumns={expandedColumns} onToggleColumn={(stageId) => setExpandedColumns((current) => toggleColumnExpanded(current, stageId))} onEdit={setEditingInitiative} onMove={moveBoardCard} onArchive={archiveRecord} onDelete={deleteRecord} />
             : page === 'masterData'

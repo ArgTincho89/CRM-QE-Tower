@@ -12,21 +12,30 @@ test('delete dialog body is padded around the resize handle', () => {
   assert.match(css, /\.resizable-dialog > form, \.resizable-dialog > \.dialog-body\s*\{[^}]*margin-right:\s*12px/);
 });
 
-test('table action buttons keep intrinsic sizing and wrap within scrollable tables', () => {
+test('table action buttons keep intrinsic sizing inside scrollable tables', () => {
   const css = read('./styles.css');
-  assert.match(css, /\.master-actions\s*\{[^}]*flex-wrap:\s*wrap/);
   assert.match(css, /\.master-actions \.button\s*\{[^}]*flex:\s*0 0 auto/);
   assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
 });
 
-test('initiative and agreement table action cells stay inline and content-sized inside the scroll wrapper', () => {
+test('every Acciones cell stays a content-sized table cell with its buttons inline', () => {
   const css = read('./styles.css');
-  const app = read('./App.jsx');
-  assert.match(app, /className="data-table initiative-table"/);
-  assert.match(app, /className="data-table secondary-table agreements-table"/);
-  assert.match(css, /\.initiative-table td\.master-actions, \.agreements-table td\.master-actions\s*\{[^}]*width:\s*max-content;[^}]*min-width:\s*max-content;[^}]*flex-wrap:\s*nowrap;[^}]*gap:\s*4px;[^}]*white-space:\s*nowrap/);
-  assert.doesNotMatch(css, /\.initiative-table td\.master-actions\s*\{[^}]*width:\s*1%/);
-  assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
+  // One global rule, not per table: every DataTable and hand-written table share it.
+  const rule = css.match(/(?:^|\n)td\.master-actions\s*\{([^}]*)\}/);
+  assert.ok(rule, 'td.master-actions has a global rule');
+  assert.match(rule[1], /display:\s*table-cell/);
+  assert.match(rule[1], /width:\s*1%/);
+  assert.match(rule[1], /min-width:\s*max-content/);
+  assert.match(rule[1], /white-space:\s*nowrap/);
+  assert.match(css, /td\.master-actions > \* \+ \*\s*\{[^}]*margin-left:\s*4px/);
+  assert.match(css, /\.data-table th\.actions-header\s*\{[^}]*white-space:\s*nowrap/);
+  // A flex or wrapping Acciones cell is what made the buttons overlap.
+  assert.doesNotMatch(css, /\.master-actions\s*\{[^}]*display:\s*flex/);
+  assert.doesNotMatch(css, /\.master-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.doesNotMatch(css, /\.(initiative|agreements)-table td\.master-actions/);
+  assert.match(read('./App.jsx'), /label: 'Acciones', className: 'master-actions'/);
+  assert.match(read('./OperationsUi.jsx'), /label: 'Acciones', className: 'master-actions'/);
+  assert.match(read('./PeoplePage.jsx'), /<td className="master-actions">/);
 });
 
 test('record dialog multi-select normalizes both field-option shapes', () => {
@@ -88,4 +97,26 @@ test('operation link-check, training strategy and bulk objective failures keep i
   assert.ok(training.includes("else setError(err?.message || 'No se pudo guardar la estrategia.')"));
   assert.ok(people.includes("onNotice?.(err?.message || 'No se pudieron crear los objetivos.', 'error')"));
   assert.ok(people.includes("setError(err?.message || 'No se pudieron crear los objetivos.')"));
+});
+
+test('Informes export to Excel/PDF instead of printing and keep failures inside the report', () => {
+  const reports = read('./Reports.jsx');
+  const app = read('./App.jsx');
+  for (const file of ['./Reports.jsx', './CategoryReports.jsx', './App.jsx', './PeoplePage.jsx', './ProjectsPage.jsx', './TrainingPanels.jsx']) {
+    assert.doesNotMatch(read(file), /window\.print\(\)|Imprimir/, `${file} has no print control`);
+  }
+  assert.match(reports, /<ExportMenu options=\{\[\{ id: 'xlsx', label: 'Excel'[^\]]*\{ id: 'pdf', label: 'PDF'/);
+  // The monthly report used an undefined `navigate`, which threw while rendering the whole page.
+  assert.match(reports, /<MonthlyReportView entry=\{report\.entry\} onNavigate=\{navigateTo\} \/>/);
+  assert.doesNotMatch(reports, /onNavigate=\{navigate\}/);
+  assert.match(reports, /<ReportErrorBoundary key=\{period\}[^>]*><MonthlyReportView/);
+  assert.match(app, /<ReportErrorBoundary message="[^"]+" resetLabel="Reintentar" onReset=\{\(\) => \{\}\}><ReportsPage /);
+});
+
+test('Informes > Formación years expand accessibly in place', () => {
+  const reports = read('./CategoryReports.jsx');
+  assert.match(reports, /<TabStrip tabs=\{TRAINING_REPORT_TABS\}/);
+  assert.match(reports, /className="report-expand-button" aria-expanded=\{open\} aria-controls=\{detailId\}/);
+  assert.match(reports, /<tr id=\{detailId\} className="report-detail-row" hidden=\{!open\}>/);
+  assert.match(read('./PeoplePage.jsx'), /plan-progress-\$\{planProgressTone\(row\.progress\)\}/);
 });

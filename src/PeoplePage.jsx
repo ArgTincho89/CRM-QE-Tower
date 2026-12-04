@@ -19,7 +19,7 @@ import {
 import { FieldError, FormField, useFieldErrors } from './FormField.jsx';
 import ResizableDialog from './ResizableDialog.jsx';
 import { formatCurrency } from './money.js';
-import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planYearOptions, validityLabel } from './training.js';
+import { ALL_YEARS, coursePlanDefaults, courseSelectOptions, filterPlanByYear, planProgressTone, planYearOptions, validityLabel } from './training.js';
 import { TalentCertificationsPanel, TrainingStrategyPanel } from './TrainingPanels.jsx';
 import RecordActions from './RecordActions.jsx';
 import { findAssignmentNavigationTarget } from './peopleNavigation.js';
@@ -597,7 +597,7 @@ function TrainingPlanPanel({ collection, courses, talents, onNotice, filter = nu
         { id: 'family', label: 'Familia', value: (row) => row.family },
         { id: 'estimatedHours', label: 'Horas Estimadas', type: 'number', value: (row) => row.estimatedHours, render: (row) => formatNumber(row.estimatedHours) || '—' },
         { id: 'dedicatedHours', label: 'Horas dedicadas totales', type: 'number', value: (row) => row.dedicatedHours, render: (row) => formatNumber(row.dedicatedHours) || '—' },
-        { id: 'progress', label: 'Avance', type: 'number', value: (row) => row.progress, render: (row) => formatNumber(row.progress, { suffix: ' %' }) || '—' },
+        { id: 'progress', label: 'Avance', type: 'number', value: (row) => row.progress, render: (row) => <span className={`plan-progress plan-progress-${planProgressTone(row.progress)}`}>{formatNumber(row.progress, { suffix: ' %' }) || '—'}</span> },
         { id: 'status', label: 'Estado', value: (row) => row.status },
         dateColumn('startDate', 'Fecha Inicio'),
         dateColumn('plannedEndDate', 'Fecha Fin Prevista'),

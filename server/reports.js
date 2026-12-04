@@ -65,9 +65,11 @@ export function periodBounds(period) {
   return { start: `${period}-01`, end: `${period}-${String(last).padStart(2, '0')}` };
 }
 
-/** "Noviembre 2026". */
+/** "Noviembre 2026"; an invalid period (e.g. a legacy row) is returned unchanged. */
 export function periodLabel(period) {
-  const [, year, month] = PERIOD_PATTERN.exec(period);
+  const match = PERIOD_PATTERN.exec(String(period ?? ''));
+  if (!match) return String(period ?? '');
+  const [, year, month] = match;
   const name = SPANISH_MONTHS[Number(month) - 1];
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${year}`;
 }
@@ -411,9 +413,22 @@ export function listMonthlyReports(db) {
     .map((row) => ({ period: row.period, label: periodLabel(row.period), generatedAt: row.generated_at }));
 }
 
+/**
+ * Stored snapshot JSON as an object, or null when it is unreadable (corrupt or not an object): the
+ * client then shows its format notice instead of the endpoint failing with a 500.
+ */
+export function parseStoredReport(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The stored report of a period, or null when there is none. */
 export function getMonthlyReport(db, period) {
   const row = db.prepare('SELECT period, generated_at, data FROM monthly_reports WHERE period = ?').get(period);
   if (!row) return null;
-  return { period: row.period, generatedAt: row.generated_at, report: JSON.parse(row.data) };
+  return { period: row.period, generatedAt: row.generated_at, report: parseStoredReport(row.data) };
 }

@@ -228,3 +228,18 @@ test('certification export repeats the on-screen counters, applied filters and b
   assert.deepEqual(pdf.blocks.map((block) => block.heading || block.type), ['keyValue', 'Filtros aplicados', 'Resumen por talento', 'Detalle de certificaciones']);
   assert.equal(certificationExportFilename('2026-01-02', 'pdf'), 'certificaciones-por-talento-2026-01-02.pdf');
 });
+
+test('plan "Avance" tone: over 100 red, above 0 up to 100 green, 0 or empty gray', async () => {
+  const { planProgressTone } = await import('./training.js');
+  assert.equal(planProgressTone(175), 'over');
+  assert.equal(planProgressTone(100.01), 'over');
+  assert.equal(planProgressTone(100), 'progress');
+  assert.equal(planProgressTone(1), 'progress');
+  assert.equal(planProgressTone(0.5), 'progress', 'values between 0 and 1 already count as started');
+  assert.equal(planProgressTone('75'), 'progress');
+  assert.equal(planProgressTone(0), 'none');
+  assert.equal(planProgressTone(-5), 'none');
+  assert.equal(planProgressTone(null), 'none');
+  assert.equal(planProgressTone(''), 'none');
+  assert.equal(planProgressTone('abc'), 'none');
+});

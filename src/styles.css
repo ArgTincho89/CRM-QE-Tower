@@ -550,11 +550,14 @@ body.dialog-resizing, body.dialog-resizing * { cursor: ew-resize !important; -we
 .weighted-amount { display: block; color: #6b7a90; font-size: 11px; }
 .pep-pill { padding: 2px 6px; border-radius: 999px; background: #eaf8f0; color: #3e9870; font-size: 11px; font-weight: 600; }
 @media (max-width: 720px) { .link-row { grid-template-columns: 1fr; } }
-.master-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.initiative-table td.master-actions, .agreements-table td.master-actions { width: max-content; min-width: max-content; flex-wrap: nowrap; gap: 4px; white-space: nowrap; }
+/* "Acciones" cell of every table: it stays a real table cell (a flex cell breaks the table layout and
+   lets the buttons overlap), as wide as its buttons, which sit inline side by side and never wrap. */
+td.master-actions { display: table-cell; width: 1%; min-width: max-content; white-space: nowrap; vertical-align: middle; }
+td.master-actions > * + * { margin-left: 4px; }
 .performance-objective-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .action-button-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.master-actions .button { min-height: 30px; padding: 0 9px; flex: 0 0 auto; }
+.master-actions .button { min-height: 30px; padding: 0 9px; flex: 0 0 auto; vertical-align: middle; }
+.data-table th.actions-header { width: 1%; white-space: nowrap; }
 .service-years { display: grid; gap: 12px; }
 .service-year-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .service-year-tabs, .service-year-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -1084,3 +1087,20 @@ a.button { text-decoration: none; }
 .export-menu-popup { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 140px; padding: 4px; border: 1px solid #e3e9f1; border-radius: 6px; background: #fff; box-shadow: 0 5px 16px #24344c24; }
 .export-menu-popup button { width: 100%; display: block; padding: 8px 10px; border: 0; border-radius: 4px; background: transparent; color: #2d3a4f; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .export-menu-popup button:hover, .export-menu-popup button:focus-visible { background: #f2f5f9; outline: none; }
+
+/* Plan de formación "Avance": over 100 % red and bold, started green, 0 or empty gray. */
+.plan-progress-over { color: #b42318; font-weight: 700; }
+.plan-progress-progress { color: #23845a; font-weight: 600; }
+.plan-progress-none { color: #8792a1; }
+
+/* Informes > Formación: tabs (Formación / Cursos), filters with Exportar and expandable years. */
+.report-subtabs { margin-top: 8px; }
+.ops-filters.report-training-filters { align-items: flex-end; gap: 8px; padding: 0; margin-bottom: 12px; }
+.report-caption-hint { color: #8792a1; font-weight: 400; }
+.report-expand-button { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: #1268d5; font: inherit; font-weight: 600; cursor: pointer; }
+.report-expand-button:hover { text-decoration: underline; }
+.report-expand-button:focus-visible { outline: 2px solid #1268d5; outline-offset: 2px; }
+.report-expand-caret { display: inline-block; width: 12px; font-size: 11px; }
+.report-year-row.expanded th, .report-year-row.expanded td { background: #f5f8fc; }
+.report-detail-row > td { padding: 4px 8px 12px 26px; background: #fbfcfe; }
+.report-detail-table { font-size: 12px; }

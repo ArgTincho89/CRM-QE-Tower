@@ -515,3 +515,19 @@ export function certificationExportPdfDocument(report) {
 export function certificationExportFilename(today, extension) {
   return `certificaciones-por-talento-${today}.${extension}`;
 }
+
+// ---------------------------------------------------------------------------
+// Training plan: "Avance" colour
+// ---------------------------------------------------------------------------
+
+/**
+ * Tone of a plan row's "Avance" (%): 'over' above 100 (more hours than estimated: red and bold),
+ * 'progress' above 0 up to 100 (green; values between 0 and 1 already count as started) and
+ * 'none' for 0, empty or invalid values (gray).
+ */
+export function planProgressTone(value) {
+  if (value === null || value === undefined || value === '') return 'none';
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 'none';
+  return number > 100 ? 'over' : 'progress';
+}

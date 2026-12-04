@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   buildMonthlyReport, buildYearAggregates, ensureMonthlyReports, getMonthlyReport, initiativeActivityByPeriod, isValidPeriod,
-  listMonthlyReports, opportunityResolutionDate, periodBounds, periodLabel, periodOf, periodRange, shiftPeriod,
+  listMonthlyReports, opportunityResolutionDate, parseStoredReport, periodBounds, periodLabel, periodOf, periodRange, shiftPeriod,
 } from './reports.js';
 import { createTempDatabase } from './testing.js';
 
@@ -81,6 +81,8 @@ describe('report periods', () => {
     assert.deepEqual(periodBounds('2024-02'), { start: '2024-02-01', end: '2024-02-29' });
     assert.deepEqual(periodBounds('2026-02'), { start: '2026-02-01', end: '2026-02-28' });
     assert.equal(periodLabel('2026-11'), 'Noviembre 2026');
+    assert.equal(periodLabel('2026-13'), '2026-13');
+    assert.equal(periodLabel(null), '');
     assert.equal(periodOf('2026-03-31T23:59:59.000Z'), '2026-03');
     assert.equal(periodOf(''), '');
   });
@@ -229,6 +231,24 @@ describe('monthly snapshots', () => {
       assert.deepEqual(ensureMonthlyReports(temp.db, new Date('2026-05-01T00:00:00.000Z')), ['2026-04']);
       assert.deepEqual(listMonthlyReports(temp.db).map((row) => row.period), ['2026-04', '2026-03', '2026-02', '2026-01']);
       assert.equal(getMonthlyReport(temp.db, '2026-05'), null);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  test('legacy or corrupt snapshot rows never make the report endpoints fail', () => {
+    const temp = createTempDatabase();
+    try {
+      const insert = temp.db.prepare('INSERT INTO monthly_reports (period, generated_at, data) VALUES (?, ?, ?)');
+      // A snapshot from an older version: no pipeline.opportunityIds, null amounts, missing blocks.
+      insert.run('2025-06', '2025-07-01T00:00:00.000Z', JSON.stringify({ period: '2025-06', label: 'Junio 2025', pipeline: { count: 2, qeAmount: null }, opportunities: { created: { count: 1, items: [null, { id: 'OP-1', amount: null }] } } }));
+      insert.run('2025-05', '2025-06-01T00:00:00.000Z', '{not json');
+      insert.run('2025-04', '2025-05-01T00:00:00.000Z', '[]');
+      assert.deepEqual(listMonthlyReports(temp.db).map((row) => row.label), ['Junio 2025', 'Mayo 2025', 'Abril 2025']);
+      assert.equal(getMonthlyReport(temp.db, '2025-06').report.pipeline.count, 2);
+      assert.equal(getMonthlyReport(temp.db, '2025-05').report, null);
+      assert.equal(getMonthlyReport(temp.db, '2025-04').report, null);
+      assert.equal(parseStoredReport('null'), null);
     } finally {
       temp.cleanup();
     }

@@ -318,6 +318,21 @@ describe('People and Proyectos API', () => {
     assert.equal(list.body.records.length, 2);
   });
 
+  test('training plan rows carry the catalog type and category that split Formación from Cursos', async () => {
+    const certification = (await call('POST', '/api/training-catalog', { name: 'Cert Oficial Ficticia', types: 'Certificación oficial', istqbCategory: 'Foundation' })).body.record;
+    const internal = (await call('POST', '/api/training-catalog', { name: 'Curso Interno Ficticio', types: 'Formación', provider: 'Interno' })).body.record;
+    const talent = (await call('POST', '/api/talents', { name: 'Talento Tipos' })).body.record;
+    const certRow = (await call('POST', '/api/training-plan', { talentId: talent.id, courseId: certification.id })).body.record;
+    const courseRow = (await call('POST', '/api/training-plan', { talentId: talent.id, courseId: internal.id })).body.record;
+    const freeRow = (await call('POST', '/api/training-plan', { talentId: talent.id, courseName: 'Taller libre' })).body.record;
+    assert.equal(certRow.catalogCourseTypes, 'Certificación oficial');
+    assert.equal(certRow.catalogCourseCategory, 'Foundation');
+    assert.equal(courseRow.catalogCourseTypes, 'Formación');
+    assert.equal(freeRow.catalogCourseTypes, null);
+    const listed = (await call('GET', '/api/training-plan')).body.records.find((row) => row.id === courseRow.id);
+    assert.equal(listed.catalogCourseTypes, 'Formación');
+  });
+
   test('training catalog stores description, approximate price and "No expira" (which clears the validity)', async () => {
     const created = await call('POST', '/api/training-catalog', { name: 'Cert Sin Caducidad', validityMonths: '36', noExpiry: true, description: 'Texto ficticio', approxPrice: '165,5' });
     assert.equal(created.status, 201);

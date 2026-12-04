@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState } from 'react';
+import { Component, useEffect, useMemo, useRef, useState } from 'react';
 import { getLiveMonthlyReport, getMonthlyAggregates, getMonthlySnapshot, listMonthlySnapshots } from './api.js';
 import { opportunityOutcomes } from './data.js';
 import { formatCurrency } from './money.js';
@@ -6,10 +6,14 @@ import { isActiveInitiative } from './initiatives.js';
 import { MISSING_TYPE_BREAKDOWN_ID, availableYears, opportunityTypeBreakdown } from './pipelineMetrics.js';
 import { MISSING_OPPORTUNITY_TYPE_FILTER, OPEN_OUTCOME_FILTER } from './pipelineFilters.js';
 import { computePipelineQe } from './pipelineSummary.js';
-import { isMonthlyReportEntryValid, monthFilterRange, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
+import { monthFilterRange, normalizeMonthlyReport, reportOutcomeColumns, summarizeOpportunityOutcomes } from './reportMetrics.js';
 import { REPORT_TABS, resolveNavigationTarget } from './navigation.js';
 import { loadReportTab, saveReportTab } from './preferences.js';
-import { TabStrip } from './OperationsUi.jsx';
+import { ExportMenu, TabStrip } from './OperationsUi.jsx';
+import { useNotice } from './NoticeContext.jsx';
+import { toLocalIsoDate } from './calendar.js';
+import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './exportFiles.js';
+import { extractReportExport, reportExportFilename, reportExportPdfDocument, reportExportSheets } from './reportExport.js';
 import { AgreementsReport, InitiativesReport, OpportunitiesReport, PeopleReport, ProjectsReport, ServicesReport, TrainingReport } from './CategoryReports.jsx';
 
 const LIVE_PERIOD = 'live';
@@ -56,10 +60,10 @@ function ReportTable({ caption, headers, rows, empty = 'Sin registros.', onRowCl
 }
 
 function MonthlyReportView({ entry, onNavigate }) {
-  if (!isMonthlyReportEntryValid(entry)) {
+  const report = normalizeMonthlyReport(entry?.report);
+  if (!report) {
     return <p className="empty-state" role="alert">Los datos del informe mensual no tienen el formato esperado. Puedes seguir consultando las otras pestañas.</p>;
   }
-  const { report } = entry;
   const results = report.opportunities.results;
   const outcomeLabel = Object.fromEntries(opportunityOutcomes.map((outcome) => [outcome.id, outcome.label]));
   const initiativeRows = (list) => list.map((item) => [item.id, item.title, item.stageLabel]);
@@ -115,7 +119,7 @@ function MonthlyReportView({ entry, onNavigate }) {
       <div className="report-figures">
         {opportunityOutcomes.map((outcome) => <MetricButton key={outcome.id} label={`${outcome.label}s`} value={results[outcome.id].count} detail={`${formatCurrency(results[outcome.id].amount)} · QE ${formatCurrency(results[outcome.id].qeAmount)}`} onClick={openPipelineRecords(results[outcome.id].items, { outcome: outcome.id })} />)}
       </div>
-      {opportunityOutcomes.map((outcome) => <ReportTable key={outcome.id} caption={`Oportunidades ${outcomeLabel[outcome.id].toLowerCase()}s`} headers={[...opportunityHeaders, 'Fecha resolución']} rows={results[outcome.id].items.map((item) => [...opportunityRows([item])[0], item.closeDate])} onRowClick={(_row, index) => openPipelineRecords([results[outcome.id].items[index]], { outcome: outcome.id })?.()} />)}
+      {opportunityOutcomes.map((outcome) => <ReportTable key={outcome.id} caption={`Oportunidades ${outcomeLabel[outcome.id].toLowerCase()}s`} headers={[...opportunityHeaders, 'Fecha resolución']} rows={results[outcome.id].items.map((item) => [...opportunityRows([item])[0], item.closeDate || '—'])} onRowClick={(_row, index) => openPipelineRecords([results[outcome.id].items[index]], { outcome: outcome.id })?.()} />)}
     </section>
 
     <section className="report-section">
@@ -130,7 +134,7 @@ function MonthlyReportView({ entry, onNavigate }) {
     <section className="report-section">
       <h3>Acuerdos Marco</h3>
       <ReportTable caption="Creados en el mes" headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.created.map((item) => [item.id, item.title, item.client || '—', item.endDate || '—', formatCurrency(item.amount)])} onRowClick={(_row, index) => openAgreementRecords([report.agreements.created[index]])?.()} />
-      <ReportTable caption={`Vencen en los ${report.agreements.horizonDays} días siguientes al cierre del mes`} headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.endingSoon.map((item) => [item.id, item.title, item.client || '—', item.endDate, formatCurrency(item.amount)])} onRowClick={(_row, index) => openAgreementRecords([report.agreements.endingSoon[index]])?.()} />
+      <ReportTable caption={`Vencen en los ${report.agreements.horizonDays} días siguientes al cierre del mes`} headers={['ID', 'Título', 'Cliente', 'Fin de vigencia', 'Importe']} rows={report.agreements.endingSoon.map((item) => [item.id, item.title, item.client || '—', item.endDate || '—', formatCurrency(item.amount)])} onRowClick={(_row, index) => openAgreementRecords([report.agreements.endingSoon[index]])?.()} />
     </section>
 
     <section className="report-section">
@@ -139,7 +143,11 @@ function MonthlyReportView({ entry, onNavigate }) {
   </article>;
 }
 
-class ReportErrorBoundary extends Component {
+/**
+ * Keeps a report failure inside the report: the broken view shows an alert (with an optional way
+ * back) instead of unmounting the whole app. Remount it (change its `key`) to try again.
+ */
+export class ReportErrorBoundary extends Component {
   constructor(props) {
     super(props);
     this.state = { failed: false };
@@ -149,20 +157,27 @@ class ReportErrorBoundary extends Component {
     return { failed: true };
   }
 
+  componentDidCatch(error) {
+    console.error('Report view failed to render', error);
+  }
+
   render() {
-    if (this.state.failed) return <div className="board-state" role="alert"><p>No se pudo mostrar esta pestaña del informe. La navegación sigue disponible.</p><button type="button" className="button button-secondary" onClick={this.props.onReset}>Volver al resumen</button></div>;
-    return this.props.children;
+    if (!this.state.failed) return this.props.children;
+    const { message = 'No se pudo mostrar esta pestaña del informe. La navegación sigue disponible.', onReset, resetLabel = 'Volver al resumen' } = this.props;
+    return <div className="board-state" role="alert"><p>{message}</p>{onReset && <button type="button" className="button button-secondary" onClick={() => { this.setState({ failed: false }); onReset(); }}>{resetLabel}</button>}</div>;
   }
 }
 
 /**
  * "Informes", one tab per view: clickable summary metrics, the per-month evolution of a year, the
  * monthly report (stored snapshots plus the live current month) and the category summaries
- * (Iniciativas, Acuerdos Marco, People, Formación, Proyectos). One shared control prints the
- * active tab.
+ * (Iniciativas, Acuerdos Marco, People, Formación, Proyectos). One shared "Exportar" control
+ * exports the active tab to Excel or PDF.
  */
 export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadReportTab());
+  const pageRef = useRef(null);
+  const notify = useNotice();
   const selectTab = (id) => { setTab(id); saveReportTab(id); onTabChange?.(id); };
   useEffect(() => {
     if (!analyticsNavigation?.tab) return;
@@ -230,11 +245,24 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
   const maxMonthTotal = Math.max(1, ...months.map((month) => month.opportunities.total));
   const shownMonths = selectedMonth === 'all' ? months : months.filter((month) => month.period === selectedMonth);
   const totals = aggregates.data?.totals;
+  // Exportar: the active tab exports what it shows (figures, charts, tables and selected filters).
+  // Informes > Formación has its own Exportar with the full detail of its rows.
+  const exportActiveTab = (format) => {
+    try {
+      const label = REPORT_TABS.find((item) => item.id === tab)?.label || 'Informe';
+      const report = extractReportExport(pageRef.current, { title: `Informe · ${label}` });
+      const today = toLocalIsoDate(new Date());
+      if (format === 'pdf') downloadFile(buildPdf(reportExportPdfDocument(report)), reportExportFilename(label, today, 'pdf'), PDF_MIME);
+      else downloadFile(buildXlsx(reportExportSheets(report)), reportExportFilename(label, today, 'xlsx'), XLSX_MIME);
+    } catch {
+      notify?.('No se pudo generar el archivo de exportación.', 'error');
+    }
+  };
 
-  return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><ReportErrorBoundary key={tab} onReset={() => selectTab('summary')}><div className="reports-page">
-    <div className="report-shell-actions no-print">
-      <button type="button" className="button button-secondary" onClick={() => window.print()}>Imprimir / PDF</button>
-    </div>
+  return <TabStrip tabs={REPORT_TABS} active={tab} onSelect={selectTab} label="Informes" className="report-tabs"><ReportErrorBoundary key={tab} onReset={() => selectTab('summary')}><div className="reports-page" ref={pageRef}>
+    {tab !== 'training' && <div className="report-shell-actions no-print" data-export="skip">
+      <ExportMenu options={[{ id: 'xlsx', label: 'Excel', onSelect: () => exportActiveTab('xlsx') }, { id: 'pdf', label: 'PDF', onSelect: () => exportActiveTab('pdf') }]} />
+    </div>}
     {tab === 'summary' && <section className="report-block" aria-labelledby="report-summary-title">
       <div className="report-block-heading"><h2 id="report-summary-title">Resumen actual</h2><p>Registros activos del CRM QE. Pulsa una cifra para ver el listado.</p></div>
       <div className="report-metrics">
@@ -307,7 +335,7 @@ export default function ReportsPage({ opportunities, initiatives, agreements, to
       </div>
       {report.status === 'loading' && <p className="empty-state no-print">Cargando informe…</p>}
       {report.status === 'error' && <p className="empty-state no-print">{report.message}</p>}
-      {report.status === 'ready' && <MonthlyReportView entry={report.entry} onNavigate={navigate} />}
+      {report.status === 'ready' && <ReportErrorBoundary key={period} message="No se pudo mostrar este informe mensual. Prueba con otro periodo."><MonthlyReportView entry={report.entry} onNavigate={navigateTo} /></ReportErrorBoundary>}
     </section>}
 
     {tab === 'initiatives' && <InitiativesReport initiatives={initiatives} onNavigate={navigateTo} />}

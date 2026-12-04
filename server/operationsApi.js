@@ -653,7 +653,8 @@ const RESOURCES = {
     entityType: 'training_plan',
     subject: 'la fila del plan',
     notFound: 'La fila del plan de formación no existe.',
-    select: `SELECT training_plan.*, talents.name AS talent_name, training_catalog.name AS catalog_course_name
+    select: `SELECT training_plan.*, talents.name AS talent_name, training_catalog.name AS catalog_course_name,
+        training_catalog.types AS catalog_course_types, training_catalog.istqb_category AS catalog_course_category
       FROM training_plan JOIN talents ON talents.id = training_plan.talent_id
       LEFT JOIN training_catalog ON training_catalog.id = training_plan.course_id`,
     order: 'ORDER BY talents.name COLLATE NOCASE, training_plan.start_date, training_plan.created_at',
