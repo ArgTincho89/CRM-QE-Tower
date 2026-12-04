@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.6.0 (según `package.json`) |
+| Versión documentada | 2.6.1 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -18,6 +18,19 @@ Este documento describe el comportamiento funcional de QE Operations Centre. Inc
 
 - **Incluido:** gestión comercial (iniciativas, cross-selling, oportunidades y acuerdos marco), proyectos de delivery y cartera NAQ, personas y formación, calendario, informes, datos maestros, notificaciones y comentarios, autenticación, API REST, persistencia y despliegue.
 - **Excluido:** el CRM corporativo. Esta herramienta lo complementa y no lo sustituye. El pie de la aplicación lo indica: «Herramienta complementaria al CRM corporativo · Los importes reflejan oportunidades estimadas, no ingresos contratados.»
+
+### 1.3 Principios rectores de diseño
+
+Estos principios orientan cualquier evolución de la aplicación. Ante un conflicto entre requisitos, prevalecen en este orden:
+
+| # | Principio | Implicación práctica |
+|---|---|---|
+| P1 | **Dato único y trazable** | Cada dato tiene un único origen (maestros, catálogo, talento). Todo cambio queda registrado con autor y fecha (ver RNF-07 a RNF-09). |
+| P2 | **Complemento, no sustituto** | La herramienta no replica el CRM corporativo, SAP ni SharePoint. Enlaza con ellos y solo guarda lo que el equipo QE necesita gestionar. |
+| P3 | **Mínimo privilegio** | Cada perfil ve y edita solo lo que necesita. Los datos de desempeño de personas son los más protegidos (ver 3.4). |
+| P4 | **Fricción mínima** | Las acciones frecuentes (mover una oportunidad, registrar una acción, actualizar el avance de un curso) se resuelven en uno o dos clics, sin salir de la vista. |
+| P5 | **Medible** | Cada módulo expone indicadores que se pueden filtrar, consultar al detalle y exportar (Excel y PDF). |
+| P6 | **Calidad verificable** | Como herramienta de un equipo de Quality Engineering, los flujos críticos tienen pruebas automatizadas obligatorias (ver 10.3). |
 
 ---
 
@@ -109,6 +122,44 @@ La página Configuración indica que todos los usuarios autenticados tienen los 
 - Cada usuario ve y marca únicamente sus propias notificaciones.
 
 Los usuarios anónimos no acceden a la API, excepto `health`, `version`, `register` y `login`. Tampoco acceden a los recursos privados `/resources/*`.
+
+### 3.4 Matriz de roles objetivo (RBAC)
+
+> **Estado: requisito pendiente.** Hoy todos los usuarios tienen los mismos permisos (3.3). Esta matriz define el modelo objetivo que resuelve RL-04 y RL-05 (sección 11). Los nombres de perfil son una propuesta a validar con el responsable del área.
+
+**Perfiles propuestos**
+
+| Perfil | Quién lo usa | Alcance de visibilidad |
+|---|---|---|
+| Administrador | Responsable de la herramienta | Global, incluida la gestión de usuarios y la auditoría |
+| Dirección QE | Responsable del área QE | Global en lectura. Edición en lo comercial, proyectos y personas |
+| Gestor comercial | Bid managers y responsables de cuenta | Módulos comerciales y proyectos. Personas solo en lectura, sin desempeño |
+| Responsable de equipo | Líderes de tower o de LoB | Sus towers y LoB asignadas. Desempeño solo de los talentos a su cargo |
+| Miembro | Resto del equipo QE | Lectura de lo comercial y de proyectos. En Personas, solo su propia ficha, formación y desempeño |
+
+**Permisos por módulo** (L = leer, E = crear y editar, B = eliminar o archivar, X = exportar, — = sin acceso)
+
+| Módulo / dato | Administrador | Dirección QE | Gestor comercial | Responsable de equipo | Miembro |
+|---|---|---|---|---|---|
+| Iniciativas, Cross-selling, Oportunidades | L E B X | L E B X | L E B X | L X | L |
+| Acuerdos Marco | L E B X | L E B X | L E X | L | L |
+| Proyectos (delivery y NAQ) | L E B X | L E B X | L E X | L E (sus towers) X | L |
+| Personas: ficha, competencias, asignaciones | L E B X | L E X | L | L E (su equipo) X | L (propia) |
+| Personas: evaluación del desempeño | L E B X | L E X | — | L E (su equipo) | L (propia) |
+| Personas: formación y certificaciones | L E B X | L E X | L | L E (su equipo) X | L E (propia: avance) |
+| Informes comerciales y mensuales | L X | L X | L X | L X | L |
+| Informes de Personas y Formación | L X | L X | — | L X (su equipo) | — |
+| Datos maestros y catálogos | L E B | L E | L | L | L |
+| Usuarios, roles y códigos de invitación | L E B | — | — | — | — |
+| Auditoría de seguridad (RS-09) | L X | L | — | — | — |
+
+**Reglas de la matriz**
+
+1. La autorización se aplica en el **servidor**, en cada endpoint. Ocultar botones en la interfaz no basta.
+2. El filtrado por alcance (sus towers, su equipo, propia) se aplica también a listados, informes y exportaciones, no solo a la ficha.
+3. Un usuario sin perfil asignado tiene, por defecto, el perfil de menor privilegio (Miembro).
+4. Los cambios de rol quedan en la auditoría de seguridad (RS-09) y se aplican en la siguiente petición, sin esperar a que caduque la sesión.
+5. Se mantienen las reglas actuales: solo el autor edita o elimina sus comentarios y cada usuario gestiona solo sus notificaciones.
 
 ---
 
@@ -948,7 +999,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.6.0). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.6.1). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -971,9 +1022,75 @@ flowchart LR
   User[Navegador] -->|HTTPS| VM
 ```
 
+### 9.7 Modelo de datos
+
+Base de datos relacional SQLite (`node:sqlite`), con claves foráneas activas (comportamiento por defecto del driver). El diagrama muestra las entidades principales y sus relaciones. Se omiten las tablas técnicas (`schema_meta`, `service_years`) y algunos campos.
+
+```mermaid
+erDiagram
+  USERS ||--o{ SESSIONS : "inicia"
+  USERS ||--o{ NOTIFICATIONS : "recibe"
+  USERS ||--o{ ENTITY_COMMENTS : "escribe"
+  CLIENTS ||--o{ INITIATIVES : "tiene"
+  CLIENTS ||--o{ FRAMEWORK_AGREEMENTS : "firma"
+  CLIENTS ||--o{ DELIVERY_PROJECTS : "contrata"
+  TOWERS ||--o{ INITIATIVES : "tower principal"
+  INITIATIVES }o--o{ TOWERS : "initiative_towers"
+  INITIATIVES }o--o{ LOBS : "initiative_lobs"
+  INITIATIVES }o--o{ SERVICES : "initiative_services"
+  PEOPLE ||--o{ TOWERS : "es responsable"
+  PEOPLE ||--o{ INITIATIVES : "es responsable o bid manager"
+  PEOPLE ||--o{ FRAMEWORK_AGREEMENTS : "es responsable"
+  INITIATIVES ||--o| OPPORTUNITIES : "se convierte en"
+  OPPORTUNITIES ||--o{ OPPORTUNITY_MILESTONES : "hitos"
+  OPPORTUNITIES ||--o{ CARD_EVENTS : "historial"
+  OPPORTUNITIES }o--o{ SERVICES : "opportunity_services"
+  OPPORTUNITIES }o--o{ TOWERS : "opportunity_towers"
+  OPPORTUNITIES }o--o{ LOBS : "opportunity_lobs"
+  OPPORTUNITIES ||--o{ DELIVERY_PROJECTS : "origina"
+  DELIVERY_PROJECTS ||--o{ PROJECT_MILESTONES : "hitos"
+  DELIVERY_PROJECTS }o--o{ SERVICES : "delivery_project_services"
+  PROJECTS }o--o{ SERVICES : "project_services (NAQ)"
+  TALENTS ||--o{ DELIVERY_PROJECTS : "es responsable"
+  TALENTS }o--o{ LOBS : "talent_lobs"
+  TALENTS }o--o{ TOWERS : "talent_towers"
+  TALENTS ||--o{ TALENT_SKILLS : "tiene"
+  ACTIVITY_CATALOG ||--o{ TALENT_SKILLS : "define"
+  TALENTS ||--o{ ASSIGNMENTS : "se asigna"
+  TALENTS ||--o{ TRAINING_PLAN : "planifica"
+  TRAINING_CATALOG ||--o{ TRAINING_PLAN : "curso"
+  TALENTS ||--o{ TALENT_CERTIFICATIONS : "obtiene"
+  TRAINING_CATALOG ||--o{ TALENT_CERTIFICATIONS : "certificación"
+  TALENTS ||--o{ PERFORMANCE_REVIEWS : "objetivos"
+```
+
+| Agrupación | Entidades | Notas |
+|---|---|---|
+| Identidad y acceso | `users`, `sessions` | La sesión se guarda como hash del token |
+| Maestros | `clients`, `lobs`, `towers`, `people`, `services` | Se desactivan en lugar de borrarse cuando tienen vínculos |
+| Comercial | `initiatives`, `opportunities`, `framework_agreements`, `opportunity_milestones` y tablas de relación N:M | La oportunidad puede nacer de una iniciativa (`initiative_id`) |
+| Delivery | `delivery_projects`, `projects` (NAQ), `project_milestones` y tablas de servicios | `opportunity_id` pasa a nulo si se borra la oportunidad |
+| Personas | `talents`, `talent_skills`, `activity_catalog`, `assignments`, `performance_reviews` | Datos personales de empleados (ver 11.2) |
+| Formación | `training_catalog`, `training_plan`, `talent_certifications`, `training_strategies` | El campo «Tipos» del catálogo separa cursos de certificaciones |
+| Transversal | `record_actions`, `record_action_comments`, `entity_comments`, `notifications`, `workspace_links`, `entity_events`, `card_events` | Historial, notas, comentarios y enlaces de cualquier registro |
+| Informes | `monthly_reports` | Snapshot inmutable por mes (`YYYY-MM`) |
+
+**Requisitos de integridad del modelo**
+
+| ID | Requisito | Estado actual |
+|---|---|---|
+| RD-01 | Integridad referencial en base de datos: no puede haber registros huérfanos | Cumple: claves foráneas con `CASCADE` o `SET NULL` según el caso |
+| RD-02 | Los borrados de maestros y catálogos con vínculos se bloquean o se sustituyen por desactivación | Cumple: el servidor bloquea el borrado con vínculos |
+| RD-03 | Las reglas de negocio se validan en el servidor, no solo en el formulario (estados permitidos, rangos, longitudes, referencias existentes) | Parcial: hay validación de longitudes, rangos y referencias, pero no de transiciones de estado (punto 15 de la sección 12) |
+| RD-04 | Las operaciones compuestas son atómicas | Cumple: transacciones explícitas en la conversión, los snapshots y el seed |
+| RD-05 | Los importes se guardan con un tipo numérico exacto, no como texto | Pendiente: `amount` es `TEXT` en oportunidades e iniciativas |
+| RD-06 | Las fechas de negocio se guardan con formato ISO 8601 validado | Parcial: «Fin de vigencia» de los acuerdos es texto libre (punto 4 de la sección 12) |
+
 ---
 
 ## 10. Requisitos no funcionales
+
+### 10.1 Situación actual verificada
 
 | Categoría | Requisito verificado |
 |---|---|
@@ -988,6 +1105,45 @@ flowchart LR
 | Trazabilidad | Historial de cambios por registro |
 | Usabilidad | Interfaz en español, etiquetas ARIA, accesibilidad por teclado (reordenar con Alt + flechas), vistas adaptadas |
 | Portabilidad | Ejecución sin dependencias en tiempo de ejecución (solo módulos nativos de Node) |
+
+### 10.2 Objetivos medibles
+
+Valores objetivo propuestos para validar con el responsable del servicio. El estado indica si hoy se cumplen o se miden.
+
+| ID | Categoría | Requisito | Objetivo | Estado actual |
+|---|---|---|---|---|
+| RNF-01 | Rendimiento | Tiempo de respuesta de la API en lecturas y escrituras habituales | p95 < 300 ms con la máquina arrancada | A verificar: no se mide |
+| RNF-02 | Rendimiento | Interacciones de interfaz (abrir ficha, mover en Kanban, filtrar una tabla) | < 200 ms percibidos | A verificar |
+| RNF-03 | Rendimiento | Primer acceso tras inactividad (arranque en frío) | < 10 s, con un mensaje de carga visible | Parcial: la autoparada de Fly provoca arranque en frío sin objetivo definido |
+| RNF-04 | Rendimiento | Generación de exportaciones Excel/PDF | < 5 s para 1.000 filas | A verificar |
+| RNF-05 | Disponibilidad | Disponibilidad mensual en horario laboral (L–V, 8–19 h CET) | ≥ 99,5 % | A verificar: una sola máquina, sin monitorización |
+| RNF-06 | Continuidad | Pérdida máxima de datos (RPO) y tiempo de recuperación (RTO) | RPO ≤ 24 h, RTO ≤ 4 h | Pendiente: no hay backups (RS-11) |
+| RNF-07 | Trazabilidad | Auditoría de cambios con autor, fecha, acción, **valor anterior y valor nuevo** de cada campo | 100 % de las entidades de negocio y de personas | Parcial: `entity_events` guarda autor, fecha, acción y campos cambiados; el valor anterior y el nuevo solo en algunos casos (por ejemplo, el cambio de fase al convertir una iniciativa) |
+| RNF-08 | Trazabilidad | El historial es **inmutable**: no se puede editar ni borrar desde la aplicación, tampoco al eliminar el registro | Conservación según la política de RL-07 | Pendiente: al eliminar un registro se borran sus eventos (`DELETE FROM entity_events`, `card_events` con `ON DELETE CASCADE`) |
+| RNF-09 | Trazabilidad | Los borrados quedan registrados con una copia de los datos eliminados | 100 % de los borrados | Pendiente |
+| RNF-10 | Escalabilidad | Volumen soportado sin degradación | 50 usuarios concurrentes y 50.000 registros | A verificar |
+| RNF-11 | Compatibilidad | Navegadores soportados | Últimas dos versiones de Chrome, Edge y Firefox; Safari 17 o superior | A verificar |
+| RNF-12 | Usabilidad | Diseño responsive | Plenamente funcional desde 1280 px. Consulta y acciones básicas en tablet (≥ 768 px). Lectura en móvil | Parcial: hay puntos de corte en 1320, 900 y 620 px, sin pruebas formales en dispositivos |
+| RNF-13 | Usabilidad | Idioma | Toda la interfaz en español neutro y formatos de fecha y número es-ES | Cumple |
+| RNF-14 | Interoperabilidad | Exportar cualquier tabla, informe o ficha a Excel y PDF | 100 % de tablas e informes | Parcial: Informes y Certificaciones por talento; el resto de tablas no exporta |
+| RNF-15 | Observabilidad | Logs estructurados de errores del servidor y alertas ante caídas | Alerta en < 5 min | Pendiente |
+
+### 10.3 Estrategia de calidad y pruebas
+
+Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
+
+**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 658 pruebas en la versión 2.6.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+
+| ID | Requisito | Estado actual |
+|---|---|---|
+| QA-01 | Pruebas automatizadas obligatorias en los **flujos críticos**: fórmulas de importe y ponderado, métricas e informes mensuales, conversión de iniciativa en oportunidad, reglas de borrado y desactivación de maestros, autenticación y sesión, acceso a recursos privados | Cumple: cubiertos por las pruebas actuales |
+| QA-02 | Pruebas de **permisos por rol** para cada endpoint en cuanto exista la matriz de 3.4 | Pendiente (depende de RL-05) |
+| QA-03 | Pruebas de **integridad de la auditoría**: todo cambio genera su evento y el historial no se puede alterar | Parcial: se prueba que se generan eventos, no su inmutabilidad (RNF-08) |
+| QA-04 | El pipeline de CI ejecuta `npm test` y `npm run build` **antes** de desplegar, y bloquea el despliegue si fallan | Pendiente: el workflow solo ejecuta `flyctl deploy` |
+| QA-05 | Pruebas de extremo a extremo en navegador (por ejemplo, Playwright) para los recorridos principales: login, crear y mover una oportunidad, abrir el informe mensual, exportar | Pendiente: la interfaz se valida solo con pruebas unitarias y de estructura |
+| QA-06 | Prueba de regresión por cada bug corregido en producción | Cumple como práctica (por ejemplo, el informe mensual en blanco de la versión 2.6.0) |
+| QA-07 | Análisis automatizado de accesibilidad (axe-core) sobre las pantallas principales | Pendiente (relacionado con RA-01) |
+| QA-08 | Escaneo de dependencias y de vulnerabilidades en CI | Pendiente (RS-12) |
 
 ---
 
@@ -1048,7 +1204,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 | RL-02 | Registrar los tratamientos en el Registro de Actividades de Tratamiento (RAT) corporativo | Art. 30 RGPD | A verificar | Proceso organizativo |
 | RL-03 | Informar a los empleados (y a su representación legal, si procede) del tratamiento de sus datos de talento y desempeño antes de usarlos | Art. 20.3 y 64 ET; arts. 87–91 LOPDGDD | A verificar | Los datos de talento se cargan desde CSV mediante seed |
 | RL-04 | Restringir el acceso a la evaluación del desempeño al empleado, a su responsable y a RR. HH. (mínimo privilegio) | Arts. 5.1.f, 25 y 32 RGPD | **Pendiente** | `admin` y `member` tienen los mismos permisos: cualquier usuario autenticado ve las evaluaciones de todos |
-| RL-05 | Implantar un control de acceso por roles (RBAC) que separe al menos la gestión comercial, la gestión de personas y la administración | Art. 25 RGPD | Pendiente | Hoy el rol no se usa para autorizar |
+| RL-05 | Implantar un control de acceso por roles (RBAC) que separe al menos la gestión comercial, la gestión de personas y la administración | Art. 25 RGPD | Pendiente | Hoy el rol no se usa para autorizar. Modelo objetivo en 3.4 |
 | RL-06 | Minimización: recoger solo los datos necesarios y advertir en los campos de texto libre que no se introduzcan datos personales innecesarios ni de categorías especiales | Art. 5.1.c RGPD | Parcial | Los campos estructurados son proporcionados; el texto libre no lleva advertencia |
 | RL-07 | Definir y aplicar plazos de conservación por tipo de dato, con borrado o anonimización automática al vencer (por ejemplo, desempeño: N años tras el ejercicio; usuarios: baja + N meses) | Art. 5.1.e RGPD | Parcial | Solo se purgan las sesiones caducadas (`DELETE FROM sessions WHERE expires_at <= ?`). No hay política para el resto |
 | RL-08 | Derecho de acceso y portabilidad: poder exportar todos los datos de una persona (usuario o talento) en formato estructurado (JSON/CSV/Excel) | Arts. 15 y 20 RGPD | Parcial | Existen exportaciones a PDF/Excel de certificaciones y de Informes, pero no una exportación completa por interesado |
@@ -1111,7 +1267,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.6.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.6.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.
