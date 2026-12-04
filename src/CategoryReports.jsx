@@ -13,8 +13,8 @@ import { PDF_MIME, XLSX_MIME, buildPdf, buildXlsx, downloadFile } from './export
 import { exportTimestamp, reportExportFilename, reportExportPdfDocument, reportExportSheets } from './reportExport.js';
 import { planProgressTone } from './training.js';
 import {
-  ALL_FILTER, DEFAULT_TRAINING_REPORT_TAB, TRAINING_DETAIL_HEADERS, TRAINING_REPORT_TABS, TRAINING_YEAR_HEADERS,
-  buildTrainingReportExport, filterTrainingReportRows, summarizeTrainingReportTab, trainingReportFilterOptions, trainingRowsOfTab,
+  ALL_FILTER, DEFAULT_TRAINING_REPORT_TAB, RENEWAL_HORIZON_DAYS, TRAINING_REPORT_TABS,
+  buildTrainingReportExport, filterTrainingReportRows, summarizeTrainingReportTab, trainingDetailColumns, trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
 } from './trainingReport.js';
 import { opportunityOutcomes } from './data.js';
 import { MISSING_OPPORTUNITY_TYPE_FILTER } from './pipelineFilters.js';
@@ -182,20 +182,51 @@ function ProgressValue({ value }) {
   return <span className={`plan-progress plan-progress-${planProgressTone(value)}`}>{formatNumber(value, { suffix: ' %' }) || '—'}</span>;
 }
 
-const NO_TRAINING_FILTERS = { year: ALL_FILTER, talentId: ALL_FILTER, course: ALL_FILTER, status: ALL_FILTER };
+const NO_TRAINING_FILTERS = { year: ALL_FILTER, kind: ALL_FILTER, talentId: ALL_FILTER, course: ALL_FILTER, status: ALL_FILTER, origin: ALL_FILTER };
+
+const TRAINING_TAB_TEXT = {
+  certifications: {
+    noun: 'certificaciones', courseLabel: 'Certificación', allCourses: 'Todas las certificaciones', byCourse: 'Por certificación',
+    empty: 'No hay certificaciones registradas ni en el plan de formación.',
+    note: 'Certificaciones por talento (Personas > Formación) y certificaciones del catálogo incluidas en el plan de formación (entradas cuyo «Tipos» no es Formación). Si un talento tiene la misma certificación en ambos orígenes se muestra una sola fila con los dos orígenes.',
+  },
+  courses: {
+    noun: 'cursos', courseLabel: 'Curso', allCourses: 'Todos los cursos', byCourse: 'Por curso',
+    empty: 'No hay cursos en el plan de formación.',
+    note: 'Cursos internos y no oficiales del plan de formación: entradas del catálogo con «Tipos» = Formación y cursos escritos fuera del catálogo.',
+  },
+  all: {
+    noun: 'certificaciones y cursos', courseLabel: 'Curso/Certificado', allCourses: 'Todos', byCourse: 'Por curso/certificado',
+    empty: 'No hay certificaciones ni cursos registrados.',
+    note: 'Las filas de las pestañas Certificaciones y Cursos juntas, diferenciadas por la columna «Tipo».',
+  },
+};
+
+const DATE_KEYS = new Set(['startDate', 'plannedEndDate', 'actualEndDate', 'obtainedDate', 'renewalDate']);
+
+/** On-screen cell of a detail column (see trainingDetailColumns). */
+function TrainingDetailCell({ row, column }) {
+  if (column.key === 'progress') return <td><ProgressValue value={row.progress} /></td>;
+  if (column.key === 'estimatedHours' || column.key === 'dedicatedHours') return <td>{hours(row[column.key])}</td>;
+  if (column.key === 'status') return <td>{row.status || EMPTY_LABEL}</td>;
+  return <td className={DATE_KEYS.has(column.key) ? undefined : 'ops-wrap'}>{row[column.key] || '—'}</td>;
+}
 
 /** One tab of Informes > Formación: figures, filters, export and the expandable per-year table. */
-function TrainingPlanReport({ tab, plan, openPlan }) {
+function TrainingPlanReport({ tab, plan, certifications, openPlan, openCertifications }) {
   const notify = useNotice();
   const baseId = useId();
-  const tabRows = useMemo(() => trainingRowsOfTab(plan, tab), [plan, tab]);
-  const options = useMemo(() => trainingReportFilterOptions(tabRows), [tabRows]);
+  const today = toLocalIsoDate(new Date());
+  const tabRows = useMemo(() => trainingRowsOfTab(plan, tab, { certifications, today }), [plan, certifications, tab, today]);
+  const options = useMemo(() => trainingReportFilterOptions(tabRows, tab), [tabRows, tab]);
   const [filters, setFilters] = useState(NO_TRAINING_FILTERS);
   const [expanded, setExpanded] = useState(() => new Set());
   const rows = useMemo(() => filterTrainingReportRows(tabRows, filters), [tabRows, filters]);
-  const summary = useMemo(() => summarizeTrainingReportTab(rows), [rows]);
+  const summary = useMemo(() => summarizeTrainingReportTab(rows, { tab, today }), [rows, tab, today]);
   const isCourses = tab === 'courses';
-  const courseNoun = isCourses ? 'Curso' : 'Certificación';
+  const copy = TRAINING_TAB_TEXT[tab] || TRAINING_TAB_TEXT.certifications;
+  const yearHeaders = trainingYearHeaders(tab);
+  const columns = trainingDetailColumns(tab);
   const setFilter = (key) => (event) => setFilters((current) => ({ ...current, [key]: event.target.value }));
   const toggleYear = (key) => setExpanded((current) => {
     const next = new Set(current);
@@ -208,45 +239,52 @@ function TrainingPlanReport({ tab, plan, openPlan }) {
         tab, summary, totalCount: tabRows.length, filters, generatedAt: exportTimestamp(),
         filterLabels: { talent: options.people.find((option) => option.value === filters.talentId)?.label },
       });
-      const today = toLocalIsoDate(new Date());
       if (format === 'pdf') downloadFile(buildPdf(reportExportPdfDocument(report)), reportExportFilename(report.fileTitle, today, 'pdf'), PDF_MIME);
       else downloadFile(buildXlsx(reportExportSheets(report)), reportExportFilename(report.fileTitle, today, 'xlsx'), XLSX_MIME);
     } catch {
       notify?.('No se pudo generar el archivo de exportación.', 'error');
     }
   };
-  const select = (key, label, list, allLabel) => <label className="filter-select ops-filter-select"><span>{label}</span><select value={filters[key]} onChange={setFilter(key)} aria-label={`${label} del informe de ${isCourses ? 'cursos' : 'formación'}`}>
+  const select = (key, label, list, allLabel) => <label className="filter-select ops-filter-select"><span>{label}</span><select value={filters[key]} onChange={setFilter(key)} aria-label={`${label} del informe de ${copy.noun}`}>
     <option value={ALL_FILTER}>{allLabel}</option>
     {list.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select></label>;
   const hasFilters = Object.keys(NO_TRAINING_FILTERS).some((key) => filters[key] !== ALL_FILTER);
+  const shown = summary.total === tabRows.length ? summary.total : `${summary.total} de ${tabRows.length}`;
+  const figures = isCourses
+    ? [['Filas del plan', shown, '', openPlan()], ['Personas', summary.people], ['Completadas', summary.completed], ['Horas estimadas', hours(summary.estimatedHours)], ['Horas dedicadas', hours(summary.dedicatedHours)]]
+    : [
+      ['Filas', shown, '', tab === 'all' ? null : openCertifications()],
+      ...(tab === 'all' ? [['Certificaciones', summary.certifications], ['Cursos', summary.courses]] : []),
+      ['Personas', summary.people],
+      ['Obtenidas/completadas', summary.completed],
+      ['En curso/pendientes', summary.inProgress],
+      ['Caducadas', summary.expired],
+      ['Renovación próxima', summary.renewalDue, `≤ ${RENEWAL_HORIZON_DAYS} días o vencida`],
+      ['Horas estimadas', hours(summary.estimatedHours)],
+      ['Horas dedicadas', hours(summary.dedicatedHours)],
+    ];
   return <>
-    <p className="report-note">{isCourses
-      ? 'Cursos internos y no oficiales del plan de formación: entradas del catálogo con «Tipos» = Formación y cursos escritos fuera del catálogo.'
-      : 'Certificaciones del catálogo incluidas en el plan de formación (entradas cuyo «Tipos» no es Formación, como las certificaciones oficiales).'}</p>
-    <div className="ops-filters report-training-filters" role="group" aria-label={`Filtros del informe de ${isCourses ? 'cursos' : 'formación'}`}>
+    <p className="report-note">{copy.note}</p>
+    <div className="ops-filters report-training-filters" role="group" aria-label={`Filtros del informe de ${copy.noun}`}>
       {select('year', 'Año', options.years, 'Todos los años')}
+      {tab === 'all' && select('kind', 'Tipo', options.kinds, 'Todos los tipos')}
       {select('talentId', 'Persona', options.people, 'Todas las personas')}
-      {select('course', courseNoun, options.courses, isCourses ? 'Todos los cursos' : 'Todas las certificaciones')}
+      {select('course', copy.courseLabel, options.courses, copy.allCourses)}
       {select('status', 'Estado', options.statuses, 'Todos los estados')}
+      {!isCourses && select('origin', 'Origen', options.origins, 'Todos los orígenes')}
       {hasFilters && <button type="button" className="button button-secondary" onClick={() => setFilters(NO_TRAINING_FILTERS)}>Limpiar filtros</button>}
       <ExportMenu disabled={rows.length === 0} options={[{ id: 'xlsx', label: 'Excel', onSelect: () => exportReport('xlsx') }, { id: 'pdf', label: 'PDF', onSelect: () => exportReport('pdf') }]} />
     </div>
-    <Figures items={[
-      ['Filas del plan', summary.total === tabRows.length ? summary.total : `${summary.total} de ${tabRows.length}`, '', openPlan()],
-      ['Personas', summary.people],
-      ['Completadas', summary.completed],
-      ['Horas estimadas', hours(summary.estimatedHours)],
-      ['Horas dedicadas', hours(summary.dedicatedHours)],
-    ]} />
+    <Figures items={figures} />
     <div className="report-columns-2">
-      <CountBars title="Por estado" rows={summary.byStatus} onRowClick={(row) => openPlan({ year: ALL_YEARS, status: row.label === EMPTY_LABEL ? 'none' : row.label })()} />
-      <CountBars title={isCourses ? 'Por curso' : 'Por certificación'} rows={summary.byCourse} empty={isCourses ? 'No hay cursos en el plan.' : 'No hay certificaciones en el plan.'} />
+      <CountBars title="Por estado" rows={summary.byStatus} onRowClick={isCourses ? (row) => openPlan({ year: ALL_YEARS, status: row.label === EMPTY_LABEL ? 'none' : row.label })() : undefined} />
+      <CountBars title={copy.byCourse} rows={summary.byCourse} empty={copy.empty} />
     </div>
     <div className="report-table-wrap">
       <table className="report-table report-year-table">
         <caption>Por año <span className="report-caption-hint">· pulsa un año para ver su detalle</span></caption>
-        <thead><tr>{TRAINING_YEAR_HEADERS.map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
+        <thead><tr>{yearHeaders.map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
         <tbody>
           {summary.byYear.map((year) => {
             const open = expanded.has(year.key);
@@ -259,20 +297,19 @@ function TrainingPlanReport({ tab, plan, openPlan }) {
                 <td>{year.rows}</td><td>{year.people}</td><td>{year.completed}</td><td>{hours(year.estimatedHours)}</td><td>{hours(year.dedicatedHours)}</td>
               </tr>
               <tr id={detailId} className="report-detail-row" hidden={!open}>
-                <td colSpan={TRAINING_YEAR_HEADERS.length}>
+                <td colSpan={yearHeaders.length}>
                   {open && <table className="report-table report-detail-table">
                     <caption className="sr-only">Detalle de {year.label}</caption>
-                    <thead><tr>{TRAINING_DETAIL_HEADERS.slice(1).map((header) => <th key={header} scope="col">{header}</th>)}</tr></thead>
-                    <tbody>{year.records.map((row) => <tr key={row.id}>
-                      <td>{row.talentName || '—'}</td><td>{row.course || '—'}</td><td>{row.status || EMPTY_LABEL}</td><td><ProgressValue value={row.progress} /></td>
-                      <td>{hours(row.estimatedHours)}</td><td>{hours(row.dedicatedHours)}</td><td>{row.startDate || '—'}</td><td>{row.plannedEndDate || '—'}</td><td>{row.actualEndDate || '—'}</td>
+                    <thead><tr>{columns.map((column) => <th key={column.key} scope="col">{column.header}</th>)}</tr></thead>
+                    <tbody>{year.records.map((row) => <tr key={`${row.kind}-${row.origin}-${row.id}`}>
+                      {columns.map((column) => <TrainingDetailCell key={column.key} row={row} column={column} />)}
                     </tr>)}</tbody>
                   </table>}
                 </td>
               </tr>
             </Fragment>;
           })}
-          {summary.byYear.length === 0 && <tr><td colSpan={TRAINING_YEAR_HEADERS.length} className="report-empty">{tabRows.length === 0 ? (isCourses ? 'No hay cursos en el plan de formación.' : 'No hay certificaciones en el plan de formación.') : 'Ninguna fila coincide con los filtros.'}</td></tr>}
+          {summary.byYear.length === 0 && <tr><td colSpan={yearHeaders.length} className="report-empty">{tabRows.length === 0 ? copy.empty : 'Ninguna fila coincide con los filtros.'}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -281,15 +318,20 @@ function TrainingPlanReport({ tab, plan, openPlan }) {
 
 export function TrainingReport({ onUnauthorized, onNavigate }) {
   const plan = useCollection(() => listOperationRecords('training-plan'), { onUnauthorized });
+  const certifications = useCollection(() => listOperationRecords('talent-certifications'), { onUnauthorized });
   const [tab, setTab] = useState(DEFAULT_TRAINING_REPORT_TAB);
-  const state = loadState([plan]);
+  const state = loadState([plan, certifications]);
   const openPlan = (filter = { year: ALL_YEARS }) => openPage(onNavigate, 'talents', { peopleFilter: { tab: 'training', trainingTab: 'trainingPlan', filter } }, () => {
     savePeopleTab('training');
     saveTrainingTab('trainingPlan');
   });
-  return <ReportBlock id="report-training-title" title="Formación" description="Plan de formación en dos pestañas: certificaciones (Formación) y cursos internos (Cursos). Año = fecha de inicio, o la de fin prevista o real si falta.">
+  const openCertifications = () => openPage(onNavigate, 'talents', { peopleFilter: { tab: 'training', trainingTab: 'talentCertifications', filter: {} } }, () => {
+    savePeopleTab('training');
+    saveTrainingTab('talentCertifications');
+  });
+  return <ReportBlock id="report-training-title" title="Formación" description="Tres pestañas: Certificaciones (certificaciones por talento y certificaciones del plan de formación), Cursos (cursos internos del plan) y Certificaciones y cursos (ambas juntas). Año = el de obtención de la certificación; en el plan, la fecha de inicio, o la de fin prevista o real si falta.">
     <TabStrip tabs={TRAINING_REPORT_TABS} active={tab} onSelect={setTab} label="Informe de formación" className="report-subtabs">
-      {state || <TrainingPlanReport key={tab} tab={tab} plan={plan.records} openPlan={openPlan} />}
+      {state || <TrainingPlanReport key={tab} tab={tab} plan={plan.records} certifications={certifications.records} openPlan={openPlan} openCertifications={openCertifications} />}
     </TabStrip>
   </ReportBlock>;
 }

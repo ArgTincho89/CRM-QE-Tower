@@ -3,7 +3,7 @@
 | Campo | Valor |
 |---|---|
 | Nombre del producto | QE Operations Centre (repositorio «CRM QE Tower», aplicación Fly.io `qe-oc`) |
-| Versión documentada | 2.6.1 (según `package.json`) |
+| Versión documentada | 2.7.0 (según `package.json`) |
 | Fecha | 2026-12-04 |
 | Tipo de documento | Especificación funcional |
 | Fuente | Código fuente del repositorio (frontend `src/`, backend `server/`, despliegue `Dockerfile`, `fly.toml`, `.github/workflows/fly-deploy.yml`) |
@@ -205,7 +205,7 @@ flowchart LR
   Informes --> I1[Resumen actual]
   Informes --> I2[Evolución mensual]
   Informes --> I3[Informe mensual]
-  Informes --> I4["Por categoría: Iniciativas, Oportunidades, Acuerdos Marco, Proyectos, Servicios, Personas, Formación (pestañas Formación y Cursos)"]
+  Informes --> I4["Por categoría: Iniciativas, Oportunidades, Acuerdos Marco, Proyectos, Servicios, Personas, Formación (pestañas Certificaciones, Cursos y Certificaciones y cursos)"]
 ```
 
 ### 4.2 Barra lateral
@@ -747,7 +747,7 @@ Ver el apartado 7 para fórmulas. Las pestañas son:
 | Resumen actual | Métricas (Oportunidades abiertas, ganadas, perdidas, descartadas, En propuesta, Pipeline abierto, Iniciativas activas, Acuerdos Marco activos) y gráficos «Oportunidades por tipo» y «Oportunidades por Tower» |
 | Evolución mensual | Tabla por mes de un año (con selector de mes): Iniciativas trabajadas, Oportunidades generadas, Pipeline abierto generado y resultados por tipo de resultado |
 | Informe mensual | Selector «Periodo del informe mensual» con secciones Iniciativas, Oportunidades generadas, Resultados del mes, Pipeline abierto al cierre del mes y Acuerdos Marco. Los meses cerrados son snapshots; el mes en curso se calcula en vivo |
-| Iniciativas, Oportunidades, Acuerdos Marco, Proyectos, Servicios, Personas, Formación | Informes por categoría (7.3). Formación tiene dos pestañas: Formación (certificaciones) y Cursos (cursos internos) |
+| Iniciativas, Oportunidades, Acuerdos Marco, Proyectos, Servicios, Personas, Formación | Informes por categoría (7.3). Formación tiene tres pestañas: Certificaciones, Cursos (cursos internos) y Certificaciones y cursos |
 
 - **Exportar:** cada pestaña tiene un botón «Exportar» con las opciones Excel y PDF. Sustituye al antiguo «Imprimir / PDF». El archivo incluye las cifras, los gráficos (como tablas), las tablas y los filtros seleccionados de la pestaña activa. Se llama `informe-<pestaña>-AAAA-MM-DD`. La pestaña Formación usa su propio «Exportar» (7.3).
 - **Errores de un informe:** si una pestaña o un periodo del informe mensual no se puede mostrar, aparece un aviso en su lugar. El resto de la aplicación sigue disponible.
@@ -856,25 +856,37 @@ Se guardan en el navegador: la vista elegida (Kanban/Lista/Tabla), los filtros d
 | Proyectos | Proyectos por estado y activos, con filtro de año/mes por fecha de inicio |
 | Servicios | Vínculos servicio–oportunidad y servicio–proyecto (NAQ + delivery), con origen Todos/Oportunidades/Proyectos. No excluye archivados ni otros ejercicios |
 | Personas | Talentos por tower principal y por perfil. Tramos de disponibilidad: «Sin disponibilidad (0 % o menos)», «Disponibilidad baja (1–49 %)», «Disponibilidad media (50–99 %)», «Totalmente disponible (100 %)». Asignaciones que terminan en 30 días |
-| Formación | Plan de formación en dos pestañas (ver abajo) |
+| Formación | Certificaciones por talento y plan de formación en tres pestañas (ver abajo) |
 
 Los valores vacíos se agrupan como «Sin informar».
 
 **Informe de Formación**
 
-| Pestaña | Filas del plan que incluye |
+| Pestaña | Filas que incluye |
 |---|---|
-| Formación | Certificaciones: cursos del catálogo cuyo «Tipos» no es Formación (por ejemplo, «Certificación oficial») |
-| Cursos | Cursos internos o no oficiales: cursos del catálogo con «Tipos» = Formación (por ejemplo, «Formación-CTTI-Modelo de Qualitat») y cursos escritos fuera del catálogo |
+| Certificaciones | Todas las certificaciones por talento (Personas > Formación > Certificaciones por talento), en cualquier estado, y las filas del plan de formación cuyo curso del catálogo es una certificación («Tipos» distinto de Formación, por ejemplo «Certificación oficial»), para que también aparezcan las certificaciones en preparación |
+| Cursos | Cursos internos o no oficiales del plan: cursos del catálogo con «Tipos» = Formación (por ejemplo, «Formación-CTTI-Modelo de Qualitat») y cursos escritos fuera del catálogo |
+| Certificaciones y cursos | Las filas de las dos pestañas anteriores juntas, diferenciadas por la columna «Tipo» (Certificación / Curso) |
 
-Las dos pestañas ofrecen lo mismo:
+**Origen y regla de duplicados (pestaña Certificaciones).** Cada fila indica su «Origen»: «Certificación por talento», «Plan de formación» o «Certificación por talento y plan de formación». Si un talento tiene la misma certificación del catálogo registrada como certificación por talento y en el plan de formación, se muestra **una sola fila** con origen «Certificación por talento y plan de formación»:
 
-- **Cifras:** filas del plan, personas, completadas, horas estimadas y horas dedicadas.
-- **Filtros:** año, persona, curso o certificación y estado. «Limpiar filtros» los quita.
+- El estado, el año y las fechas de obtención y renovación salen de la certificación por talento.
+- Las horas estimadas y dedicadas son la suma de las filas del plan de esa certificación; el avance y las fechas del plan salen de la fila más reciente.
+- Si la certificación por talento no tiene año, se usa el del plan.
+- Las filas del plan de cursos internos nunca se fusionan.
+
+**Año.** Certificación por talento: el campo «Año», si no el año de la fecha de obtención, si no el de la fecha de finalización. Fila del plan: fecha de inicio, si no fin previsto, si no fin real. Sin ninguno, «Sin fecha» (al final).
+
+**Estados.** Plan de formación: No iniciada, En curso, Completada. Certificación por talento: Obtenida, Pendiente y Caducada (calculado, como en Personas > Formación: una certificación obtenida cuya vigencia del catálogo ya ha terminado).
+
+Las tres pestañas ofrecen lo mismo:
+
+- **Cifras:** en Cursos, filas del plan, personas, completadas, horas estimadas y horas dedicadas. En Certificaciones, filas, personas, obtenidas/completadas, en curso/pendientes, caducadas, renovación próxima (fecha de renovación en los próximos 90 días o ya vencida, sin fecha de finalización) y horas. En Certificaciones y cursos, además, el número de certificaciones y de cursos.
+- **Filtros:** año, persona, curso o certificación y estado; además origen (Certificaciones y Certificaciones y cursos) y tipo (Certificaciones y cursos). «Limpiar filtros» los quita.
 - **Gráficos:** por estado y por curso (o certificación).
-- **Tabla por año:** año (fecha de inicio, si no fin previsto, si no fin real; «Sin fecha» al final), filas, personas, completadas, horas estimadas y dedicadas.
-- **Detalle del año:** al pulsar un año se despliega debajo su detalle (QA, curso, estado, avance con los colores del plan, horas y fechas). Se pliega al pulsarlo de nuevo. El botón indica si está desplegado y funciona con teclado.
-- **Exportar:** Excel o PDF con las cifras, los filtros aplicados, la tabla por año y el detalle de todas las filas. Archivo `informe-formacion-certificaciones-AAAA-MM-DD` (pestaña Formación) o `informe-formacion-cursos-AAAA-MM-DD` (pestaña Cursos).
+- **Tabla por año:** año, filas, personas, completadas (obtenidas/completadas en las pestañas con certificaciones), horas estimadas y dedicadas.
+- **Detalle del año:** al pulsar un año se despliega debajo su detalle: QA, curso o certificación, estado, avance con los colores del plan, horas y fechas del plan. Las pestañas con certificaciones añaden origen y fechas de obtención y renovación, y Certificaciones y cursos añade el tipo. Se pliega al pulsarlo de nuevo. El botón indica si está desplegado y funciona con teclado.
+- **Exportar:** Excel o PDF con las cifras, los filtros aplicados, la tabla por año y el detalle de todas las filas con las mismas columnas. Archivo `informe-formacion-certificaciones-AAAA-MM-DD`, `informe-formacion-cursos-AAAA-MM-DD` o `informe-formacion-certificaciones-y-cursos-AAAA-MM-DD`, según la pestaña.
 
 ---
 
@@ -999,7 +1011,7 @@ Cada conjunto se marca para no volver a importarse. Los datos privados no se inc
 
 ### 9.5 Versionado
 
-- La versión vive en `package.json` (2.6.1). `/api/version` la expone y la UI la muestra.
+- La versión vive en `package.json` (2.7.0). `/api/version` la expone y la UI la muestra.
 - Los commits siguen el estilo de commits convencionales.
 
 ### 9.6 Despliegue (Fly.io)
@@ -1132,7 +1144,7 @@ Valores objetivo propuestos para validar con el responsable del servicio. El est
 
 Como herramienta de un equipo de Quality Engineering, la aplicación debe ser un ejemplo de buenas prácticas de calidad.
 
-**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 658 pruebas en la versión 2.6.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
+**Situación actual:** 48 ficheros de prueba con `node --test` (cliente y servidor) y 667 pruebas en la versión 2.7.0, que se ejecutan en local. El despliegue a Fly.io no depende de que pasen.
 
 | ID | Requisito | Estado actual |
 |---|---|---|
@@ -1216,7 +1228,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 | RL-14 | Contrato de encargado del tratamiento (DPA) con el proveedor de hosting | Art. 28 RGPD | A verificar | Fly.io aloja la máquina y el volumen con los datos |
 | RL-15 | Transferencias internacionales: mantener los datos en la UE y verificar la cobertura del proveedor (EU-US Data Privacy Framework o cláusulas contractuales tipo) | Cap. V RGPD | Parcial | `primary_region = 'ams'` (Ámsterdam, UE). Fly.io es una empresa estadounidense, por lo que hay que verificar el DPF o las cláusulas tipo |
 | RL-16 | Procedimiento de gestión de brechas con notificación a la AEPD en 72 h y registro de incidentes | Arts. 33–34 RGPD | A verificar | Requiere los logs de seguridad de RL-22 |
-| RL-17 | Controlar las exportaciones de datos personales (PDF/Excel): restringirlas por rol, registrarlas en la auditoría y añadir una marca de «Confidencial» al documento | Arts. 5.1.f y 32 RGPD | Pendiente | Las exportaciones de certificaciones y de Informes (incluido el detalle por persona de Formación y Cursos) están disponibles para cualquier usuario |
+| RL-17 | Controlar las exportaciones de datos personales (PDF/Excel): restringirlas por rol, registrarlas en la auditoría y añadir una marca de «Confidencial» al documento | Arts. 5.1.f y 32 RGPD | Pendiente | Las exportaciones de certificaciones y de Informes (incluido el detalle por persona de Certificaciones y Cursos) están disponibles para cualquier usuario |
 | RL-18 | Userscript de SAP SuccessFactors: debe limitarse a la navegación, sin extraer ni enviar datos de ausencias al CRM | Art. 5.1.b RGPD | Cumple | `public/sap-team-absence.user.js` solo abre el calendario del equipo en el dominio de SuccessFactors |
 
 ### 11.5 Requisitos de seguridad de la información
@@ -1267,7 +1279,7 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 
 ## 12. Observaciones / puntos abiertos
 
-1. **Versión del README.** El README indica 1.1.0, frente a 2.6.1 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
+1. **Versión del README.** El README indica 1.1.0, frente a 2.7.0 en package.json. También describe Nginx sirviendo una app estática y dice que no usa `SESSION_SECRET`. El Dockerfile real ejecuta Node (`server/index.js`) con API y sesión. El README está desactualizado.
 2. **PEP.** El texto de ayuda lo presenta como «Obligatorio» para Ganada, pero ni el cliente ni el servidor lo validan.
 3. **Estado de Acuerdos Marco.** Siempre se crean como `active` y no hay UI ni API para cambiarlo. El estado «Inactivo» es inalcanzable, aunque los informes y el calendario lo contemplan.
 4. **Fin de vigencia.** En el servidor es texto libre de máximo 40, no una fecha validada. Los valores que no son fecha ISO se ignoran en los cálculos de vencimiento.
@@ -1286,5 +1298,5 @@ No se prevé el tratamiento de categorías especiales de datos (art. 9 RGPD, com
 15. **Transiciones de estado.** Los estados de proyectos, cartera NAQ y objetivos se eligen libremente en un desplegable. No hay validación de transiciones; los diagramas muestran el flujo habitual.
 16. **Informe de Servicios.** Cuenta vínculos de registros archivados y de cualquier ejercicio, a diferencia del resto de informes, que excluyen los archivados.
 17. **Cursos fuera del catálogo.** El informe de Formación cuenta como «Cursos» toda fila del plan escrita en texto libre, porque una certificación oficial siempre viene del catálogo. Si alguien escribe una certificación a mano, aparece en Cursos. Conviene seleccionar siempre las certificaciones del catálogo.
-18. **Alcance de la pestaña Formación.** Antes de la versión 2.6.0 el informe de Formación sumaba todo el plan. Ahora la pestaña Formación muestra solo certificaciones y los cursos internos pasan a la pestaña Cursos, por lo que sus cifras son menores que las de versiones anteriores.
+18. **Alcance de la pestaña Certificaciones (resuelto en 2.7.0).** Hasta la versión 2.6.1 la pestaña Formación del informe solo mostraba las filas del plan de formación que eran certificaciones, sin las certificaciones por talento, por lo que podía mostrar muy pocas filas. Desde la 2.7.0 la pestaña se llama Certificaciones e incluye todas las certificaciones por talento y las del plan, con una sola fila por talento y certificación cuando coinciden (ver 7.3). Se añade la pestaña Certificaciones y cursos con ambas juntas. Las cifras son mayores que en versiones anteriores.
 19. **Informe mensual en blanco (resuelto en 2.6.0).** Al abrir Informes > Informe mensual la aplicación quedaba en blanco: la vista usaba una función de navegación que no existía y el error no se contenía. Se ha corregido y los fallos de un informe ahora muestran un aviso sin bloquear la aplicación.

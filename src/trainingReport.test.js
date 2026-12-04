@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  TRAINING_DETAIL_HEADERS, TRAINING_REPORT_TABS, TRAINING_YEAR_HEADERS, buildTrainingReportExport, filterTrainingReportRows, isInternalCoursePlanRow,
-  planCourseName, summarizeTrainingReportTab, trainingReportFilterOptions, trainingRowsOfTab,
+  ORIGINS, TRAINING_DETAIL_HEADERS, TRAINING_REPORT_TABS, TRAINING_YEAR_HEADERS, buildTrainingReportExport, certificationReportRows, certificationYear,
+  filterTrainingReportRows, isInternalCoursePlanRow, planCourseName, summarizeTrainingReportTab, trainingDetailColumns, trainingDetailHeaders,
+  trainingReportFilterOptions, trainingRowsOfTab, trainingYearHeaders,
 } from './trainingReport.js';
 import { reportExportFilename } from './reportExport.js';
 
@@ -16,8 +17,20 @@ const plan = [
   null,
 ];
 
-test('report tabs are Formación (certifications) and Cursos', () => {
-  assert.deepEqual(TRAINING_REPORT_TABS.map((tab) => tab.label), ['Formación', 'Cursos']);
+// Talent certifications (as /api/talent-certifications returns them, with the catalog validity).
+const certifications = [
+  // Same talent + course as plan row P1: merged into one row.
+  { id: 'TC1', talentId: 'T1', talentName: 'Ana', courseId: 'C1', courseName: 'ISTQB Foundation (CTFL)', status: 'Obtenida', obtainedDate: '2026-03-15', obtainedYear: 2026, renewalDate: '2027-06-15', noExpiry: true },
+  { id: 'TC2', talentId: 'T2', talentName: 'Bruno', courseId: 'C4', courseName: 'ISTQB Test Manager', status: 'Pendiente', obtainedYear: null, completedDate: '2024-06-01' },
+  { id: 'TC3', talentId: 'T4', talentName: 'Diego', courseId: 'C1', courseName: 'ISTQB Foundation (CTFL)', status: 'Obtenida', obtainedDate: '2020-01-10', validityMonths: 36, noExpiry: false },
+  { id: 'TC4', talentId: 'T4', talentName: 'Diego', courseId: 'C5', courseName: 'ISTQB Agile', status: 'Obtenida', obtainedYear: 2023, renewalDate: '2026-12-20' },
+  { id: 'TC5', talentId: 'T5', talentName: 'Eva', courseId: 'C5', courseName: 'ISTQB Agile', status: 'Pendiente' },
+];
+const TODAY = '2026-12-04';
+const options = { certifications, today: TODAY };
+
+test('report tabs are Certificaciones, Cursos and Certificaciones y cursos', () => {
+  assert.deepEqual(TRAINING_REPORT_TABS.map((tab) => [tab.id, tab.label]), [['certifications', 'Certificaciones'], ['courses', 'Cursos'], ['all', 'Certificaciones y cursos']]);
 });
 
 test('internal courses are catalog "Formación" entries and free-text courses; the rest are certifications', () => {
@@ -32,12 +45,77 @@ test('internal courses are catalog "Formación" entries and free-text courses; t
   assert.equal(planCourseName({ catalogCourseName: '', courseName: ' Libre ' }), 'Libre');
 });
 
-test('filter options list years (Sin fecha last), people, courses and statuses of the tab', () => {
-  const options = trainingReportFilterOptions(trainingRowsOfTab(plan, 'courses'));
-  assert.deepEqual(options.years, [{ value: '2026', label: '2026' }, { value: '2025', label: '2025' }, { value: 'none', label: 'Sin fecha' }]);
-  assert.deepEqual(options.people, [{ value: 'T1', label: 'Ana' }, { value: 'T2', label: 'Bruno' }, { value: 'T3', label: 'Carla' }]);
-  assert.deepEqual(options.courses.map((option) => option.value), ['Formación-CTTI-Modelo de Qualitat', 'Taller interno libre']);
-  assert.deepEqual(options.statuses, [{ value: 'No iniciada', label: 'No iniciada' }, { value: 'En curso', label: 'En curso' }, { value: 'none', label: 'Sin informar' }]);
+test('certification year is "Año", else the obtained date, else the completion date', () => {
+  assert.equal(certificationYear({ obtainedYear: 2021, obtainedDate: '2025-01-01' }), 2021);
+  assert.equal(certificationYear({ obtainedYear: '', obtainedDate: '2025-01-01', completedDate: '2026-01-01' }), 2025);
+  assert.equal(certificationYear({ obtainedYear: null, obtainedDate: 'bad', completedDate: '2024-06-01' }), 2024);
+  assert.equal(certificationYear({}), null);
+});
+
+test('certifications tab: every talent certification plus plan certifications, one row per talent + course', () => {
+  const rows = certificationReportRows(plan, certifications, TODAY);
+  assert.deepEqual(rows.map((row) => [row.id, row.origin, row.year, row.status]), [
+    ['TC1', 'both', 2026, 'Obtenida'],
+    ['TC2', 'talent', 2024, 'Pendiente'],
+    ['TC3', 'talent', 2020, 'Caducada'],
+    ['TC4', 'talent', 2023, 'Obtenida'],
+    ['TC5', 'talent', null, 'Pendiente'],
+    ['P5', 'plan', 2025, 'En curso'],
+  ]);
+  // The merged row keeps the certification status and dates and takes the plan hours and dates.
+  const merged = rows[0];
+  assert.equal(merged.obtainedDate, '2026-03-15');
+  assert.equal(merged.renewalDate, '2027-06-15');
+  assert.equal(merged.progress, 100);
+  assert.equal(merged.estimatedHours, 40);
+  assert.equal(merged.dedicatedHours, 42);
+  assert.equal(merged.startDate, '2026-02-01');
+  assert.deepEqual(trainingRowsOfTab(plan, 'certifications', options).map((row) => row.id), rows.map((row) => row.id));
+});
+
+test('merging sums the hours of every matching plan row, takes the latest dates and falls back to the plan year', () => {
+  const twoRows = [
+    { id: 'A', talentId: 'T9', courseId: 'C9', courseLabel: 'Cert', catalogCourseTypes: 'Certificación oficial', status: 'Completada', progress: 100, estimatedHours: 10, dedicatedHours: 5, startDate: '2024-01-01' },
+    { id: 'B', talentId: 'T9', courseId: 'C9', courseLabel: 'Cert', catalogCourseTypes: 'Certificación oficial', status: 'En curso', progress: 30, estimatedHours: 6, dedicatedHours: 2.5, startDate: '2025-05-01' },
+    { id: 'C', talentId: 'T8', courseId: 'C9', courseLabel: 'Cert', catalogCourseTypes: 'Certificación oficial', status: 'En curso', startDate: '2025-05-01' },
+  ];
+  const rows = certificationReportRows(twoRows, [{ id: 'X', talentId: 'T9', talentName: 'Ivo', courseId: 'C9', courseName: 'Cert', status: 'Pendiente' }], TODAY);
+  assert.deepEqual(rows.map((row) => [row.id, row.origin]), [['X', 'both'], ['C', 'plan']]);
+  assert.deepEqual([rows[0].estimatedHours, rows[0].dedicatedHours, rows[0].progress, rows[0].startDate, rows[0].year, rows[0].status], [16, 7.5, 30, '2025-05-01', 2025, 'Pendiente']);
+});
+
+test('plan rows of internal courses are never merged with a talent certification', () => {
+  const rows = trainingRowsOfTab(plan, 'all', { certifications: [{ id: 'X', talentId: 'T2', courseId: 'C2', courseName: 'Formación-CTTI-Modelo de Qualitat', status: 'Obtenida' }], today: TODAY });
+  assert.deepEqual(rows.map((row) => [row.id, row.kind, row.origin]), [
+    ['X', 'certification', 'talent'], ['P1', 'certification', 'plan'], ['P5', 'certification', 'plan'],
+    ['P2', 'course', 'plan'], ['P3', 'course', 'plan'], ['P4', 'course', 'plan'],
+  ]);
+});
+
+test('combined tab holds the certification rows and the course rows, told apart by type', () => {
+  const rows = trainingRowsOfTab(plan, 'all', options);
+  assert.equal(rows.length, 9);
+  assert.deepEqual(rows.filter((row) => row.kind === 'course').map((row) => row.id), ['P2', 'P3', 'P4']);
+  const filterOptions = trainingReportFilterOptions(rows, 'all');
+  assert.deepEqual(filterOptions.kinds, [{ value: 'certification', label: 'Certificación' }, { value: 'course', label: 'Curso' }]);
+  assert.deepEqual(filterOptions.origins.map((option) => option.value), ['talent', 'plan', 'both']);
+  assert.deepEqual(filterTrainingReportRows(rows, { kind: 'course', year: '2026' }).map((row) => row.id), ['P2']);
+  assert.deepEqual(filterTrainingReportRows(rows, { origin: 'both' }).map((row) => row.id), ['TC1']);
+  const summary = summarizeTrainingReportTab(rows, { tab: 'all', today: TODAY });
+  assert.deepEqual([summary.total, summary.certifications, summary.courses, summary.people], [9, 6, 3, 5]);
+});
+
+test('filter options list years (Sin fecha last), people, courses, statuses, origins and types of the tab', () => {
+  const courses = trainingReportFilterOptions(trainingRowsOfTab(plan, 'courses'), 'courses');
+  assert.deepEqual(courses.years, [{ value: '2026', label: '2026' }, { value: '2025', label: '2025' }, { value: 'none', label: 'Sin fecha' }]);
+  assert.deepEqual(courses.people, [{ value: 'T1', label: 'Ana' }, { value: 'T2', label: 'Bruno' }, { value: 'T3', label: 'Carla' }]);
+  assert.deepEqual(courses.courses.map((option) => option.value), ['Formación-CTTI-Modelo de Qualitat', 'Taller interno libre']);
+  assert.deepEqual(courses.statuses, [{ value: 'No iniciada', label: 'No iniciada' }, { value: 'En curso', label: 'En curso' }, { value: 'none', label: 'Sin informar' }]);
+  assert.deepEqual(courses.origins, [{ value: 'plan', label: 'Plan de formación' }]);
+  const certs = trainingReportFilterOptions(trainingRowsOfTab(plan, 'certifications', options), 'certifications');
+  assert.deepEqual(certs.statuses.map((option) => option.value), ['En curso', 'Obtenida', 'Pendiente', 'Caducada']);
+  assert.deepEqual(certs.years.map((option) => option.value), ['2026', '2025', '2024', '2023', '2020', 'none']);
+  assert.deepEqual(certs.origins.map((option) => option.label), [ORIGINS.talent, ORIGINS.plan, ORIGINS.both]);
 });
 
 test('filters combine year, person, course and status ("none" = without value)', () => {
@@ -49,30 +127,51 @@ test('filters combine year, person, course and status ("none" = without value)',
   assert.deepEqual(filterTrainingReportRows(courses, { course: 'Formación-CTTI-Modelo de Qualitat' }).map((row) => row.id), ['P2', 'P4']);
   assert.deepEqual(filterTrainingReportRows(courses, { status: 'none' }).map((row) => row.id), ['P4']);
   assert.deepEqual(filterTrainingReportRows(courses, { status: 'En curso', talentId: 'T1' }).map((row) => row.id), ['P3']);
+  const certs = trainingRowsOfTab(plan, 'certifications', options);
+  assert.deepEqual(filterTrainingReportRows(certs, { status: 'Caducada' }).map((row) => row.id), ['TC3']);
+  assert.deepEqual(filterTrainingReportRows(certs, { origin: 'talent', course: 'ISTQB Agile' }).map((row) => row.id), ['TC4', 'TC5']);
 });
 
-test('summary totals, counts and per-year detail rows behind each year', () => {
-  const summary = summarizeTrainingReportTab(trainingRowsOfTab(plan, 'courses'));
+test('course summary totals, counts and per-year detail rows behind each year', () => {
+  const summary = summarizeTrainingReportTab(trainingRowsOfTab(plan, 'courses'), { tab: 'courses' });
   assert.equal(summary.total, 3);
   assert.equal(summary.people, 3);
   assert.equal(summary.completed, 0);
   assert.equal(summary.estimatedHours, 12);
   assert.equal(summary.dedicatedHours, 16);
+  assert.deepEqual(summary.byStatus.map((item) => item.label), ['No iniciada', 'En curso', 'Completada', 'Sin informar']);
   assert.deepEqual(summary.byCourse, [{ label: 'Formación-CTTI-Modelo de Qualitat', count: 2 }, { label: 'Taller interno libre', count: 1 }]);
   assert.deepEqual(summary.byYear.map((year) => [year.key, year.label, year.rows, year.people, year.estimatedHours, year.dedicatedHours]), [
     ['2026', '2026', 1, 1, 8, 14], ['2025', '2025', 1, 1, 4, 0], ['none', 'Sin fecha', 1, 1, 0, 2],
   ]);
   assert.deepEqual(summary.byYear[0].records, [{
-    id: 'P2', talentName: 'Bruno', course: 'Formación-CTTI-Modelo de Qualitat', status: 'No iniciada', progress: 175, estimatedHours: 8, dedicatedHours: 14,
-    startDate: '2026-08-13', plannedEndDate: '', actualEndDate: '',
+    id: 'P2', kind: 'Curso', origin: 'Plan de formación', talentName: 'Bruno', course: 'Formación-CTTI-Modelo de Qualitat', status: 'No iniciada', progress: 175, estimatedHours: 8, dedicatedHours: 14,
+    startDate: '2026-08-13', plannedEndDate: '', actualEndDate: '', obtainedDate: '', renewalDate: '',
   }]);
   assert.equal(summary.byYear[2].records[0].progress, null);
   assert.deepEqual(summarizeTrainingReportTab([]).byYear, []);
 });
 
+test('certification summary counts obtained, in progress, expired and renewals due', () => {
+  const summary = summarizeTrainingReportTab(trainingRowsOfTab(plan, 'certifications', options), { tab: 'certifications', today: TODAY });
+  assert.deepEqual([summary.total, summary.people, summary.completed, summary.inProgress, summary.expired], [6, 5, 2, 3, 1]);
+  assert.equal(summary.renewalDue, 1, 'TC4 renews within 90 days; TC1 renews later');
+  assert.equal(summarizeTrainingReportTab(trainingRowsOfTab(plan, 'certifications', options)).renewalDue, 0, 'no date, no renewal count');
+  assert.deepEqual(summary.byStatus.map((item) => [item.label, item.count]), [['No iniciada', 0], ['En curso', 1], ['Completada', 0], ['Obtenida', 2], ['Pendiente', 2], ['Caducada', 1]]);
+  assert.deepEqual(summary.byYear.map((year) => [year.label, year.rows, year.completed]), [['2026', 1, 1], ['2025', 1, 0], ['2024', 1, 0], ['2023', 1, 1], ['2020', 1, 0], ['Sin fecha', 1, 0]]);
+});
+
+test('detail columns per tab add Origen, Tipo and the certification dates', () => {
+  assert.deepEqual(trainingDetailHeaders('courses'), TRAINING_DETAIL_HEADERS);
+  assert.deepEqual(trainingYearHeaders('courses'), TRAINING_YEAR_HEADERS);
+  assert.deepEqual(trainingDetailHeaders('certifications'), ['Año', 'QA', 'Certificación', 'Origen', 'Estado', 'Avance (%)', 'Horas estimadas', 'Horas dedicadas', 'Fecha inicio', 'Fecha fin prevista', 'Fecha fin real', 'Fecha de obtención', 'Fecha de renovación']);
+  assert.deepEqual(trainingDetailColumns('all').slice(0, 4).map((column) => column.header), ['Tipo', 'QA', 'Curso/Certificado', 'Origen']);
+  assert.equal(trainingYearHeaders('all')[3], 'Obtenidas/completadas');
+});
+
 test('export carries counters, applied filters, the year table and every detail row', () => {
   const rows = trainingRowsOfTab(plan, 'courses');
-  const summary = summarizeTrainingReportTab(filterTrainingReportRows(rows, { talentId: 'T1' }));
+  const summary = summarizeTrainingReportTab(filterTrainingReportRows(rows, { talentId: 'T1' }), { tab: 'courses' });
   const report = buildTrainingReportExport({ tab: 'courses', summary, totalCount: rows.length, filters: { year: 'all', talentId: 'T1', course: 'all', status: 'all' }, filterLabels: { talent: 'Ana' }, generatedAt: '2026-12-04 10:00' });
   assert.equal(report.title, 'Informe de formación · Cursos');
   assert.equal(reportExportFilename(report.fileTitle, '2026-12-04', 'xlsx'), 'informe-formacion-cursos-2026-12-04.xlsx');
@@ -84,7 +183,32 @@ test('export carries counters, applied filters, the year table and every detail 
   assert.deepEqual(report.tables[1].headers, TRAINING_DETAIL_HEADERS);
   assert.deepEqual(report.tables[1].rows, [['2025', 'Ana', 'Taller interno libre', 'En curso', '', '4', '0', '', '2025-11-30', '']]);
   const certifications = buildTrainingReportExport({ summary: summarizeTrainingReportTab(trainingRowsOfTab(plan)), filters: { status: 'none', year: 'none' } });
-  assert.equal(certifications.title, 'Informe de formación · Formación');
+  assert.equal(certifications.title, 'Informe de formación · Certificaciones');
   assert.equal(reportExportFilename(certifications.fileTitle, '2026-12-04', 'pdf'), 'informe-formacion-certificaciones-2026-12-04.pdf');
   assert.deepEqual(certifications.filters, [['Año', 'Sin fecha'], ['Estado', 'Sin informar']]);
+});
+
+test('certification export lists every merged row with its origin and dates', () => {
+  const rows = trainingRowsOfTab(plan, 'certifications', options);
+  const summary = summarizeTrainingReportTab(rows, { tab: 'certifications', today: TODAY });
+  const report = buildTrainingReportExport({ tab: 'certifications', summary, filters: { origin: 'both' } });
+  assert.deepEqual(report.counters.map(([label]) => label), ['Filas mostradas', 'Personas', 'Obtenidas/completadas', 'En curso/pendientes', 'Caducadas', 'Renovación ≤ 90 días', 'Horas estimadas', 'Horas dedicadas']);
+  assert.deepEqual(report.filters, [['Origen', ORIGINS.both]]);
+  assert.equal(report.tables[1].rows.length, 6);
+  assert.deepEqual(report.tables[1].rows[0], ['2026', 'Ana', 'ISTQB Foundation (CTFL)', ORIGINS.both, 'Obtenida', '100', '40', '42', '2026-02-01', '', '', '2026-03-15', '2027-06-15']);
+  assert.deepEqual(report.tables[1].rows.at(-1), ['Sin fecha', 'Eva', 'ISTQB Agile', ORIGINS.talent, 'Pendiente', '', '0', '0', '', '', '', '', '']);
+});
+
+test('combined export has a Tipo column, type counters and all detail rows', () => {
+  const rows = trainingRowsOfTab(plan, 'all', options);
+  const summary = summarizeTrainingReportTab(rows, { tab: 'all', today: TODAY });
+  const report = buildTrainingReportExport({ tab: 'all', summary, totalCount: rows.length, filters: { kind: 'course' } });
+  assert.equal(report.title, 'Informe de formación · Certificaciones y cursos');
+  assert.equal(reportExportFilename(report.fileTitle, '2026-12-04', 'xlsx'), 'informe-formacion-certificaciones-y-cursos-2026-12-04.xlsx');
+  assert.deepEqual(report.counters.slice(0, 3), [['Filas mostradas', '9'], ['Certificaciones', 6], ['Cursos', 3]]);
+  assert.deepEqual(report.filters, [['Tipo', 'Curso']]);
+  assert.equal(report.tables[1].headers[1], 'Tipo');
+  assert.equal(report.tables[1].rows.length, 9);
+  assert.deepEqual(report.tables[1].rows.map((row) => row[1]).sort(), [...Array(6).fill('Certificación'), ...Array(3).fill('Curso')]);
+  assert.deepEqual(report.tables[0].rows.map((row) => row[0]), ['2026', '2025', '2024', '2023', '2020', 'Sin fecha']);
 });
