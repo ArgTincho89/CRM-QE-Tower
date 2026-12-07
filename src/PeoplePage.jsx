@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  createOperationRecord, listActivityCatalog, listOperationRecords, reorderTalents, updateOperationRecord,
+  anonymizeAdminTalent, createOperationRecord, listActivityCatalog, listOperationRecords, reorderTalents, updateOperationRecord,
 } from './api.js';
 import { toLocalIsoDate } from './calendar.js';
 import { PEOPLE_TABS, TEAM_ABSENCE_URL, TEAM_ABSENCE_USERSCRIPT_PATH, TRAINING_TABS, VACATIONS_URL } from './navigation.js';
@@ -37,7 +37,7 @@ const useRecordActions = (resource, options) => useSharedRecordActions(resource,
  * "Personas": talents, competencies, the activity catalog by level, assignments, training and
  * performance reviews. Each tab loads its own data; talents, catalogs and masters feed the selects.
  */
-export default function PeoplePage({ towers = [], lobs = [], clients = [], onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, peopleNavigation = null, onTabChange, onTrainingTabChange, onOpenCertifications, onOpenTrainingSection }) {
+export default function PeoplePage({ towers = [], lobs = [], clients = [], isAdministrator = false, onNotice, onUnauthorized, certificationTarget = null, onCertificationTargetHandled, trainingNavigation = null, peopleNavigation = null, onTabChange, onTrainingTabChange, onOpenCertifications, onOpenTrainingSection }) {
   const [tab, setTab] = useState(() => loadPeopleTab());
   const [trainingTab, setTrainingTab] = useState(() => loadTrainingTab());
   const [certificationFilter, setCertificationFilter] = useState(null);
@@ -112,7 +112,7 @@ export default function PeoplePage({ towers = [], lobs = [], clients = [], onNot
   if (!activeTab) return <p className="empty-state">Tu perfil no tiene acceso a ninguna sección de Personas.</p>;
   return <TabStrip tabs={visibleTabs} active={activeTab} onSelect={selectTab} label="Personas">
     <ModuleScope module={PEOPLE_TAB_MODULES[activeTab]}>
-    {activeTab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} {...shared} />}
+    {activeTab === 'talentList' && <TalentsPanel collection={talents} reload={reloadTalents} towers={towers} lobs={lobs} skills={skills.records} assignments={assignments.records} plan={plan.records} reviews={reviews.records} certifications={certifications.records} reportFilter={talentListFilter} canAnonymize={isAdministrator && can('users', 'delete')} {...shared} />}
     {activeTab === 'talentSkills' && <SkillsPanel collection={skills} activities={activities.records} {...shared} />}
     {activeTab === 'activityCatalog' && <ActivityMatrixPanel collection={activities} reload={reloadActivities} onNotice={onNotice} />}
     {activeTab === 'assignments' && <AssignmentsPanel collection={assignments} towers={towers} lobs={lobs} clients={clients} reportFilter={assignmentFilter} assignmentTarget={assignmentTarget} onAssignmentTargetHandled={(key) => setAssignmentTarget((current) => current?.key === key ? null : current)} {...shared} />}
@@ -144,7 +144,7 @@ function AvailabilityPill({ value }) {
   return <span className={`status-pill ${tone}`}>{formatNumber(value, { suffix: ' %' })}</span>;
 }
 
-function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignments = [], plan = [], reviews = [], certifications = [], reportFilter = null, onNotice }) {
+function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignments = [], plan = [], reviews = [], certifications = [], reportFilter = null, onNotice, canAnonymize = false }) {
   const [query, setQuery] = useState('');
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [profileFilter, setProfileFilter] = useState('');
@@ -162,11 +162,17 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
     setTowerFilter(reportFilter.tower || '');
     setAvailabilityFilter(reportFilter.availability || '');
   }, [reportFilter]);
+  useEffect(() => {
+    if (!reportFilter?.talentId) return;
+    const linkedTalent = collection.records.find((row) => row.id === reportFilter.talentId);
+    if (linkedTalent) setDetail(linkedTalent);
+  }, [reportFilter?.talentId, collection.records]);
   const availability = computeAvailability(assignments, toLocalIsoDate(new Date()));
   const availabilityOf = (row) => talentAvailability(availability, row.id);
   const ordered = manualOrder ? orderByIds(collection.records, manualOrder) : collection.records;
   const towerById = new Map(towers.map((tower) => [tower.id, tower]));
   const rows = filterRecords(ordered, query, ['name', 'firstName', 'lastName', 'secondLastName', 'location', (row) => talentCategoryLabel(row.category), 'profiles', 'levelCategory', 'role', 'lobNames', (row) => (row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : id).join(' '), (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName])
+    .filter((row) => !reportFilter?.talentId || row.id === reportFilter.talentId)
     .filter((row) => !onlyAvailable || isAvailable(availabilityOf(row)))
     .filter((row) => !profileFilter || (profileFilter === 'none' ? !(row.profiles || []).length : (row.profiles || []).includes(profileFilter)))
     .filter((row) => !towerFilter || (towerFilter === 'none' ? !(row.primaryTowerName || row.towerNames?.[0]) : row.primaryTowerName === towerFilter || (!row.primaryTowerName && row.towerNames?.[0] === towerFilter)))
@@ -175,6 +181,17 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
         : availabilityFilter === 'medium' ? availabilityOf(row) >= 50 && availabilityOf(row) < 100
           : availabilityFilter === 'full' ? availabilityOf(row) >= 100 : true));
   const editing = actions.editing;
+  const anonymize = canAnonymize ? async (row) => {
+    const confirmed = window.confirm(`¿Anonimizar definitivamente a ${row.name}? Se borrarán sus datos personales de la ficha y referencias identificativas de sus registros vinculados. Si tiene una cuenta asociada, se desactivará y se cerrarán sus sesiones. La acción no se puede deshacer.`);
+    if (!confirmed) return;
+    try {
+      await anonymizeAdminTalent(row.id);
+      reload();
+      onNotice?.('Se anonimizaron la persona y sus datos vinculados.');
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudo anonimizar la persona.', 'error');
+    }
+  } : null;
 
   const moveRow = async (sourceId, targetId) => {
     const ids = moveColumnTo(ordered.map((row) => row.id), sourceId, targetId);
@@ -240,7 +257,7 @@ function TalentsPanel({ collection, reload, towers, lobs, skills = [], assignmen
         { id: 'towerNames', label: 'Towers', value: (row) => (row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : (row.towerNames || []).find((name) => name === id) || id).join(', '), render: (row) => listCell((row.towerIds || []).map((id) => towerById.get(id) ? towerLabel(towerById.get(id)) : (row.towerNames || []).find((name) => name === id) || id)), cellClassName: 'ops-wrap' },
         { id: 'primaryTowerName', label: 'Tower principal', value: (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName, render: (row) => towerById.get(row.primaryTowerId) ? towerLabel(towerById.get(row.primaryTowerId)) : row.primaryTowerName },
       ]}
-      rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar talentos"
+      rows={rows} totalCount={collection.records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar talentos" onAnonymize={anonymize}
       createLabel="Crear talento" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
       onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar ${row.name}`}
       rowReorder={{ onMove: moveRow, label: (row) => row.name }}

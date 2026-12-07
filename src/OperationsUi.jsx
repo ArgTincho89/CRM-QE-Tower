@@ -74,27 +74,38 @@ export function SearchBox({ value, onChange, label, placeholder = 'Buscar…' })
   return <label className="ops-search"><span className="sr-only">{label}</span><input type="search" value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label>;
 }
 
+/** Shared heading for the CRM pages with a right-aligned action and filtered record summary. */
+export function PageHeader({ title, subtitle, actions, countLabel }) {
+  return <div className="page-heading">
+    <div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
+    <div className="page-heading-side">
+      {actions && <div className="heading-actions">{actions}</div>}
+      {countLabel && <span className="record-count page-heading-count">{countLabel}</span>}
+    </div>
+  </div>;
+}
+
 /**
  * Table panel: title, description, record count, search box, optional create button, notices and
  * the sortable/draggable DataTable with "Editar" / "Eliminar" actions.
  */
-export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate: requestedCreate, onEdit, onDelete: requestedDelete, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder: requestedReorder = null, countLabel = null, toolbarActions = null, children }) {
+export function RecordPanel({ title, description, tableId, columns, rows, totalCount, query, onQueryChange, searchLabel, createLabel, onCreate: requestedCreate, onEdit, onDelete: requestedDelete, onAnonymize, onDetails, emptyMessage, loading = false, error = '', onRetry, onRowClick = null, rowAriaLabel = null, rowReorder: requestedReorder = null, countLabel = null, toolbarActions = null, showCount = true, showCreate = true, children }) {
   // The profile of the enclosing ModuleScope decides what can be created, edited or deleted.
   // Without "Crear/Editar" the edit button opens the same dialog read-only ("Ver").
   const access = useModuleAccess();
   const onCreate = access.canEdit ? requestedCreate : null;
   const onDelete = access.canDelete ? requestedDelete : null;
   const rowReorder = access.canEdit ? requestedReorder : null;
-  const actions = onEdit || onDelete || onDetails
-    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>{access.canEdit ? 'Editar' : 'Ver'}</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}</> }
+  const actions = onEdit || onDelete || onAnonymize || onDetails
+    ? { label: 'Acciones', className: 'master-actions', render: (row) => <>{onDetails && <button type="button" className="button button-secondary" onClick={() => onDetails(row)}>Detalles</button>}{onEdit && <button type="button" className="button button-secondary" onClick={() => onEdit(row)}>{access.canEdit ? 'Editar' : 'Ver'}</button>}{onDelete && <button type="button" className="button button-secondary button-danger" onClick={() => onDelete(row)}>Eliminar</button>}{onAnonymize && <button type="button" className="button button-secondary button-danger" aria-label={`Anonimizar ${row.name || row.id}`} onClick={() => onAnonymize(row)}>Anonimizar</button>}</> }
     : null;
   return <section className="secondary-panel">
-    <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div><span className="record-count">{countLabel ?? (rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`)}</span></div>
+    <div className="secondary-panel-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>{showCount && <span className="record-count">{countLabel ?? (rows.length === totalCount ? `${totalCount} registros` : `${rows.length} de ${totalCount} registros`)}</span>}</div>
     <div className="ops-toolbar">
       <SearchBox value={query} onChange={onQueryChange} label={searchLabel || `Buscar en ${title}`} />
       {toolbarActions
-        ? <div className="ops-toolbar-actions">{onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}{toolbarActions}</div>
-        : onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}
+        ? <div className="ops-toolbar-actions">{showCreate && onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}{toolbarActions}</div>
+        : showCreate && onCreate && <button type="button" className="button button-primary" onClick={onCreate}>+ {createLabel}</button>}
     </div>
     {children}
     <div className="table-wrap ops-table-wrap">

@@ -63,6 +63,10 @@ export const createAdminUser = (body) => request('/admin/users', { method: 'POST
 export const updateAdminUser = (id, body) => request(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const resetAdminUserPassword = (id, body) => request(`/admin/users/${encodeURIComponent(id)}/reset-password`, { method: 'POST', body });
 export const listProfiles = () => request('/admin/profiles');
+export const listAdminScopeOptions = () => request('/admin/scope-options');
+export const exportAdminUserData = (id) => request(`/admin/users/${encodeURIComponent(id)}/export`);
+export const anonymizeAdminUser = (id) => request(`/admin/users/${encodeURIComponent(id)}/anonymize`, { method: 'POST', body: {} });
+export const anonymizeAdminTalent = (id) => request(`/admin/talents/${encodeURIComponent(id)}/anonymize`, { method: 'POST', body: {} });
 export const createProfile = (body) => request('/admin/profiles', { method: 'POST', body });
 export const updateProfile = (id, body) => request(`/admin/profiles/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const deleteProfile = (id) => request(`/admin/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });

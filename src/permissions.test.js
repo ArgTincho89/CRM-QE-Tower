@@ -30,7 +30,7 @@ test('normalizePermissions keeps declared actions only and makes edit/delete/exp
     reports: { delete: true },
     unknown: { view: true },
   });
-  assert.deepEqual(normalized.opportunities, { view: true, edit: true, delete: false });
+  assert.deepEqual(normalized.opportunities, { view: true, edit: true, delete: false, export: false });
   assert.deepEqual(normalized.training, { view: true, edit: false, delete: false, export: true });
   // Calendario only declares "Ver", so a stray edit grants nothing.
   assert.deepEqual(normalized.calendar, { view: false });
@@ -41,18 +41,19 @@ test('normalizePermissions keeps declared actions only and makes edit/delete/exp
   assert.deepEqual(normalizePermissions('garbage'), noPermissions());
 });
 
-test('Miembro has every permission except users administration; Administrador has all', () => {
+test('Miembro follows the documented read-only baseline; Administrador has all permissions', () => {
   const member = memberPermissions();
   const full = fullPermissions();
   for (const module of PERMISSION_MODULES) {
     for (const action of module.actions) {
       assert.equal(hasPermission(full, module.id, action), true);
-      assert.equal(hasPermission(member, module.id, action), module.id !== USERS_MODULE, `${module.id}.${action}`);
+      const expected = module.id !== USERS_MODULE && (action === 'view' || (module.id === 'training' && action === 'edit'));
+      assert.equal(hasPermission(member, module.id, action), expected, `${module.id}.${action}`);
     }
   }
   assert.equal(grantsAll(full, member), true);
   assert.equal(grantsAll(member, full), false);
-  assert.equal(countGranted(full) - countGranted(member), 3);
+  assert.equal(countGranted(full) - countGranted(member), 27);
 });
 
 test('hasPermission rejects undeclared actions and missing permissions', () => {
@@ -64,10 +65,10 @@ test('hasPermission rejects undeclared actions and missing permissions', () => {
 
 test('togglePermission checks Ver with any other action and clears the row when Ver is unchecked', () => {
   let permissions = togglePermission(noPermissions(), 'people', 'delete', true);
-  assert.deepEqual(permissions.people, { view: true, edit: false, delete: true });
+  assert.deepEqual(permissions.people, { view: true, edit: false, delete: true, export: false });
   permissions = togglePermission(permissions, 'people', 'edit', true);
   permissions = togglePermission(permissions, 'people', 'view', false);
-  assert.deepEqual(permissions.people, { view: false, edit: false, delete: false });
+  assert.deepEqual(permissions.people, { view: false, edit: false, delete: false, export: false });
   assert.deepEqual(togglePermission(permissions, 'calendar', 'edit', true).calendar, { view: false });
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNotice } from './NoticeContext.jsx';
 import {
-  createAdminUser, createProfile, deleteProfile, listAdminUsers, listProfiles, resetAdminUserPassword, updateAdminUser, updateProfile,
+  anonymizeAdminUser, createAdminUser, createProfile, deleteProfile, exportAdminUserData, listAdminScopeOptions, listAdminUsers, listProfiles, resetAdminUserPassword, updateAdminUser, updateProfile,
 } from './api.js';
 import DataTable from './DataTable.jsx';
 import { FormField, useFieldErrors } from './FormField.jsx';
@@ -9,12 +9,12 @@ import ResizableDialog from './ResizableDialog.jsx';
 import { TabStrip, formatDateTime } from './OperationsUi.jsx';
 import { usePermissions } from './PermissionsContext.jsx';
 import {
-  ADMIN_PROFILE_ID, PERMISSION_ACTIONS, PERMISSION_ACTION_LABELS, PERMISSION_MODULES, isModuleAction, noPermissions, togglePermission,
+  ADMIN_PROFILE_ID, DATA_SCOPES, DATA_SCOPE_LABELS, PERMISSION_ACTIONS, PERMISSION_ACTION_LABELS, PERMISSION_MODULES, isModuleAction, noPermissions, togglePermission,
 } from './permissions.js';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from './passwordPolicy.js';
 
 const EYEBROW = 'USUARIOS Y PERFILES';
-const TABS = [{ id: 'users', label: 'Usuarios' }, { id: 'profiles', label: 'Perfiles' }];
+const TABS = [{ id: 'users', label: 'Usuarios' }, { id: 'profiles', label: 'Perfiles y permisos' }];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function useModalDialog() {
@@ -37,14 +37,17 @@ function showServerFieldError(fieldErrors, err, fields) {
  * profiles with their module permission matrix. Lockout rules are enforced by the server; the UI
  * only shows them as messages.
  */
-export default function UsersAdminPage({ currentUser }) {
+export default function UsersAdminPage({ currentUser, onActiveTabChange, onNavigateToTalent }) {
   const notice = useNotice();
   const { can } = usePermissions();
   const canEdit = can('users', 'edit');
   const canDelete = can('users', 'delete');
+  const canExport = can('users', 'export');
+  const canAnonymize = canDelete && currentUser?.profile?.id === ADMIN_PROFILE_ID;
   const [tab, setTab] = useState('users');
   const [users, setUsers] = useState({ records: [], loading: true, error: '' });
   const [profiles, setProfiles] = useState({ records: [], loading: true, error: '' });
+  const [scopeOptions, setScopeOptions] = useState({ talents: [], towers: [], lobs: [], users: [] });
   const [editingUser, setEditingUser] = useState(null);
   const [resettingUser, setResettingUser] = useState(null);
   const [editingProfile, setEditingProfile] = useState(null);
@@ -53,9 +56,10 @@ export default function UsersAdminPage({ currentUser }) {
     setUsers((current) => ({ ...current, loading: current.records.length === 0, error: '' }));
     setProfiles((current) => ({ ...current, loading: current.records.length === 0, error: '' }));
     try {
-      const [userResult, profileResult] = await Promise.all([listAdminUsers(), listProfiles()]);
+      const [userResult, profileResult, optionsResult] = await Promise.all([listAdminUsers(), listProfiles(), listAdminScopeOptions()]);
       setUsers({ records: userResult.users || [], loading: false, error: '' });
       setProfiles({ records: profileResult.profiles || [], loading: false, error: '' });
+      setScopeOptions(optionsResult);
     } catch (err) {
       const message = err?.message || 'No se pudieron cargar los usuarios y perfiles.';
       setUsers((current) => ({ ...current, loading: false, error: message }));
@@ -63,18 +67,63 @@ export default function UsersAdminPage({ currentUser }) {
     }
   };
   useEffect(() => { void reload(); }, []);
+  useEffect(() => { onActiveTabChange?.(tab); }, [tab, onActiveTabChange]);
 
   const toggleActive = async (user) => {
     const question = user.active
       ? `¿Desactivar a ${user.name}? Su sesión se cerrará de inmediato y no podrá iniciar sesión hasta que se reactive.`
-      : `¿Reactivar a ${user.name}? Podrá volver a iniciar sesión con su contraseña actual.`;
+      : `¿Activar a ${user.name}? Podrá volver a iniciar sesión con su contraseña actual.`;
     if (!window.confirm(question)) return;
     try {
       await updateAdminUser(user.id, { active: !user.active });
-      notice(user.active ? `Se desactivó a ${user.name}.` : `Se reactivó a ${user.name}.`);
+      notice(user.active ? `Se desactivó a ${user.name}.` : `Se activó a ${user.name}.`);
       await reload();
     } catch (err) {
       notice(err?.message || 'No se pudo cambiar el estado del usuario.', 'error');
+    }
+  };
+
+  const toggleLimited = async (user) => {
+    const limited = !user.limited;
+    const question = limited
+      ? `¿Limitar a ${user.name}? Podrá iniciar sesión y consultar la información permitida por su perfil, pero no podrá crear, modificar, eliminar ni exportar datos.`
+      : `¿Activar a ${user.name}? Se restaurarán los permisos de su perfil.`;
+    if (!window.confirm(question)) return;
+    try {
+      await updateAdminUser(user.id, { limited });
+      notice(limited ? `Se limitó la cuenta de ${user.name}.` : `Se activó la cuenta de ${user.name}.`);
+      await reload();
+    } catch (err) {
+      notice(err?.message || 'No se pudo cambiar el estado limitado.', 'error');
+    }
+  };
+
+  const exportUser = async (user) => {
+    if (!window.confirm(`¿Exportar los datos de ${user.name}? La descarga quedará registrada en la auditoría.`)) return;
+    try {
+      const data = await exportAdminUserData(user.id);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `datos-usuario-${user.id}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notice(`Se exportaron los datos de ${user.name}.`);
+    } catch (err) {
+      notice(err?.message || 'No se pudieron exportar los datos.', 'error');
+    }
+  };
+
+  const anonymize = async (user) => {
+    const confirmed = window.confirm(`¿Anonimizar definitivamente a ${user.name}? Se eliminarán los datos personales de la cuenta y de la persona vinculada, se borrarán las referencias identificativas de sus registros, historial y comentarios, se cerrarán sus sesiones y se conservarán solo los identificadores necesarios para mantener los vínculos. La acción no se puede deshacer.`);
+    if (!confirmed) return;
+    try {
+      await anonymizeAdminUser(user.id);
+      notice(`Se anonimizaron los datos de ${user.name}.`, 'destructive-success');
+      await reload();
+    } catch (err) {
+      notice(err?.message || 'No se pudo anonimizar la cuenta.', 'error');
     }
   };
 
@@ -90,24 +139,30 @@ export default function UsersAdminPage({ currentUser }) {
   };
 
   const userColumns = [
-    { id: 'name', label: 'Nombre', value: (row) => row.name },
-    { id: 'email', label: 'Email', value: (row) => row.email },
-    { id: 'profileName', label: 'Perfil', value: (row) => row.profileName, render: (row) => row.profileName || <span className="muted-text">Sin perfil</span> },
-    { id: 'active', label: 'Estado', value: (row) => (row.active ? 'Activo' : 'Inactivo'), render: (row) => <>
-      <span className={`status-pill ${row.active ? 'green' : 'gray'}`}>{row.active ? 'Activo' : 'Inactivo'}</span>
+    { id: 'user', label: 'Usuario', value: (row) => `${row.name} ${row.email}`, render: (row) => <div className="admin-user-identity"><strong>{row.name}</strong><span>{row.email}</span>{row.talentId && <button type="button" className="inline-link" onClick={() => onNavigateToTalent?.(row.talentId)}>Ver ficha de persona</button>}</div> },
+    { id: 'profileName', label: 'Perfil', value: (row) => row.profileName, render: (row) => <select className="admin-inline-select" aria-label={`Perfil de ${row.name}`} value={row.profileId || ''} disabled={!canEdit || row.id === currentUser?.id || !row.active} onChange={async (event) => {
+      try { await updateAdminUser(row.id, { profileId: event.target.value }); notice(`Se actualizó el perfil de ${row.name}.`); await reload(); }
+      catch (err) { notice(err?.message || 'No se pudo actualizar el perfil.', 'error'); }
+    }}><option value="">Sin perfil</option>{profiles.records.map((profile) => <option key={profile.id} value={profile.id} disabled={profile.id === ADMIN_PROFILE_ID && currentUser?.profile?.id !== ADMIN_PROFILE_ID}>{profile.name}</option>)}</select> },
+    { id: 'state', label: 'Estado', value: (row) => (row.active ? row.limited ? 'Limitado' : 'Activo' : 'Desactivado'), render: (row) => <>
+      <span className={`status-pill ${!row.active ? 'gray' : row.limited ? 'amber' : 'green'}`}>{!row.active ? 'Desactivado' : row.limited ? 'Limitado' : 'Activo'}</span>
       {row.mustChangePassword && <span className="status-pill amber" title="Debe cambiar la contraseña en su próximo acceso">Cambio de contraseña pendiente</span>}
     </> },
-    { id: 'lastAccessAt', label: 'Último acceso', type: 'date', value: (row) => row.lastAccessAt, render: (row) => (row.lastAccessAt ? formatDateTime(row.lastAccessAt) : '—') },
+    { id: 'lastAccessAt', label: 'Último acceso', value: (row) => row.lastAccessAt, render: (row) => (row.lastAccessAt ? formatDateTime(row.lastAccessAt) : '—') },
   ];
-  const userActions = canEdit ? {
+  const userActions = {
     label: 'Acciones',
-    className: 'master-actions',
-    render: (row) => <>
-      <button type="button" className="button button-secondary" onClick={() => setEditingUser(row)}>Editar</button>
-      {row.id !== currentUser?.id && <button type="button" className="button button-secondary" onClick={() => setResettingUser(row)}>Restablecer contraseña</button>}
-      {row.id !== currentUser?.id && <button type="button" className={`button button-secondary${row.active ? ' button-danger' : ''}`} onClick={() => void toggleActive(row)}>{row.active ? 'Desactivar' : 'Activar'}</button>}
-    </>,
-  } : null;
+    className: 'admin-user-actions',
+    render: (row) => row.id === currentUser?.id ? <span className="muted-text">Tu cuenta</span> : <div className="admin-user-actions-inline">
+      {canExport && <button type="button" className="inline-link" onClick={() => void exportUser(row)}>Exportar datos</button>}
+      {canEdit && row.active && <button type="button" className="inline-link" onClick={() => void toggleLimited(row)}>{row.limited ? 'Activar' : 'Limitar'}</button>}
+      {canEdit && <button type="button" className="inline-link" onClick={() => setEditingUser(row)}>Editar</button>}
+      {canEdit && <button type="button" className="inline-link" onClick={() => setResettingUser(row)}>Restablecer contraseña</button>}
+      {canEdit && <button type="button" className={`inline-link${row.active ? ' button-danger' : ''}`} onClick={() => void toggleActive(row)}>{row.active ? 'Desactivar' : 'Activar'}</button>}
+      {canAnonymize && <button type="button" className="inline-link button-danger" onClick={() => void anonymize(row)}>Anonimizar</button>}
+      {!canEdit && !canDelete && <span className="muted-text">—</span>}
+    </div>,
+  };
 
   const profileColumns = [
     { id: 'name', label: 'Nombre', value: (row) => row.name },
@@ -131,29 +186,42 @@ export default function UsersAdminPage({ currentUser }) {
   };
 
   return <>
-    <TabStrip tabs={TABS} active={tab} onSelect={setTab} label="Usuarios y perfiles">
+    <TabStrip tabs={[{ ...TABS[0], label: <>Usuarios <span className="tab-count-badge">{users.records.filter((row) => row.active).length}</span></> }, TABS[1]]} active={tab} onSelect={setTab} label="Usuarios y perfiles">
       {tab === 'users' && <section className="secondary-panel">
         <div className="secondary-panel-heading">
-          <div><h2>Usuarios</h2><p>Cuentas con acceso a la aplicación. Cada usuario tiene un perfil que define los módulos y acciones permitidos. Desactivar una cuenta cierra sus sesiones de inmediato.</p></div>
-          <span className="record-count">{users.records.length} usuarios</span>
+          <div><h2>Usuarios</h2><p>Gestiona las cuentas de acceso, el perfil y las asignaciones explícitas a una persona, towers, LoB y equipo.</p></div>
+          <span className="record-count">{users.records.filter((row) => row.active).length} activos</span>
         </div>
-        {canEdit && <div className="ops-toolbar"><span /><button type="button" className="button button-primary" onClick={() => setEditingUser({})}>+ Nuevo usuario</button></div>}
+        {canEdit && <div className="ops-toolbar"><span /><button type="button" className="button button-primary" disabled={profiles.loading || profiles.records.length === 0} onClick={() => setEditingUser({})}>+ Dar de alta un usuario</button></div>}
         <div className="table-wrap ops-table-wrap">
           {renderState(users, 'Todavía no hay usuarios.', <DataTable tableId="admin-users" className="data-table secondary-table" columns={userColumns} rows={users.records} actions={userActions} />)}
         </div>
       </section>}
       {tab === 'profiles' && <section className="secondary-panel">
         <div className="secondary-panel-heading">
-          <div><h2>Perfiles</h2><p>Conjuntos de permisos por módulo (Ver, Crear/Editar, Eliminar, Exportar). Los perfiles de sistema no se pueden eliminar y el perfil Administrador conserva siempre todos los permisos.</p></div>
+          <div><h2>Perfiles y permisos</h2><p>Los permisos y alcances se aplican en el servidor en la siguiente petición. Edita cualquier perfil desde su encabezado en la matriz.</p></div>
           <span className="record-count">{profiles.records.length} perfiles</span>
         </div>
+        <p className="permission-legend"><strong>L</strong> = Leer · <strong>E</strong> = Editar · <strong>B</strong> = Borrar · <strong>X</strong> = Exportar · <strong>—</strong> = Sin acceso</p>
+        {profiles.loading ? <p className="empty-state" role="status">Cargando…</p> : profiles.error ? <p className="form-error" role="alert">{profiles.error}</p> : <div className="table-wrap ops-table-wrap">
+          <table className="data-table permission-comparison-matrix">
+            <caption className="sr-only">Comparación de permisos por módulo y perfil</caption>
+            <thead><tr><th scope="col">Módulo</th>{profiles.records.map((profile) => <th key={profile.id} scope="col"><span>{profile.name}</span><button type="button" className="inline-link" onClick={() => setEditingProfile(profile)}>{canEdit && !profile.locked ? 'Editar' : 'Ver'}</button></th>)}</tr></thead>
+            <tbody>{PERMISSION_MODULES.map((module) => <tr key={module.id}><th scope="row">{module.label}</th>{profiles.records.map((profile) => {
+              const grants = PERMISSION_ACTIONS.filter((action) => isModuleAction(module.id, action) && profile.permissions?.[module.id]?.[action]);
+              const letters = grants.map((action) => ({ view: 'L', edit: 'E', delete: 'B', export: 'X' })[action]);
+              const scope = profile.scopes?.[module.id] || 'global';
+              return <td key={profile.id} className="permission-comparison-cell"><span>{letters.length ? letters.join(' ') : '—'}</span>{letters.length > 0 && scope !== 'global' && <small>{DATA_SCOPE_LABELS[scope] || scope}</small>}</td>;
+            })}</tr>)}</tbody>
+          </table>
+        </div>}
         {canEdit && <div className="ops-toolbar"><span /><button type="button" className="button button-primary" onClick={() => setEditingProfile({ permissions: noPermissions() })}>+ Nuevo perfil</button></div>}
         <div className="table-wrap ops-table-wrap">
           {renderState(profiles, 'Todavía no hay perfiles.', <DataTable tableId="admin-profiles" className="data-table secondary-table" columns={profileColumns} rows={profiles.records} actions={profileActions} />)}
         </div>
       </section>}
     </TabStrip>
-    {editingUser && <UserDialog user={editingUser} profiles={profiles.records} currentUser={currentUser} onClose={() => setEditingUser(null)}
+    {editingUser && <UserDialog user={editingUser} profiles={profiles.records} scopeOptions={scopeOptions} currentUser={currentUser} onClose={() => setEditingUser(null)}
       onSaved={async (message) => { setEditingUser(null); notice(message); await reload(); }} />}
     {resettingUser && <ResetPasswordDialog user={resettingUser} onClose={() => setResettingUser(null)}
       onSaved={async () => { const name = resettingUser.name; setResettingUser(null); notice(`Contraseña de ${name} restablecida. Deberá cambiarla al iniciar sesión.`); await reload(); }} />}
@@ -162,11 +230,12 @@ export default function UsersAdminPage({ currentUser }) {
   </>;
 }
 
-function UserDialog({ user, profiles, currentUser, onClose, onSaved }) {
+function UserDialog({ user, profiles, scopeOptions, currentUser, onClose, onSaved }) {
   const isNew = !user.id;
   const dialogRef = useModalDialog();
   const fieldErrors = useFieldErrors();
-  const [values, setValues] = useState({ name: user.name || '', email: user.email || '', profileId: user.profileId || '', password: '', active: user.active ?? true });
+  const [values, setValues] = useState({ name: user.name || '', email: user.email || '', profileId: user.profileId || '', password: '', active: user.active ?? true,
+    talentId: user.talentId || '', towerIds: user.scopeAssignments?.towerIds || [], lobIds: user.scopeAssignments?.lobIds || [], teamMemberIds: user.scopeAssignments?.teamMemberIds || [] });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const isSelf = user.id && user.id === currentUser?.id;
@@ -187,10 +256,12 @@ function UserDialog({ user, profiles, currentUser, onClose, onSaved }) {
     setSaving(true);
     try {
       if (isNew) {
-        await createAdminUser({ name: values.name.trim(), email: values.email.trim(), profileId: values.profileId, password: values.password });
+        await createAdminUser({ name: values.name.trim(), email: values.email.trim(), profileId: values.profileId, password: values.password,
+          talentId: values.talentId, towerIds: values.towerIds, lobIds: values.lobIds, teamMemberIds: values.teamMemberIds });
         await onSaved(`Se creó el usuario ${values.name.trim()}. Deberá cambiar la contraseña inicial al iniciar sesión.`);
       } else {
-        await updateAdminUser(user.id, { name: values.name.trim(), email: values.email.trim(), profileId: values.profileId });
+        await updateAdminUser(user.id, { name: values.name.trim(), email: values.email.trim(), profileId: values.profileId,
+          talentId: values.talentId, towerIds: values.towerIds, lobIds: values.lobIds, teamMemberIds: values.teamMemberIds });
         await onSaved('Usuario guardado correctamente.');
       }
     } catch (err) {
@@ -199,7 +270,7 @@ function UserDialog({ user, profiles, currentUser, onClose, onSaved }) {
       setSaving(false);
     }
   };
-  return <ResizableDialog kind="admin-user" ref={dialogRef} className="opportunity-dialog compact-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <ResizableDialog kind="admin-user" ref={dialogRef} className="opportunity-dialog compact-dialog admin-user-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <form onSubmit={submit} noValidate ref={fieldErrors.formRef}>
       <div className="dialog-heading"><div><span className="eyebrow">{EYEBROW}</span><h2>{isNew ? 'Nuevo usuario' : 'Editar usuario'}</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="form-grid">
@@ -212,6 +283,20 @@ function UserDialog({ user, profiles, currentUser, onClose, onSaved }) {
           </select>
           {isSelf && <span className="field-hint">No puedes quitarte el acceso a Usuarios y perfiles ni desactivar tu propia cuenta.</span>}
           {values.profileId === ADMIN_PROFILE_ID && currentUser?.profile?.id !== ADMIN_PROFILE_ID && <span className="field-hint">Solo un Administrador puede asignar el perfil Administrador.</span>}
+        </FormField>
+        <FormField form={fieldErrors} field="talentId" label="Persona vinculada" className="wide">
+          <select value={values.talentId} onChange={(event) => setValue('talentId', event.target.value)}><option value="">Sin vincular</option>{scopeOptions.talents.map((talent) => <option key={talent.id} value={talent.id}>{talent.name}</option>)}</select>
+          <span className="field-hint">La relación se asigna manualmente. No se buscan coincidencias automáticas por correo o nombre.</span>
+        </FormField>
+        <FormField form={fieldErrors} field="towerIds" label="Towers asignadas">
+          <select multiple value={values.towerIds} onChange={(event) => setValue('towerIds', Array.from(event.target.selectedOptions, (option) => option.value))}>{scopeOptions.towers.map((tower) => <option key={tower.id} value={tower.id}>{tower.name}{tower.status !== 'active' ? ' · Inactiva' : ''}</option>)}</select>
+        </FormField>
+        <FormField form={fieldErrors} field="lobIds" label="LoB asignadas">
+          <select multiple value={values.lobIds} onChange={(event) => setValue('lobIds', Array.from(event.target.selectedOptions, (option) => option.value))}>{scopeOptions.lobs.map((lob) => <option key={lob.id} value={lob.id}>{lob.name}{lob.status !== 'active' ? ' · Inactiva' : ''}</option>)}</select>
+        </FormField>
+        <FormField form={fieldErrors} field="teamMemberIds" label="Equipo asignado" className="wide">
+          <select multiple value={values.teamMemberIds} onChange={(event) => setValue('teamMemberIds', Array.from(event.target.selectedOptions, (option) => option.value))}>{scopeOptions.users.filter((item) => item.id !== user.id).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.email}{!item.active ? ' · Desactivado' : ''}</option>)}</select>
+          <span className="field-hint">Cada integrante puede pertenecer a un único equipo. La relación se guarda por identificador de cuenta.</span>
         </FormField>
         {isNew && <FormField form={fieldErrors} field="password" label="Contraseña inicial" required className="wide">
           <input type="password" value={values.password} autoComplete="new-password" onChange={(event) => setValue('password', event.target.value)} {...fieldErrors.fieldProps('password')} />
@@ -265,7 +350,7 @@ function ProfileDialog({ profile, readOnly, onClose, onSaved }) {
   const isNew = !profile.id;
   const dialogRef = useModalDialog();
   const fieldErrors = useFieldErrors();
-  const [values, setValues] = useState({ name: profile.name || '', description: profile.description || '', permissions: profile.permissions || noPermissions() });
+  const [values, setValues] = useState({ name: profile.name || '', description: profile.description || '', permissions: profile.permissions || noPermissions(), scopes: profile.scopes || {} });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const nameLocked = readOnly || Boolean(profile.isSystem);
@@ -276,7 +361,7 @@ function ProfileDialog({ profile, readOnly, onClose, onSaved }) {
     setError('');
     if (fieldErrors.show(values.name.trim() ? {} : { name: 'Este campo es obligatorio' })) return;
     setSaving(true);
-    const payload = { description: values.description.trim(), permissions: values.permissions, ...(profile.isSystem ? {} : { name: values.name.trim() }) };
+    const payload = { description: values.description.trim(), permissions: values.permissions, scopes: values.scopes, ...(profile.isSystem ? {} : { name: values.name.trim() }) };
     try {
       if (isNew) await createProfile(payload);
       else await updateProfile(profile.id, payload);
@@ -315,6 +400,15 @@ function ProfileDialog({ profile, readOnly, onClose, onSaved }) {
             </tr>)}</tbody>
           </table>
         </div>
+      </fieldset>
+      <fieldset className="permission-scope-fieldset" disabled={readOnly || profile.locked}>
+        <legend>Alcance de datos</legend>
+        <p className="field-hint">El servidor aplica estos alcances a listados, búsquedas, relaciones, calendario, informes y operaciones por identificador.</p>
+        <div className="table-wrap"><table className="data-table permission-scope-table"><thead><tr><th scope="col">Módulo</th><th scope="col">Alcance</th></tr></thead><tbody>
+          {PERMISSION_MODULES.map((module) => <tr key={module.id}><th scope="row">{module.label}</th><td><select value={values.scopes?.[module.id] || 'global'} onChange={(event) => setValues((current) => ({ ...current, scopes: { ...current.scopes, [module.id]: event.target.value } }))} aria-label={`Alcance de ${module.label}`}>
+            {DATA_SCOPES.map((scope) => <option key={scope} value={scope}>{scope === 'global' ? 'Global' : scope === 'towers' ? 'Sus towers y LoB asignadas' : scope === 'team' ? 'Su equipo' : 'Su propio registro'}</option>)}
+          </select></td></tr>)}
+        </tbody></table></div>
       </fieldset>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>{readOnly ? 'Cerrar' : 'Cancelar'}</button>{!readOnly && <button className="button button-primary" type="submit" disabled={saving}>{isNew ? 'Crear perfil' : 'Guardar cambios'}</button>}</div>

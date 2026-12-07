@@ -66,6 +66,34 @@ test('opportunity dates show the derived milestone date without a milestone-name
   assert.match(app, /<label className="form-field">Fecha próximo hito<input type="date" value=\{milestoneDate\} readOnly/);
 });
 
+test('initiative and opportunity dialogs show a controlled bar for their own ordered stages', () => {
+  const app = read('./App.jsx');
+  const css = read('./styles.css');
+  assert.match(app, /<StageProgress stages=\{stages\} selectedStage=\{form\.stage\} \/>/);
+  assert.match(app, /<StageProgress stages=\{initiativeStages\} selectedStage=\{form\.stage\} \/>/);
+  assert.match(app, /function StageProgress\(\{ stages: stageList, selectedStage \}\)/);
+  assert.match(app, /title=\{stage\.label\}/);
+  assert.match(app, /value=\{form\.stage\} onChange=\{\(event\) => update\('stage', event\.target\.value\)\}/);
+  assert.match(css, /\.stage-progress \{[^}]*height: 8px;[^}]*gap: 4px;[^}]*margin: 12px 0 16px/);
+  assert.match(css, /\.stage-progress-segment \{[^}]*border: 1px solid #000;[^}]*border-radius: 2px/);
+  assert.match(css, /\.stage-progress-segment\.previous \{ background: #BAE6FD; \}/);
+  assert.match(css, /\.stage-progress-segment\.selected \{ background: #2563EB; \}/);
+});
+
+test('CRM page headers keep actions and filtered counts together while filters stay in their own row', () => {
+  const app = read('./App.jsx');
+  const projects = read('./ProjectsPage.jsx');
+  const ui = read('./OperationsUi.jsx');
+  assert.match(ui, /export function PageHeader\(/);
+  assert.match(app, /<PageHeader title=\{title\} subtitle=\{subtitle\} countLabel=\{/);
+  assert.match(app, /VIEW_SWITCH_OPTIONS = \[\['kanban', 'Kanban'\], \['table', 'Tabla'\], \['list', 'Lista'\]\]/);
+  assert.match(app, /!tableOnly && <ViewSwitch/);
+  assert.match(app, /<div className="record-filters-toolbar">/);
+  assert.match(projects, /countLabel: `\$\{rows\.length\} \$\{rows\.length === 1 \? 'proyecto' : 'proyectos'\}`/);
+  assert.match(projects, /onCreate: access\.canEdit \? \(\) => actions\.setEditing\(\{\}\) : null/);
+  assert.match(projects, /showCount=\{false\} showCreate=\{false\}/);
+});
+
 test('entering Oportunidades collapses advanced filters without forcing them open during history restoration', () => {
   const app = read('./App.jsx');
   assert.match(app, /if \(target\.page === 'pipeline'\) setAdvancedFiltersOpen\(false\)/);

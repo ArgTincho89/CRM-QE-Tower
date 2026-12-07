@@ -36,10 +36,10 @@ export const NAV_GROUPS = [
   // "Usuarios y perfiles" is only listed for profiles with that permission (src/permissions.js).
   {
     id: 'account',
-    label: '',
+    label: 'Configuración',
     items: [
       { id: 'users', label: 'Usuarios y perfiles', icon: 'shield' },
-      { id: 'settings', label: 'Configuración', icon: 'settings' },
+      { id: 'settings', label: 'Cuenta y sesión', icon: 'settings' },
     ],
   },
 ];

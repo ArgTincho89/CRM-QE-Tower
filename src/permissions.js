@@ -16,22 +16,31 @@ export const PERMISSION_ACTION_LABELS = Object.freeze({
  * any other action is never granted. Inicio has no entry: it is always visible.
  */
 export const PERMISSION_MODULES = Object.freeze([
-  { id: 'opportunities', label: 'Oportunidades', actions: ['view', 'edit', 'delete'] },
-  { id: 'initiatives', label: 'Iniciativas (incluye Cross-selling)', actions: ['view', 'edit', 'delete'] },
-  { id: 'agreements', label: 'Acuerdos Marco', actions: ['view', 'edit', 'delete'] },
-  { id: 'projects', label: 'Proyectos (incluye Asignar NAQ)', actions: ['view', 'edit', 'delete'] },
-  { id: 'people', label: 'Personas', actions: ['view', 'edit', 'delete'] },
-  { id: 'performance', label: 'Evaluación de desempeño', actions: ['view', 'edit', 'delete'] },
+  { id: 'opportunities', label: 'Oportunidades', actions: ['view', 'edit', 'delete', 'export'] },
+  { id: 'initiatives', label: 'Iniciativas (incluye Cross-selling)', actions: ['view', 'edit', 'delete', 'export'] },
+  { id: 'agreements', label: 'Acuerdos Marco', actions: ['view', 'edit', 'delete', 'export'] },
+  { id: 'projects', label: 'Proyectos (incluye Asignar NAQ)', actions: ['view', 'edit', 'delete', 'export'] },
+  { id: 'people', label: 'Personas', actions: ['view', 'edit', 'delete', 'export'] },
+  { id: 'performance', label: 'Evaluación de desempeño', actions: ['view', 'edit', 'delete', 'export'] },
   { id: 'training', label: 'Formación', actions: ['view', 'edit', 'delete', 'export'] },
   { id: 'calendar', label: 'Calendario', actions: ['view'] },
   { id: 'reports', label: 'Informes', actions: ['view', 'export'] },
   { id: 'masterData', label: 'Datos Maestros', actions: ['view', 'edit', 'delete'] },
   { id: 'resources', label: 'Recursos', actions: ['view'] },
-  { id: 'users', label: 'Usuarios y perfiles', actions: ['view', 'edit', 'delete'] },
+  { id: 'users', label: 'Usuarios y perfiles', actions: ['view', 'edit', 'delete', 'export'] },
   { id: 'settings', label: 'Configuración', actions: ['view'] },
 ]);
 
 export const PERMISSION_MODULE_IDS = Object.freeze(PERMISSION_MODULES.map((module) => module.id));
+
+export const DATA_SCOPES = Object.freeze(['global', 'towers', 'team', 'own']);
+export const DATA_SCOPE_LABELS = Object.freeze({ global: 'Global', towers: 'sus towers', team: 'su equipo', own: 'propia' });
+
+/** Scope is independent from action grants so legacy permission objects remain compatible. */
+export function normalizeScopes(raw) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return Object.fromEntries(PERMISSION_MODULES.map(({ id }) => [id, DATA_SCOPES.includes(source[id]) ? source[id] : 'global']));
+}
 
 const MODULES_BY_ID = new Map(PERMISSION_MODULES.map((module) => [module.id, module]));
 
@@ -79,10 +88,14 @@ export function fullPermissions() {
   return result;
 }
 
-/** What members could do before profiles existed: everything except administering users. */
+/** Documented Miembro baseline: commercial/project reads, own people/training records, no exports. */
 export function memberPermissions() {
-  const result = fullPermissions();
-  result[USERS_MODULE] = Object.fromEntries(moduleActions(USERS_MODULE).map((action) => [action, false]));
+  const result = noPermissions();
+  for (const module of PERMISSION_MODULES) {
+    if (module.id !== USERS_MODULE) result[module.id].view = true;
+  }
+  result.training.edit = true;
+  result.settings.view = true;
   return result;
 }
 

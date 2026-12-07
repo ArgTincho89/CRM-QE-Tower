@@ -21,7 +21,7 @@ test('own password change requires the current password, a different new one and
 
 test('the app shell applies profile permissions to menu, pages and the forced password change', () => {
   const app = read('./App.jsx');
-  assert.match(app, /<PermissionsProvider permissions=\{permissions\}>/);
+  assert.match(app, /<PermissionsProvider permissions=\{permissions\} scopes=\{user\.scopes\} limited=\{user\.limited\}>/);
   assert.match(app, /filterNavGroups\(NAV_GROUPS, permissions\)/);
   assert.match(app, /!pageAllowed \? <UnauthorizedPage/);
   assert.match(app, /<h2>Acceso no autorizado<\/h2>/);
@@ -48,5 +48,22 @@ test('"Usuarios y perfiles" reuses the shared table actions and protects the Adm
   assert.match(page, /disabled=\{readOnly \|\| profile\.locked\}/);
   assert.match(page, /isModuleAction\(module\.id, action\)/);
   assert.match(page, /togglePermission\(/);
-  for (const label of ['+ Nuevo usuario', '+ Nuevo perfil', 'Restablecer contraseña', 'Último acceso']) assert.ok(page.includes(label), label);
+  assert.match(page, /can\('users', 'export'\)/);
+  assert.match(page, /anonymizeAdminUser\(user\.id\)/);
+  assert.match(page, /window\.confirm\(`¿Anonimizar definitivamente/);
+  assert.doesNotMatch(page, /<button[^>]*disabled[^>]*>Anonimizar/);
+  for (const label of ['+ Dar de alta un usuario', '+ Nuevo perfil', 'Restablecer contraseña', 'Último acceso', 'Exportar datos', 'Limitar', 'Anonimizar', 'Perfiles y permisos']) assert.ok(page.includes(label), label);
+  assert.match(page, /scopeOptions\.talents\.map/);
+  assert.match(page, /permission-comparison-matrix/);
+});
+
+test('Talent rows expose the authorized inline anonymization action with explicit destructive confirmation', () => {
+  const people = read('./PeoplePage.jsx');
+  const operations = read('./OperationsUi.jsx');
+  assert.match(people, /isAdministrator && can\('users', 'delete'\)/);
+  assert.match(people, /anonymizeAdminTalent\(row\.id\)/);
+  assert.match(people, /window\.confirm\(`¿Anonimizar definitivamente a \$\{row\.name\}/);
+  assert.match(people, /onAnonymize=\{anonymize\}/);
+  assert.match(operations, /aria-label=\{`Anonimizar \$\{row\.name \|\| row\.id\}`\}/);
+  assert.doesNotMatch(operations, /disabled[^>]*Anonimizar/);
 });

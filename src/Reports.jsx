@@ -179,8 +179,11 @@ export class ReportErrorBoundary extends Component {
 export default function ReportsPage({ opportunities, initiatives, agreements, towers, clients = [], services = [], currentYear, analyticsNavigation = null, onTabChange, onNavigate, onUnauthorized }) {
   const [storedTab, setTab] = useState(() => loadReportTab());
   // Category tabs need the view permission of the module they summarise; the summary tabs only "Informes".
-  const { permissions } = usePermissions();
-  const visibleTabs = permissions ? filterTabsByModule(REPORT_TABS, permissions, REPORT_TAB_MODULES) : REPORT_TABS;
+  const { permissions, scopes } = usePermissions();
+  const allowedByModules = permissions ? filterTabsByModule(REPORT_TABS, permissions, REPORT_TAB_MODULES) : REPORT_TABS;
+  const visibleTabs = scopes?.reports === 'own'
+    ? allowedByModules.filter((item) => item.id !== 'people' && item.id !== 'training')
+    : allowedByModules;
   const tab = visibleTabs.some((item) => item.id === storedTab) ? storedTab : visibleTabs[0]?.id || 'summary';
   const pageRef = useRef(null);
   const notify = useNotice();

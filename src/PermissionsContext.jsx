@@ -8,10 +8,12 @@ import { hasPermission } from './permissions.js';
  * allowed, so components rendered in isolation keep working; the server always enforces.
  */
 const PermissionsContext = createContext(null);
+const ScopesContext = createContext(null);
 const ModuleContext = createContext(null);
+const LimitedContext = createContext(false);
 
-export function PermissionsProvider({ permissions, children }) {
-  return <PermissionsContext.Provider value={permissions || null}>{children}</PermissionsContext.Provider>;
+export function PermissionsProvider({ permissions, scopes = null, limited = false, children }) {
+  return <LimitedContext.Provider value={limited}><ScopesContext.Provider value={scopes}><PermissionsContext.Provider value={permissions || null}>{children}</PermissionsContext.Provider></ScopesContext.Provider></LimitedContext.Provider>;
 }
 
 /** Declares the permission module of everything rendered inside. */
@@ -22,19 +24,23 @@ export function ModuleScope({ module, children }) {
 /** `can(moduleId, action)` for the signed-in user. */
 export function usePermissions() {
   const permissions = useContext(PermissionsContext);
+  const scopes = useContext(ScopesContext);
+  const limited = useContext(LimitedContext);
   return useMemo(() => ({
     permissions,
-    can: (moduleId, action = 'view') => (permissions === null ? true : hasPermission(permissions, moduleId, action)),
-  }), [permissions]);
+    scopes,
+    can: (moduleId, action = 'view') => (!limited || action === 'view') && (permissions === null ? true : hasPermission(permissions, moduleId, action)),
+  }), [permissions, scopes, limited]);
 }
 
 /** View/edit/delete/export flags of `moduleOverride`, or of the enclosing ModuleScope. */
 export function useModuleAccess(moduleOverride = null) {
   const permissions = useContext(PermissionsContext);
+  const limited = useContext(LimitedContext);
   const scoped = useContext(ModuleContext);
   const module = moduleOverride || scoped;
   return useMemo(() => {
-    const can = (action) => permissions === null || !module ? true : hasPermission(permissions, module, action);
+    const can = (action) => (!limited || action === 'view') && (permissions === null || !module ? true : hasPermission(permissions, module, action));
     return { module, canView: can('view'), canEdit: can('edit'), canDelete: can('delete'), canExport: can('export') };
-  }, [permissions, module]);
+  }, [permissions, module, limited]);
 }

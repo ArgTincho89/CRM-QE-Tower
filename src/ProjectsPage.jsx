@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { listAllMilestones, listOperationRecords } from './api.js';
 import { PROJECT_TABS } from './navigation.js';
 import {
@@ -8,12 +8,13 @@ import {
 import { loadProjectTab, saveProjectTab } from './preferences.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList } from './WorkspaceLinks.jsx';
-import { DetailsDialog, NextActionDate, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
+import { DetailsDialog, NextActionDate, PageHeader, RecordDialog, RecordPanel, TabStrip, formatDateTime, useCollection, useRecordActions } from './OperationsUi.jsx';
 import RecordActions from './RecordActions.jsx';
 import RecordComments from './RecordComments.jsx';
 import { deriveNextMilestone } from './recordActions.js';
 import { buildServiceOptions } from './serviceYears.js';
 import { formatAmountInput, formatOptionalCurrency } from './money.js';
+import { useModuleAccess } from './PermissionsContext.jsx';
 
 const EYEBROW = 'PROYECTOS';
 
@@ -35,18 +36,23 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ clients = [], towers = [], services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
+export default function ProjectsPage({ title, subtitle, clients = [], towers = [], services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
   const [tab, setTab] = useState(() => loadProjectTab());
-  const selectTab = (id) => { setTab(id); saveProjectTab(id); onTabChange?.(id); };
+  const [panelMeta, setPanelMeta] = useState({ countLabel: '0 aplicaciones', createLabel: 'Nueva aplicación', onCreate: null });
+  const onPanelMeta = useCallback((meta) => setPanelMeta(meta), []);
+  const selectTab = (id) => { setTab(id); setPanelMeta({ countLabel: id === 'naqPortfolio' ? '0 aplicaciones' : '0 proyectos', createLabel: id === 'naqPortfolio' ? 'Nueva aplicación' : 'Nuevo proyecto', onCreate: null }); saveProjectTab(id); onTabChange?.(id); };
   useEffect(() => {
     if (!projectNavigation?.tab) return;
     setTab(projectNavigation.tab);
     saveProjectTab(projectNavigation.tab);
   }, [projectNavigation]);
-  return <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
-    {tab === 'naqPortfolio' && <NaqPortfolioPanel clients={clients} services={services} currentServiceYear={currentServiceYear} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-    {tab === 'deliveryProjects' && <DeliveryProjectsPanel clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={currentServiceYear} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-  </TabStrip>;
+  return <>
+    <PageHeader title={title} subtitle={subtitle} countLabel={panelMeta.countLabel} actions={panelMeta.onCreate && <button type="button" className="button button-primary" onClick={panelMeta.onCreate}>+ {panelMeta.createLabel}</button>} />
+    <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
+      {tab === 'naqPortfolio' && <NaqPortfolioPanel onHeaderMeta={onPanelMeta} clients={clients} services={services} currentServiceYear={currentServiceYear} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+      {tab === 'deliveryProjects' && <DeliveryProjectsPanel onHeaderMeta={onPanelMeta} clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={currentServiceYear} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+    </TabStrip>
+  </>;
 }
 
 /** Client names offered by the NAQ dialog: active clients plus the stored value (even if it is not a client). */
@@ -54,7 +60,8 @@ function clientNameOptions(clients, current) {
   return mergeOptions(clients.filter((client) => client.active !== false).map((client) => client.name), [current]);
 }
 
-function NaqPortfolioPanel({ clients, services = [], currentServiceYear, reportFilter = null, onNotice, onUnauthorized }) {
+function NaqPortfolioPanel({ onHeaderMeta, clients, services = [], currentServiceYear, reportFilter = null, onNotice, onUnauthorized }) {
+  const access = useModuleAccess();
   const collection = useCollection(() => listOperationRecords('projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -66,6 +73,7 @@ function NaqPortfolioPanel({ clients, services = [], currentServiceYear, reportF
     .filter((row) => !reportFilter?.projectType || (reportFilter.projectType === 'none' ? !row.projectType : row.projectType === reportFilter.projectType))
     .filter((row) => !reportFilter?.naq || (reportFilter.naq === 'none' ? !row.naq : row.naq === reportFilter.naq))
     .filter((row) => !reportFilter?.deliveryTarget || (reportFilter.deliveryTarget === 'none' ? !row.deliveryTarget : row.deliveryTarget === reportFilter.deliveryTarget));
+  useEffect(() => onHeaderMeta({ countLabel: `${rows.length} ${rows.length === 1 ? 'aplicación' : 'aplicaciones'}`, createLabel: 'Nueva aplicación', onCreate: access.canEdit ? () => actions.setEditing({}) : null }), [rows.length, onHeaderMeta, actions.setEditing, access.canEdit]);
   // The QA owner is a person: talents plus any name already stored.
   const ownerOptions = mergeOptions(talents.records.map((talent) => talent.name), records.map((record) => record.qaOwner));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
@@ -88,7 +96,7 @@ function NaqPortfolioPanel({ clients, services = [], currentServiceYear, reportF
         textColumn('attachments', 'Adjuntos'),
       ]}
       rows={rows} totalCount={records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar en el portfolio NAQ"
-      createLabel="Nuevo NAQ" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      createLabel="Nueva aplicación" onCreate={() => actions.setEditing({})} showCount={false} showCreate={false} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
       onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar NAQ de ${row.applicationName}`}
       emptyMessage="Todavía no hay aplicaciones en el portfolio." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar NAQ' : 'Nuevo NAQ'}
@@ -144,7 +152,8 @@ const masterOptions = (records, selected) => records
   .filter((item) => item.active !== false || item.id === selected)
   .map((item) => ({ value: item.id, label: item.name }));
 
-function DeliveryProjectsPanel({ clients, towers, services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
+function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
+  const access = useModuleAccess();
   const collection = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
   const [query, setQuery] = useState('');
@@ -170,6 +179,7 @@ function DeliveryProjectsPanel({ clients, towers, services = [], opportunities =
   }, [reportFilter?.recordId, collection.loading, records]);
   const rows = filterRecords(records, query, ['name', 'clientName', 'towerName', 'talentName', 'deliveryType', 'status', 'opportunityNumber', 'opportunityTitle', 'description', (row) => (row.links || []).map((link) => link.title)])
     .filter((row) => !reportFilter?.status || (reportFilter.status === 'open' ? row.status !== 'Cerrado' : reportFilter.status === 'none' ? !row.status : row.status === reportFilter.status));
+  useEffect(() => onHeaderMeta({ countLabel: `${rows.length} ${rows.length === 1 ? 'proyecto' : 'proyectos'}`, createLabel: 'Nuevo proyecto', onCreate: access.canEdit ? () => actions.setEditing({}) : null }), [rows.length, onHeaderMeta, actions.setEditing, access.canEdit]);
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
   const projectOpportunityLabel = (row) => deliveryProjectOpportunityLabel({ id: row.opportunityId, number: row.opportunityNumber, title: row.opportunityTitle });
@@ -196,7 +206,7 @@ function DeliveryProjectsPanel({ clients, towers, services = [], opportunities =
         { id: 'description', label: 'Descripción', value: (row) => row.description, cellClassName: 'cell-truncate-wrap', render: (row) => (row.description ? <span className="cell-truncate" title={row.description}>{row.description}</span> : '—') },
       ]}
       rows={rows} totalCount={records.length} query={query} onQueryChange={setQuery} searchLabel="Buscar proyectos"
-      createLabel="Nuevo proyecto" onCreate={() => actions.setEditing({})} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
+      createLabel="Nuevo proyecto" onCreate={() => actions.setEditing({})} showCount={false} showCreate={false} onEdit={actions.setEditing} onDelete={actions.remove} onDetails={setDetail}
       onRowClick={actions.setEditing} rowAriaLabel={(row) => `Editar ${row.name}`}
       emptyMessage="Todavía no hay proyectos." loading={collection.loading} error={collection.error} onRetry={collection.reload} />
     {editing && <RecordDialog eyebrow={EYEBROW} title={editing.id ? 'Editar proyecto' : 'Nuevo proyecto'}
