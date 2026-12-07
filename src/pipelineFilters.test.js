@@ -62,6 +62,7 @@ describe('pipeline advanced filters', () => {
     assert.deepEqual(ids({ opportunityType: 'staffing' }), ['OP-0002']);
     assert.deepEqual(ids({ opportunityType: 'offer' }), []);
     assert.deepEqual(ids({ opportunityType: MISSING_OPPORTUNITY_TYPE_FILTER }), ['OP-0003']);
+    assert.deepEqual(filterPipelineCards([...records, { id: 'legacy-type', opportunityType: 'retired-type' }], { ...createDefaultAdvancedFilters(), opportunityType: MISSING_OPPORTUNITY_TYPE_FILTER }).map((item) => item.id), ['OP-0003', 'legacy-type']);
   });
 
   test('delivery filter is shared by cards and KPI collections and excludes missing types', () => {

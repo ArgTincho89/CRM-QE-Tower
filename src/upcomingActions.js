@@ -1,15 +1,11 @@
-// Pure helpers for the "Próximas acciones" list on Inicio. The events come from
-// `buildCalendarEvents`, so every visibility rule of the Calendario (archived records, completed
-// initiatives, closed opportunities, inactive agreements, closed projects, and a record's next
-// action date replaced by an action on the same day) applies here unchanged.
+// Pure helpers for the "Próximos vencimientos" panel. Calendar events preserve the same strict
+// dates, lifecycle rules and module-visible owners as the full calendar.
 import { addDays, buildCalendarEvents, daysBetween, parseIsoDate, toLocalIsoDate } from './calendar.js';
+import { PLAN_STATUS_DEFAULTS } from './people.js';
 import { expiryCountdown } from './expiry.js';
 
-/** Days after today that the list covers; overdue actions always show. */
-export const UPCOMING_ACTIONS_HORIZON_DAYS = 14;
-
-/** Rows the list shows before pointing to the Calendario. */
-export const UPCOMING_ACTIONS_LIMIT = 10;
+/** Number of calendar days after today in the inclusive due-date window. */
+export const UPCOMING_ACTIONS_HORIZON_DAYS = 10;
 
 /** Record types of the list, with their badge label and `status-pill` tone. */
 export const UPCOMING_ACTION_RECORD_TYPES = Object.freeze({
@@ -17,24 +13,25 @@ export const UPCOMING_ACTION_RECORD_TYPES = Object.freeze({
   opportunity: { label: 'Oportunidad', tone: 'violet' },
   agreement: { label: 'Acuerdo Marco', tone: 'amber' },
   delivery_project: { label: 'Proyecto', tone: 'orange' },
+  assignment: { label: 'Asignación', tone: 'rose' },
+  certification: { label: 'Certificación', tone: 'indigo' },
+  training_plan: { label: 'Plan de formación', tone: 'blue' },
 });
 
-/** Record type ('initiative', 'opportunity', 'agreement', 'delivery_project') of a calendar event. */
+/** Record type of a calendar event, normalized to the upcoming panel's labels. */
 function eventRecordType(event) {
   if (event.type === 'action') return event.entityType;
   return event.type === 'project' ? 'delivery_project' : event.type;
 }
 
 /**
- * True for the calendar events that are actions: a record's "Fecha próxima acción" and the dated
- * actions of "Notas y acciones". Milestones, agreement end dates ("Fin de vigencia"), assignment
- * ends and certification renewals are dates, not actions, so they stay in the Calendario only.
+ * True for the supported date-bearing commitments rendered on Inicio. Completed calendar events
+ * and actions owned by unsupported modules are omitted.
  */
 export function isUpcomingActionEvent(event) {
-  if (!event || event.completed || event.isMilestone) return false;
+  if (!event || event.completed) return false;
   if (event.type === 'action') return Boolean(UPCOMING_ACTION_RECORD_TYPES[event.entityType]);
-  if (event.type === 'project') return event.key === `project:${event.recordId}:action`;
-  return ['initiative', 'opportunity', 'agreement'].includes(event.type) && event.key === `${event.type}:${event.recordId}`;
+  return ['initiative', 'opportunity', 'agreement', 'project', 'assignment', 'certification', 'training_plan'].includes(event.type);
 }
 
 /** 'overdue', 'today' or 'upcoming' for a signed day distance from today. */
@@ -57,9 +54,9 @@ export function formatActionDate(iso) {
   return parts ? `${parts.day}/${parts.month + 1}/${parts.year}` : '';
 }
 
-/** "1 acción" / "N acciones". */
+/** "1 vencimiento" / "N vencimientos". */
 export function actionCountLabel(count) {
-  return `${count} ${count === 1 ? 'acción' : 'acciones'}`;
+  return `${count} ${count === 1 ? 'vencimiento' : 'vencimientos'}`;
 }
 
 const nameById = (list, id) => (id ? (list || []).find((item) => item?.id === id)?.name || '' : '');
@@ -76,11 +73,10 @@ function recordContext(recordType, record, { clients, people }) {
 }
 
 /**
- * Pending actions for Inicio: every overdue action plus the ones due in the next `horizonDays`,
- * ordered by date (so overdue first, then today, then upcoming) and cut to `limit` rows.
- * Returns `{ items, total }`, where `total` counts every action inside the horizon.
+ * Due commitments for Inicio, from today through `horizonDays` inclusive, ordered by date with no
+ * row cap. Past-due items belong to the Alerts panel instead of this window.
  */
-export function buildUpcomingActions({ initiatives = [], opportunities = [], agreements = [], deliveryProjects = [], actions = [], clients = [], people = [] } = {}, today = new Date(), { horizonDays = UPCOMING_ACTIONS_HORIZON_DAYS, limit = UPCOMING_ACTIONS_LIMIT } = {}) {
+export function buildUpcomingActions({ initiatives = [], opportunities = [], agreements = [], deliveryProjects = [], assignments = [], actions = [], milestones = [], certifications = [], trainingPlans = [], clients = [], people = [] } = {}, today = new Date(), { horizonDays = UPCOMING_ACTIONS_HORIZON_DAYS } = {}) {
   const todayIso = toLocalIsoDate(today);
   const lastDay = addDays(todayIso, horizonDays);
   const records = new Map();
@@ -89,16 +85,36 @@ export function buildUpcomingActions({ initiatives = [], opportunities = [], agr
   register('opportunity', opportunities);
   register('agreement', agreements);
   register('delivery_project', deliveryProjects);
+  register('assignment', assignments);
+  register('certification', certifications);
 
-  // Completed actions are excluded at the source; milestones are not passed in at all.
-  const events = buildCalendarEvents({ initiatives, opportunities, agreements, deliveryProjects, actions }, today, false);
+  const events = buildCalendarEvents({ initiatives, opportunities, agreements, deliveryProjects, assignments, actions, milestones, certifications }, today, false);
+  for (const project of deliveryProjects || []) {
+    if (!project?.endDate || !['Planificado', 'En curso', 'En pausa'].includes(project.status)) continue;
+    if (parseIsoDate(project.endDate)) events.push({ key: `project:${project.id}:end`, type: 'project', entityType: 'delivery_project', recordId: project.id, title: `Fin de proyecto: ${project.name || project.id}`, label: `Fin de proyecto: ${project.name || project.id}`, description: `Proyecto ${project.name || project.id}: fecha fin`, date: project.endDate, completed: false });
+  }
+  for (const plan of trainingPlans || []) {
+    if (!plan || ![PLAN_STATUS_DEFAULTS[0], PLAN_STATUS_DEFAULTS[1]].includes(plan.status)) continue;
+    for (const [field, label] of [['plannedEndDate', 'Fin previsto'], ['expiryDate', 'Caducidad']]) {
+      const date = String(plan[field] ?? '').trim();
+      if (parseIsoDate(date)) events.push({ key: `training-plan:${plan.id}:${field}`, type: 'training_plan', entityType: 'training_plan', recordId: plan.id, title: `${label}: ${plan.courseLabel || plan.courseName || plan.task || 'Plan de formación'}`, label: `${label}: ${plan.courseLabel || plan.courseName || plan.task || 'Plan de formación'}`, description: `${plan.talentName || 'Talento'} · ${plan.courseLabel || plan.courseName || plan.task || 'Plan de formación'}: ${label.toLowerCase()}`, date, completed: false });
+    }
+  }
   const rows = events
-    .filter((event) => isUpcomingActionEvent(event) && event.date <= lastDay)
+    .filter((event) => isUpcomingActionEvent(event) && event.date >= todayIso && event.date <= lastDay)
     .map((event) => {
       const recordType = eventRecordType(event);
-      const record = records.get(`${recordType}:${event.recordId}`);
+      const record = records.get(`${recordType}:${event.recordId}`) || (recordType === 'delivery_project' ? deliveryProjects.find((item) => item.id === event.recordId) : null) || (recordType === 'training_plan' ? trainingPlans.find((item) => item.id === event.recordId) : null);
       const days = daysBetween(todayIso, event.date);
-      const actionText = event.type === 'action' ? String(event.title ?? '').trim() : String(record?.nextAction ?? '').trim();
+      const isNextActionEvent = event.type === 'project'
+        ? event.key === `project:${event.recordId}:action`
+        : ['initiative', 'opportunity', 'agreement'].includes(event.type) && event.key === `${event.type}:${event.recordId}`;
+      const actionText = event.type === 'action' ? String(event.title ?? '').trim()
+        : event.isMilestone ? `Hito: ${event.title || 'Sin descripción'}`
+          : isNextActionEvent ? String(record?.nextAction || event.description || event.label || event.title || '').trim()
+            : event.key?.endsWith(':end') || event.type === 'training_plan' ? String(event.title ?? '').trim()
+              : event.type === 'assignment' ? String(event.label ?? '').trim()
+                : event.type === 'certification' ? `Renovación: ${event.title || ''}` : '';
       return {
         key: event.key,
         date: event.date,
@@ -111,12 +127,12 @@ export function buildUpcomingActions({ initiatives = [], opportunities = [], agr
         recordTypeLabel: UPCOMING_ACTION_RECORD_TYPES[recordType].label,
         recordTypeTone: UPCOMING_ACTION_RECORD_TYPES[recordType].tone,
         recordId: event.recordId,
-        recordName: record?.title || record?.name || event.recordId,
+        recordName: record?.title || record?.name || record?.courseLabel || record?.courseName || event.recordId,
         actionText,
         ...recordContext(recordType, record, { clients, people }),
         event,
       };
-    });
-  // `buildCalendarEvents` already sorts by date, so the order is stable within a day.
-  return { items: rows.slice(0, Math.max(0, limit)), total: rows.length };
+  });
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
+  return { items: rows, total: rows.length };
 }

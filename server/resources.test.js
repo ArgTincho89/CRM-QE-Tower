@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
-import { resolveResourcePath } from './resources.js';
+import { RESOURCE_UPLOAD_MAX_BYTES, resolveResourcePath } from './resources.js';
 import { startTestServer } from './testing.js';
 
 /** Sends a request with a raw path so URL normalization cannot hide a traversal attempt. */
@@ -53,12 +54,16 @@ describe('GET /resources/*', () => {
   /** @type {Awaited<ReturnType<typeof startTestServer>>} */
   let app;
   let session;
+  let memberSession;
 
   before(async () => {
     app = await startTestServer();
     const registered = await app.register({ email: 'docs@example.com', name: 'Docs Reader', password: 'password123' });
     assert.equal(registered.status, 201);
     session = registered.cookie;
+    const member = await app.register({ email: 'member-docs@example.com', name: 'Docs Member' });
+    assert.equal(member.status, 201);
+    memberSession = member.cookie;
   });
 
   after(async () => {
@@ -145,5 +150,60 @@ describe('GET /resources/*', () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'image/png');
     assert.equal(await response.text(), '');
+  });
+
+  test('an Administrator upload is stored durably and downloaded privately with a safe filename', async () => {
+    const bytes = Buffer.from('%PDF-1.7 internal content');
+    const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Informe interno.pdf') }, body: bytes,
+    });
+    assert.equal(response.status, 201);
+    const { document } = await response.json();
+    assert.match(document.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    assert.equal(document.fileName, 'Informe interno.pdf');
+    assert.equal('storagePath' in document, false);
+    assert.deepEqual(await readFile(path.join(app.config.resourcesDir, 'uploads', `${document.id}.pdf`)), bytes);
+
+    const listed = await fetch(`${app.baseUrl}/api/resources`, { headers: { cookie: session } });
+    const catalog = await listed.json();
+    assert.ok(catalog.documents.some((item) => item.id === document.id));
+    assert.equal('storagePath' in catalog.documents.find((item) => item.id === document.id), false);
+
+    const downloaded = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get('content-type'), 'application/pdf');
+    assert.match(downloaded.headers.get('content-disposition'), /attachment;.*filename\*=UTF-8''Informe%20interno\.pdf/);
+    assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(downloaded.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/files/${document.id}`)).status, 401);
+  });
+
+  test('resource writes reject non-Administrators and unsafe external URLs', async () => {
+    const memberWrite = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: memberSession, 'content-type': 'application/octet-stream', 'x-resource-name': 'member.pdf' }, body: Buffer.from('not stored'),
+    });
+    assert.equal(memberWrite.status, 403);
+    const unsafeLink = await app.json('POST', '/api/resources/links', { cookie: session, body: { title: 'Unsafe', url: 'javascript:alert(1)' } });
+    assert.equal(unsafeLink.status, 400);
+    const privateProtocol = await app.json('POST', '/api/resources/links', { cookie: session, body: { title: 'Unsafe', url: 'file:///etc/passwd' } });
+    assert.equal(privateProtocol.status, 400);
+    const safeLink = await app.json('POST', '/api/resources/links', { cookie: session, body: { title: 'Guide', url: 'https://example.test/guide' } });
+    assert.equal(safeLink.status, 201);
+    const removed = await app.json('DELETE', `/api/resources/links/${safeLink.body.link.id}`, { cookie: session });
+    assert.equal(removed.status, 204);
+  });
+
+  test('resource uploads reject path-like names, unsupported types and files above the size limit', async () => {
+    for (const [name, expectedStatus] of [['../escape.pdf', 400], ['active.html', 400], ['mismatched.pdf', 400]]) {
+      const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(name) }, body: Buffer.from('payload'),
+      });
+      assert.equal(response.status, expectedStatus);
+    }
+    const tooLarge = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'large.pdf' }, body: Buffer.alloc(RESOURCE_UPLOAD_MAX_BYTES + 1),
+    });
+    assert.equal(tooLarge.status, 413);
   });
 });

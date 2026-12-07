@@ -11,14 +11,16 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, rawBody, headers = {} } = {}) {
   const init = {
     method,
     credentials: 'same-origin',
-    headers: {},
+    headers: { ...headers },
   };
 
-  if (body !== undefined) {
+  if (rawBody !== undefined) {
+    init.body = rawBody;
+  } else if (body !== undefined) {
     init.headers['content-type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
@@ -156,6 +158,14 @@ export const listUsers = () => request('/users');
 export const listNotifications = () => request('/notifications');
 export const markNotificationRead = (id) => request(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' });
 export const markAllNotificationsRead = () => request('/notifications/read-all', { method: 'POST' });
+export const listResources = () => request('/resources');
+export const uploadResourceDocument = (file) => request('/resources/documents', {
+  method: 'POST', rawBody: file,
+  headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name) },
+});
+export const createResourceLink = (body) => request('/resources/links', { method: 'POST', body });
+export const deleteResourceDocument = (id) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const deleteResourceLink = (id) => request(`/resources/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
 // "Informes": per-month aggregates of a year, stored monthly snapshots and the live current month.
 export const getMonthlyAggregates = (year) => request(`/reports/monthly?year=${encodeURIComponent(year)}`);
 export const listMonthlySnapshots = () => request('/reports/monthly-snapshots');

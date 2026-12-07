@@ -17,3 +17,17 @@ export function navigateFromKpi(onNavigate, id) {
   const { page, ...options } = kpiNavigationTarget(id);
   onNavigate(page, options);
 }
+
+/** Filters that make an opportunity-type breakdown row reproduce its KPI slice in the list. */
+export function opportunityBreakdownNavigationFilters(typeId, year, deliveryType = 'all') {
+  const filters = { opportunityType: typeId === 'none' ? 'none' : String(typeId || ''), deliveryType, outcome: 'open' };
+  if (Number.isInteger(year)) {
+    filters.createdFrom = `${year}-01-01`;
+    filters.createdTo = `${year}-12-31`;
+  }
+  return filters;
+}
+
+export function navigateFromOpportunityBreakdown(onNavigate, typeId, year, deliveryType = 'all') {
+  onNavigate('pipeline', { filters: opportunityBreakdownNavigationFilters(typeId, year, deliveryType) });
+}

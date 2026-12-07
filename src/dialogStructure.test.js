@@ -60,10 +60,27 @@ test('record panels keep a details action when row clicks open the edit dialog',
   assert.match(ui, /onClick=\{\(\) => onDetails\(row\)\}>Detalles<\/button>/);
 });
 
-test('opportunity dates show the derived milestone date without a milestone-name field', () => {
+test('opportunity milestone date picker persists the selected milestone rather than a duplicate date', () => {
   const app = read('./App.jsx');
   assert.doesNotMatch(app, /<label className="form-field">Próximo hito/);
-  assert.match(app, /<label className="form-field">Fecha próximo hito<input type="date" value=\{milestoneDate\} readOnly/);
+  assert.match(app, /Fecha próximo hito<input type="date" value=\{milestoneDate\} onChange=\{\(event\) => void changeMilestoneDate\(event\.target\.value\)\}/);
+  assert.match(app, /updateMilestone\(selectedMilestone\.id, \{ dueDate: date \}\)/);
+  assert.match(app, /Añade un hito en «Notas y acciones» para definir esta fecha/);
+});
+
+test('cross-selling table reuses the initiative stage progress indicator', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /id: 'stage', label: 'Etapa'[\s\S]*?render: \(item\) => <StageProgress stages=\{initiativeStages\} selectedStage=\{item\.stage\} \/>/);
+});
+
+test('Resources exposes separate admin-only upload and external URL management controls', () => {
+  const app = read('./App.jsx');
+  assert.match(app, /function ResourcesPage\(\{ onNavigate, user \}\)/);
+  assert.match(app, /user\?\.profile\?\.id === ADMIN_PROFILE_ID/);
+  assert.match(app, /uploadResourceDocument\(file\)/);
+  assert.match(app, /createResourceLink\(\{ title: linkTitle, url: linkUrl \}\)/);
+  assert.match(app, /Documentos internos/);
+  assert.match(app, /Enlaces externos/);
 });
 
 test('initiative and opportunity dialogs show a controlled bar for their own ordered stages', () => {
@@ -238,8 +255,15 @@ test('Datos Maestros › Clientes shows a sortable "Vínculos" column', () => {
   assert.match(app, /\{ id: 'clientLinks', label: 'Vínculos', type: 'number'/);
 });
 
-test('Recursos renders one card per resource section', () => {
+test('Recursos separates static resource types from admin-managed documents and links', () => {
   const app = read('./App.jsx');
-  assert.match(app, /RESOURCE_SECTIONS\.map\(\(section\) => <section key=\{section\.id\} className="resource-list-card"/);
+  assert.match(app, /const documents = RESOURCE_SECTIONS\.find\(\(section\) => section\.id === 'documents'\)\?\.items \|\| \[\];/);
+  assert.match(app, /const externalLinks = RESOURCE_SECTIONS\.find\(\(section\) => section\.id === 'external'\)\?\.items \|\| \[\];/);
+  assert.match(app, /\{documents\.map\(\(item\) => <li key=\{item\.id\}><button type="button" className="resource-list-item" onClick=\{\(\) => onNavigate\(item\.id\)\}/);
+  assert.match(app, /\{externalLinks\.map\(\(item\) => <li key=\{item\.id\}><a className="resource-list-item" href=\{item\.href\} target="_blank" rel="noopener noreferrer"/);
+  assert.match(app, /\{resources\.documents\.map\(/);
+  assert.match(app, /\{resources\.links\.map\(/);
+  assert.match(app, /isAdministrator && <form className="resource-admin-form" onSubmit=\{addDocument\}/);
+  assert.match(app, /isAdministrator && <form className="resource-admin-form" onSubmit=\{addLink\}/);
   assert.match(read('./styles.css'), /\.resource-sections \{[^}]*display: grid;/);
 });

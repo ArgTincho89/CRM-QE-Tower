@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNotice } from './NoticeContext.jsx';
 import { initiativeCategories, initiativePriorities, initiativeStages, initiativeStatuses, opportunityContractTypes, opportunityMarketScopes, opportunityOrigins, opportunityOutcomes, opportunityServiceTypes, opportunityTypes, proposals, stages } from './data.js';
-import { REUSABLE_REASON_LIMIT, contractTypeLabel, formatAiScore, marketScopeLabel, parseAiScore, serviceTypeLabel } from './opportunityFields.js';
+import { REUSABLE_REASON_LIMIT, contractTypeLabel, formatAiScore, isIsoDate, marketScopeLabel, parseAiScore, serviceTypeLabel } from './opportunityFields.js';
 import { NO_CLIENT_LABEL, applyOriginChange, describeOpportunityOutcome, describeOpportunityType, isActiveOpportunity, opportunityClientLabel, opportunityNumberLabel, originInitiativeOptions, requiresOriginInitiative } from './opportunities.js';
 import { DEFAULT_MASTER_DATA_TAB, DEFAULT_PEOPLE_TAB, DEFAULT_PROJECT_TAB, DEFAULT_REPORT_TAB, DEFAULT_TRAINING_TAB, MASTER_DATA_TABS, NAV_GROUPS, RESOURCE_PAGES, RESOURCE_SECTIONS, resolveNavigationTarget } from './navigation.js';
 import { canNavigateBack, createNavigationEntry, navigationHash, navigationState, parseNavigationHash, parseNavigationState, readNavigationEntry } from './navigationHistory.js';
@@ -11,24 +11,25 @@ import { INITIATIVE_STATUS_FILTERS, addInitiative, buildOpportunityPrefill, desc
 import { countActiveDeliveryProjects, DELIVERY_TYPES } from './people.js';
 import { normalizeWorkspaceLinks, toWorkspaceLinkForm } from './workspaceLinks.js';
 import { WorkspaceLinkList, WorkspaceLinksEditor } from './WorkspaceLinks.jsx';
-import { agreementExpiryDate, filterAgreements } from './agreements.js';
+import { agreementDisplayStatus, agreementExpiryDate, filterAgreements } from './agreements.js';
 import { computeWeightedAmount } from './pipelineSummary.js';
-import { navigateFromKpi } from './kpiNavigation.js';
+import { navigateFromKpi, navigateFromOpportunityBreakdown } from './kpiNavigation.js';
 import { assignmentCalendarNavigation } from './peopleNavigation.js';
 import { ALL_YEARS, availableYears, computePipelineKpis, countReferencedClients } from './pipelineMetrics.js';
 import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, savePeopleTab, savePipelineYear, saveProjectTab, saveTrainingTab, saveViewMode } from './preferences.js';
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listAllMilestones, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead, listResources, uploadResourceDocument, createResourceLink, deleteResourceDocument, deleteResourceLink, updateMilestone } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import { ForcedPasswordChange, PasswordChangeDialog } from './PasswordChange.jsx';
-import { ModuleScope, PermissionsProvider, useModuleAccess } from './PermissionsContext.jsx';
+import { ModuleScope, PermissionsProvider, useModuleAccess, usePermissions } from './PermissionsContext.jsx';
 import UsersAdminPage from './UsersAdminPage.jsx';
 import { ADMIN_PROFILE_ID, canViewPage, filterNavGroups, hasPermission, pageModules } from './permissions.js';
 import CalendarPage from './Calendar.jsx';
 import { toLocalIsoDate } from './calendar.js';
 import { actionCountLabel, buildUpcomingActions, formatActionDate, UPCOMING_ACTIONS_HORIZON_DAYS } from './upcomingActions.js';
+import { deriveHomeAlerts } from './homeAlerts.js';
 import { clientLinkCounts, formatClientLinks } from './clientLinks.js';
 import { watchSessionActivity } from './sessionTimeout.js';
 import { deriveNextMilestone } from './recordActions.js';
@@ -1032,6 +1033,10 @@ function App() {
       navigate('talents');
       return;
     }
+    if (event.type === 'training_plan') {
+      openTrainingSection('trainingPlan', event.recordId ? { recordIds: [event.recordId] } : {});
+      return;
+    }
     // Action and agreement end events open the record they belong to.
     openRecord(event.entityType || event.type, event.recordId, { stay: event.entityType !== 'delivery_project' });
   };
@@ -1140,7 +1145,7 @@ function App() {
     ? advancedFilteredPipelineCards.length
     : showingArchivedOpportunities ? filteredArchivedOpportunities.length : filteredPipelineOpportunities.length;
 
-  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} title={title} subtitle={subtitle} onCreateAgreement={() => setEditingAgreement({})} onQueryChange={setQuery} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} agreementNavigation={agreementNavigation} query={query} onNavigate={navigate} user={user} homeKpis={kpis} kpiYear={kpiYear} kpiYears={kpiYears} kpiDeliveryType={kpiDeliveryType} onKpiYearChange={setKpiYear} onKpiDeliveryTypeChange={setKpiDeliveryType} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} opportunities={opportunities} deliveryProjects={deliveryProjects} actionsVersion={actionsVersion} onOpenEvent={openCalendarEvent} onLogout={handleLogout} onChangePassword={() => setChangingPassword(true)} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
+  const renderSecondaryPage = (pageId) => <SecondaryPage page={pageId} title={title} subtitle={subtitle} onCreateAgreement={() => setEditingAgreement({})} onQueryChange={setQuery} clients={clients} towers={towers} services={services} serviceYears={serviceYears} activeServiceYear={activeServiceYear} onSelectServiceYear={setSelectedServiceYear} onNewServiceYear={() => setCreatingServiceYear(true)} onDeleteYear={removeServiceYear} lobs={lobs} people={people} initiatives={initiatives} agreements={agreements} agreementNavigation={agreementNavigation} query={query} onNavigate={navigate} user={user} homeKpis={kpis} kpiYear={kpiYear} kpiYears={kpiYears} kpiDeliveryType={kpiDeliveryType} onKpiYearChange={setKpiYear} onKpiDeliveryTypeChange={setKpiDeliveryType} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} opportunities={opportunities} deliveryProjects={deliveryProjects} actionsVersion={actionsVersion} onOpenEvent={openCalendarEvent} onOpenTrainingSection={openTrainingSection} onLogout={handleLogout} onChangePassword={() => setChangingPassword(true)} onEditInitiative={setEditingInitiative} onEditMaster={(kind, record) => setMasterEditing({ kind, ...record })} onDeactivateMaster={deactivateMaster} onDeleteMaster={deleteMaster} onEditAgreement={setEditingAgreement} onDeleteAgreement={removeAgreement} />;
 
   return (
     <PermissionsProvider permissions={permissions} scopes={user.scopes} limited={user.limited}>
@@ -1194,7 +1199,7 @@ function App() {
               <PageHeader title={title} subtitle={subtitle} countLabel={`${pipelineResultCount} ${view === 'kanban' ? 'registros encontrados' : showingArchivedOpportunities ? 'oportunidades archivadas encontradas' : 'oportunidades encontradas'}`}
                 actions={<><ViewSwitch value={view} onChange={setView} />{can('opportunities', 'edit') && <button className="button button-primary" onClick={() => setEditing({})}><Icon name="plus" size={18} /> Nueva oportunidad</button>}</>} />
              <KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={setKpiYear} onDeliveryTypeChange={setKpiDeliveryType} />
-             <PipelineKpiCards kpis={kpis} kpiYear={kpiYear} onNavigate={navigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} />
+              <PipelineKpiCards kpis={kpis} kpiYear={kpiYear} kpiDeliveryType={kpiDeliveryType} onNavigate={navigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={() => setOpportunityBreakdownOpen((open) => !open)} />
              <div className="pipeline-toolbar">
              <div className="toolbar-controls">
                 <SearchBox value={query} onChange={setQuery} label="Buscar oportunidades e iniciativas" placeholder="Buscar oportunidades…" />
@@ -1227,7 +1232,7 @@ function App() {
             : page === 'masterData'
               ? <MasterDataPage tab={masterTab} onSelectTab={(tab) => navigate('masterData', { tab })}>{renderSecondaryPage(masterTab)}</MasterDataPage>
              : page === 'resources'
-              ? <ResourcesPage onNavigate={navigate} />
+               ? <ResourcesPage onNavigate={navigate} user={user} />
             : resourcePage
               ? <ResourcePage key={resourcePage.id} title={resourcePage.label} src={resourcePage.resource} onBack={backToResources} />
             : page === 'users'
@@ -1346,7 +1351,7 @@ function KpiControls({ kpiYear, kpiYears, deliveryType, onYearChange, onDelivery
  * the card, so every KPI card keeps the row height and no label is clipped. Closes on an outside
  * click or Escape (focus returns to the toggle).
  */
-function KpiBreakdown({ open, items, onToggle }) {
+function KpiBreakdown({ open, items, onToggle, onSelect }) {
   const containerRef = useRef(null);
   const toggleRef = useRef(null);
   useEffect(() => {
@@ -1366,16 +1371,16 @@ function KpiBreakdown({ open, items, onToggle }) {
   }, [open, onToggle]);
   return <div className="kpi-breakdown-control" ref={containerRef}>
     <button ref={toggleRef} type="button" className="button button-secondary" aria-expanded={open} aria-controls="kpi-opportunity-breakdown" onClick={onToggle}>{open ? 'Ocultar desglose' : 'Desglose por tipo'}<Icon name="chevron" size={14} /></button>
-    <ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo" hidden={!open}>{items.map((item) => <li key={item.id}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></li>)}</ul>
+    <ul className="kpi-breakdown" id="kpi-opportunity-breakdown" aria-label="Oportunidades por tipo" hidden={!open}>{items.map((item) => <li key={item.id}><button type="button" className="kpi-breakdown-item" onClick={() => onSelect?.(item)} aria-label={`Ver ${item.count} oportunidades: ${item.label}`}><span className={`status-pill opportunity-type-pill ${item.tone}${item.id === 'none' ? ' missing' : ''}`}>{item.label}</span><strong>{item.count}</strong></button></li>)}</ul>
   </div>;
 }
 
-function PipelineKpiCards({ kpis, kpiYear, onNavigate, opportunityBreakdownOpen, onToggleOpportunityBreakdown }) {
+function PipelineKpiCards({ kpis, kpiYear, kpiDeliveryType = 'all', onNavigate, opportunityBreakdownOpen, onToggleOpportunityBreakdown }) {
   return <section className="kpi-grid" aria-label="Indicadores principales">
     <Kpi icon="users" color="blue" label="Clientes" value={String(kpis.activeClients)} detail={kpiYear === ALL_YEARS ? 'Cuentas únicas con actividad' : `Cuentas únicas en registros de ${kpiYear}`} onClick={() => navigateFromKpi(onNavigate, 'clients')} actionLabel="Ver clientes" />
     <Kpi icon="share" color="teal" label="Iniciativas activas" value={String(kpis.activeInitiatives)} detail="Sin completadas ni archivadas" onClick={() => navigateFromKpi(onNavigate, 'initiatives')} actionLabel="Ver iniciativas" />
     <Kpi icon="target" color="violet" label="Oportunidades activas" value={String(kpis.activeOpportunities)} detail="Sin resultado registrado" onClick={() => navigateFromKpi(onNavigate, 'opportunities')} actionLabel="Ver oportunidades" className="kpi-card-popover-host">
-      <KpiBreakdown open={opportunityBreakdownOpen} items={kpis.opportunityTypes} onToggle={onToggleOpportunityBreakdown} />
+      <KpiBreakdown open={opportunityBreakdownOpen} items={kpis.opportunityTypes} onToggle={onToggleOpportunityBreakdown} onSelect={(item) => navigateFromOpportunityBreakdown(onNavigate, item.id, kpiYear, kpiDeliveryType)} />
     </Kpi>
     <Kpi icon="layers" color="blue" label="Acuerdos Marco" value={String(kpis.activeAgreements)} detail="Registros activos" onClick={() => navigateFromKpi(onNavigate, 'agreements')} actionLabel="Ver acuerdos marco" />
     <PipelineQeKpi pipelineQe={kpis.pipelineQe} weightedPipeline={kpis.weightedPipeline} openCount={kpis.activeOpportunities} onNavigate={onNavigate} />
@@ -1384,40 +1389,54 @@ function PipelineKpiCards({ kpis, kpiYear, onNavigate, opportunityBreakdownOpen,
   </section>;
 }
 
-/**
- * "Próximas acciones" on Inicio: every overdue action plus the next 14 days, built from the same
- * calendar events as the Calendario. A row opens its record exactly like a calendar event does.
- */
-function UpcomingActionsPanel({ initiatives, opportunities, agreements, deliveryProjects, clients, people, actionsVersion = 0, onOpenEvent, onNavigate }) {
-  // Pending dated actions; like in the Calendario, simply omitted on failure.
-  const [actions, setActions] = useState([]);
+/** Upcoming due items and explainable alerts from permission-scoped feeds. */
+function UpcomingActionsPanel({ initiatives, opportunities, agreements, deliveryProjects, clients, people, actionsVersion = 0, onOpenEvent, onNavigate, onOpenTrainingSection }) {
+  const { can } = usePermissions();
+  const [feeds, setFeeds] = useState({ actions: [], milestones: [], assignments: [], certifications: [], trainingPlans: [] });
   useEffect(() => {
     let cancelled = false;
-    listScheduledActions().then((payload) => { if (!cancelled) setActions(payload?.actions || []); }).catch(() => {});
+    const empty = Promise.resolve({ records: [], milestones: [], actions: [] });
+    const safe = (promise) => promise.catch(() => ({}));
+    Promise.all([
+      safe(listScheduledActions()),
+      safe(can('opportunities') ? listAllMilestones() : empty),
+      safe(can('projects') ? listAllMilestones('delivery-projects') : empty),
+      safe(can('people') ? listOperationRecords('assignments') : empty),
+      safe(can('training') ? listOperationRecords('talent-certifications') : empty),
+      safe(can('training') ? listOperationRecords('training-plan') : empty),
+    ]).then(([actionResult, opportunityMilestones, projectMilestones, assignments, certifications, trainingPlans]) => {
+      if (cancelled) return;
+      setFeeds({
+        actions: actionResult?.actions || [],
+        milestones: [...(opportunityMilestones?.milestones || []), ...(projectMilestones?.milestones || [])],
+        assignments: assignments?.records || [], certifications: certifications?.records || [], trainingPlans: trainingPlans?.records || [],
+      });
+    });
     return () => { cancelled = true; };
-  }, [actionsVersion]);
-  const { items, total } = useMemo(
-    () => buildUpcomingActions({ initiatives, opportunities, agreements, deliveryProjects, actions, clients, people }, new Date()),
-    [initiatives, opportunities, agreements, deliveryProjects, actions, clients, people],
-  );
-  return <section className="panel-card upcoming-actions" aria-labelledby="upcoming-actions-title">
-    <div className="panel-heading">
-      <div><h3 id="upcoming-actions-title">Próximas acciones</h3><p>Vencidas y próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días · <strong>{actionCountLabel(total)}</strong></p></div>
-      <button type="button" className="inline-link" onClick={() => onNavigate('calendar')}>Ver todas en Calendario</button>
-    </div>
-    {items.length === 0
-      ? <p className="empty-state">No hay acciones pendientes en los próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días.</p>
-      : <ul className="upcoming-actions-list">{items.map((item) => <li key={item.key}>
-        <button type="button" className={`upcoming-action-row upcoming-action-${item.status}`} onClick={() => onOpenEvent?.(item.event)} aria-label={`${item.countdown.label}, ${formatActionDate(item.date)}. ${item.recordTypeLabel} ${item.recordName}${item.actionText ? `: ${item.actionText}` : ''}. Abrir registro`}>
+  }, [actionsVersion, can, initiatives, opportunities, agreements, deliveryProjects]);
+  const allowedModules = ['opportunities', 'initiatives', 'agreements', 'projects', 'people'].filter((module) => can(module));
+  if (can('training')) allowedModules.push('training');
+  const dueItems = useMemo(() => buildUpcomingActions({ initiatives, opportunities, agreements, deliveryProjects, ...feeds, clients, people }, new Date()), [initiatives, opportunities, agreements, deliveryProjects, feeds, clients, people]);
+  const alerts = useMemo(() => deriveHomeAlerts({ allowedModules, initiatives, opportunities, agreements, deliveryProjects, assignments: feeds.assignments, actions: feeds.actions }, new Date()), [allowedModules.join(','), initiatives, opportunities, agreements, deliveryProjects, feeds.assignments, feeds.actions]);
+  return <div className="home-due-grid">
+    <section className="panel-card upcoming-actions" aria-labelledby="upcoming-actions-title">
+      <div className="panel-heading"><div><h3 id="upcoming-actions-title">Próximos vencimientos</h3><p>Desde hoy y durante {UPCOMING_ACTIONS_HORIZON_DAYS} días · <strong>{actionCountLabel(dueItems.total)}</strong></p></div><button type="button" className="inline-link" onClick={() => onNavigate('calendar')}>Ver calendario</button></div>
+      {dueItems.items.length === 0 ? <p className="empty-state">No hay vencimientos en los próximos {UPCOMING_ACTIONS_HORIZON_DAYS} días.</p> : <ul className="upcoming-actions-list">{dueItems.items.map((item) => <li key={item.key}>
+        <button type="button" className="upcoming-action-row" onClick={() => item.event.type === 'training_plan' ? onOpenTrainingSection?.('trainingPlan', { recordIds: [item.event.recordId] }) : onOpenEvent?.(item.event)} aria-label={`${formatActionDate(item.date)}. ${item.recordTypeLabel} ${item.recordName}${item.actionText ? `: ${item.actionText}` : ''}. Abrir registro`}>
           <span className="upcoming-action-when"><span className="upcoming-action-date"><Icon name="calendar" size={14} />{formatActionDate(item.date)}</span><span className={`expiry-chip expiry-chip-${item.countdown.tone}`}>{item.countdown.label}</span></span>
-          <span className="upcoming-action-main">
-            <span className="upcoming-action-title"><span className={`status-pill ${item.recordTypeTone}`}>{item.recordTypeLabel}</span><strong title={item.recordName}>{item.recordName}</strong></span>
-            {item.actionText && <span className="upcoming-action-text" title={item.actionText}>{item.actionText}</span>}
-            {(item.client || item.responsible) && <small>{[item.client, item.responsible].filter(Boolean).join(' · ')}</small>}
-          </span>
+          <span className="upcoming-action-main"><span className="upcoming-action-title"><span className={`status-pill ${item.recordTypeTone}`}>{item.recordTypeLabel}</span><strong title={item.recordName}>{item.recordName}</strong></span>{item.actionText && <span className="upcoming-action-text" title={item.actionText}>{item.actionText}</span>}{(item.client || item.responsible) && <small>{[item.client, item.responsible].filter(Boolean).join(' · ')}</small>}</span>
           <Icon name="chevron" size={16} />
         </button>
       </li>)}</ul>}
+    </section>
+    <HomeAlertsPanel alerts={alerts} onOpenEvent={onOpenEvent} />
+  </div>;
+}
+
+function HomeAlertsPanel({ alerts, onOpenEvent }) {
+  return <section className="panel-card home-alerts" aria-labelledby="home-alerts-title">
+    <div className="panel-heading"><div><h3 id="home-alerts-title">Alertas</h3><p>{alerts.length ? `${alerts.length} incidencias que requieren revisión` : 'Sin incidencias detectadas'}</p></div></div>
+    {alerts.length === 0 ? <p className="empty-state">No hay alertas para los datos visibles.</p> : <ul className="home-alert-list">{alerts.map((alert) => <li key={alert.id}>{alert.event ? <button type="button" onClick={() => onOpenEvent?.(alert.event)}><strong>{alert.title}</strong><span>{alert.description}</span><small>Abrir registro <Icon name="arrow" size={13} /></small></button> : <div><strong>{alert.title}</strong><span>{alert.description}</span></div>}</li>)}</ul>}
   </section>;
 }
 
@@ -1656,28 +1675,69 @@ function MasterDataPage({ tab, onSelectTab, children }) {
   </section>;
 }
 
-/** "Recursos": internal documents and external links, each group in its own card. */
-function ResourcesPage({ onNavigate }) {
+/** "Recursos": static references plus the durable documents and links managed by Administrators. */
+function ResourcesPage({ onNavigate, user }) {
+  const isAdministrator = user?.profile?.id === ADMIN_PROFILE_ID;
+  const showNotice = useNotice();
+  const [resources, setResources] = useState({ documents: [], links: [] });
+  const [file, setFile] = useState(null);
+  const [linkTitle, setLinkTitle] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const loadResources = () => listResources().then((result) => {
+    setResources({ documents: result?.documents || [], links: result?.links || [] });
+    setLoadError('');
+  }).catch((error) => setLoadError(error?.message || 'No se pudieron cargar los recursos.'));
+  useEffect(() => { void loadResources(); }, []);
+  const addDocument = async (event) => {
+    event.preventDefault();
+    if (!file || busy) return;
+    const form = event.currentTarget;
+    setBusy(true);
+    try { await uploadResourceDocument(file); setFile(null); form.reset(); await loadResources(); showNotice('Documento interno añadido.'); }
+    catch (error) { showNotice(error?.message || 'No se pudo subir el documento.', 'error'); }
+    finally { setBusy(false); }
+  };
+  const addLink = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try { await createResourceLink({ title: linkTitle, url: linkUrl }); setLinkTitle(''); setLinkUrl(''); await loadResources(); showNotice('Enlace externo añadido.'); }
+    catch (error) { showNotice(error?.message || 'No se pudo añadir el enlace.', 'error'); }
+    finally { setBusy(false); }
+  };
+  const removeResource = async (kind, item) => {
+    if (!window.confirm(`¿Eliminar «${item.fileName || item.title}» de Recursos?`)) return;
+    try {
+      if (kind === 'documents') await deleteResourceDocument(item.id);
+      else await deleteResourceLink(item.id);
+      await loadResources();
+      showNotice('Recurso eliminado.');
+    } catch (error) { showNotice(error?.message || 'No se pudo eliminar el recurso.', 'error'); }
+  };
+  const documents = RESOURCE_SECTIONS.find((section) => section.id === 'documents')?.items || [];
+  const externalLinks = RESOURCE_SECTIONS.find((section) => section.id === 'external')?.items || [];
   return <div className="resource-sections">
-    {RESOURCE_SECTIONS.map((section) => <section key={section.id} className="resource-list-card" aria-labelledby={`resource-section-${section.id}`}>
-    <h2 className="resource-list-title" id={`resource-section-${section.id}`}>{section.title}</h2>
-    <p className="resource-list-description">{section.description}</p>
-    <ul className="resource-list">
-      {section.items.map((item) => <li key={item.id}>
-        {item.href
-          ? <a className="resource-list-item" href={item.href} target="_blank" rel="noopener noreferrer">
-            <span className="resource-list-icon"><Icon name={item.icon} size={17} /></span>
-            <span className="resource-list-label">{item.label}</span>
-            <span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span>
-          </a>
-          : <button type="button" className="resource-list-item" onClick={() => onNavigate(item.id)}>
-            <span className="resource-list-icon"><Icon name={item.icon} size={17} /></span>
-            <span className="resource-list-label">{item.label}</span>
-            <Icon name="chevron" size={15} />
-          </button>}
-      </li>)}
-    </ul>
-    </section>)}
+    <section className="resource-list-card" aria-labelledby="resource-section-documents">
+      <h2 className="resource-list-title" id="resource-section-documents">Documentos internos</h2>
+      <p className="resource-list-description">Documentación de referencia y archivos almacenados de forma privada.</p>
+      {loadError && <p className="form-error" role="alert">{loadError}</p>}
+      <ul className="resource-list">
+        {documents.map((item) => <li key={item.id}><button type="button" className="resource-list-item" onClick={() => onNavigate(item.id)}><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><Icon name="chevron" size={15} /></button></li>)}
+        {resources.documents.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-label">{item.fileName}</span><span className="resource-list-hint">Descargar</span></a>{isAdministrator && <button type="button" className="inline-link comment-delete" onClick={() => void removeResource('documents', item)}>Eliminar</button>}</li>)}
+      </ul>
+      {isAdministrator && <form className="resource-admin-form" onSubmit={addDocument}><label className="form-field">Subir documento<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt" onChange={(event) => setFile(event.target.files?.[0] || null)} required /></label><small>PDF, Office, RTF, CSV o texto · máximo 20 MB</small><button className="button button-primary" type="submit" disabled={!file || busy}>{busy ? 'Guardando…' : 'Añadir documento'}</button></form>}
+    </section>
+    <section className="resource-list-card" aria-labelledby="resource-section-external">
+      <h2 className="resource-list-title" id="resource-section-external">Enlaces externos</h2>
+      <p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p>
+      <ul className="resource-list">
+        {externalLinks.map((item) => <li key={item.id}><a className="resource-list-item" href={item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a></li>)}
+        {resources.links.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={item.url} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{item.title}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{isAdministrator && <button type="button" className="inline-link comment-delete" onClick={() => void removeResource('links', item)}>Eliminar</button>}</li>)}
+      </ul>
+      {isAdministrator && <form className="resource-admin-form" onSubmit={addLink}><label className="form-field">Nombre del enlace<input type="text" value={linkTitle} onChange={(event) => setLinkTitle(event.target.value)} maxLength="200" required /></label><label className="form-field">URL<input type="url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" maxLength="2048" required /></label><button className="button button-primary" type="submit" disabled={!linkTitle.trim() || !linkUrl.trim() || busy}>{busy ? 'Guardando…' : 'Añadir enlace'}</button></form>}
+    </section>
   </div>;
 }
 
@@ -1696,8 +1756,8 @@ function ResourcePage({ title, src, onBack }) {
   </>;
 }
 
-function SecondaryPage({ page, title, subtitle, onCreateAgreement, onQueryChange, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, user, homeKpis, kpiYear, kpiYears, kpiDeliveryType, onKpiYearChange, onKpiDeliveryTypeChange, opportunityBreakdownOpen, onToggleOpportunityBreakdown, opportunities = [], deliveryProjects = [], actionsVersion = 0, onOpenEvent, onLogout, onChangePassword, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
-  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div>{(!user?.permissions || hasPermission(user.permissions, 'opportunities', 'view')) && <button className="button button-primary" onClick={() => onNavigate('pipeline', { view: 'table' })}>Ir a oportunidades <Icon name="arrow" size={16} /></button>}</div><KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={onKpiYearChange} onDeliveryTypeChange={onKpiDeliveryTypeChange} /><PipelineKpiCards kpis={homeKpis} kpiYear={kpiYear} onNavigate={onNavigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={onToggleOpportunityBreakdown} /><UpcomingActionsPanel initiatives={initiatives} opportunities={opportunities} agreements={agreements} deliveryProjects={deliveryProjects} clients={clients} people={people} actionsVersion={actionsVersion} onOpenEvent={onOpenEvent} onNavigate={onNavigate} /></section>;
+function SecondaryPage({ page, title, subtitle, onCreateAgreement, onQueryChange, clients, towers, services, serviceYears, activeServiceYear, onSelectServiceYear, onNewServiceYear, onDeleteYear, lobs, people, initiatives, agreements, agreementNavigation, query = '', onNavigate, onOpenTrainingSection, user, homeKpis, kpiYear, kpiYears, kpiDeliveryType, onKpiYearChange, onKpiDeliveryTypeChange, opportunityBreakdownOpen, onToggleOpportunityBreakdown, opportunities = [], deliveryProjects = [], actionsVersion = 0, onOpenEvent, onLogout, onChangePassword, onEditInitiative, onEditMaster, onDeactivateMaster, onDeleteMaster, onEditAgreement, onDeleteAgreement }) {
+  if (page === 'home') return <section className="secondary-home"><div className="welcome-panel"><div><h2>Buen día, {user?.name?.split(' ')[0] || 'equipo'}</h2></div>{(!user?.permissions || hasPermission(user.permissions, 'opportunities', 'view')) && <button className="button button-primary" onClick={() => onNavigate('pipeline', { view: 'table' })}>Ir a oportunidades <Icon name="arrow" size={16} /></button>}</div><KpiControls kpiYear={kpiYear} kpiYears={kpiYears} deliveryType={kpiDeliveryType} onYearChange={onKpiYearChange} onDeliveryTypeChange={onKpiDeliveryTypeChange} /><PipelineKpiCards kpis={homeKpis} kpiYear={kpiYear} kpiDeliveryType={kpiDeliveryType} onNavigate={onNavigate} opportunityBreakdownOpen={opportunityBreakdownOpen} onToggleOpportunityBreakdown={onToggleOpportunityBreakdown} /><UpcomingActionsPanel initiatives={initiatives} opportunities={opportunities} agreements={agreements} deliveryProjects={deliveryProjects} clients={clients} people={people} actionsVersion={actionsVersion} onOpenEvent={onOpenEvent} onNavigate={onNavigate} onOpenTrainingSection={onOpenTrainingSection} /></section>;
   if (page === 'settings') return <div className="settings-note"><div className="kpi-icon blue"><Icon name="settings" /></div><div><h2>Cuenta y sesión</h2><dl className="account-details"><div><dt>Nombre</dt><dd>{user?.name}</dd></div><div><dt>Correo electrónico</dt><dd>{user?.email}</dd></div><div><dt>Perfil</dt><dd>{user?.profile?.name || (user?.role === 'admin' ? 'Administrador' : 'Miembro')}</dd></div></dl><p className="settings-help">El tablero es compartido por el equipo. Lo que puedes consultar, crear, modificar, eliminar o exportar en cada módulo depende de tu perfil de acceso, que gestiona un administrador en «Usuarios y perfiles». Cada acción sobre una tarjeta queda registrada en su historial.</p><div className="settings-actions"><button className="button button-secondary" onClick={onChangePassword}>Cambiar contraseña</button><button className="button button-secondary" onClick={onLogout}>Cerrar sesión</button></div></div></div>;
   if (page === 'clients') return <MasterPanel title="Clientes" records={clients} kind="clients" headers={['Cliente', 'Sector']} linkSources={{ opportunities, initiatives, agreements, deliveryProjects }} onEdit={onEditMaster} onDeactivate={onDeactivateMaster} onDelete={onDeleteMaster} />;
   if (page === 'towers') return <MasterPanel title="Towers" records={towers} kind="towers" headers={['Tower', 'Responsable', 'LoB']} onEdit={onEditMaster} onDelete={onDeleteMaster} />;
@@ -1822,7 +1882,7 @@ function InitiativeTable({ tableId, rows, archived, emptyMessage, onEdit, onArch
     { id: 'title', label: 'Iniciativa', value: (item) => item.title, render: (item) => (archived ? item.title : <button className="table-title" onClick={() => onEdit(item)}>{item.title}</button>) },
     { id: 'category', label: 'Categoría', value: (item) => item.categoryLabel },
     { id: 'account', label: 'Cliente', value: (item) => item.clientName },
-    { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), render: (item) => <span className={`status-pill ${item.stageTone}`}>{item.stageLabel}</span> },
+    { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), render: (item) => <StageProgress stages={initiativeStages} selectedStage={item.stage} /> },
     { id: 'status', label: 'Estado operativo', value: (item) => item.statusLabel },
     { id: 'priority', label: 'Prioridad', type: 'number', value: (item) => priorityOrder(item.priority), render: (item) => item.priority },
     { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate, render: (item) => <NextActionDate record={item} recordType="initiative" archived={archived} /> },
@@ -1908,6 +1968,8 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
   const [addedValueText, setAddedValueText] = useState(() => formatAmountInput(record.addedValue || ''));
   const [servicesAddedValueText, setServicesAddedValueText] = useState(() => formatAmountInput(record.servicesAddedValue || ''));
   const [error, setError] = useState('');
+  const [milestoneDateError, setMilestoneDateError] = useState('');
+  const [milestoneDateSaving, setMilestoneDateSaving] = useState(false);
   const fieldErrors = useFieldErrors();
   // "Próximo hito" comes from the earliest dated milestone in "Notas y acciones". Until those
   // milestones load, the legacy saved values stay visible and are preserved on save.
@@ -1915,6 +1977,10 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
   const derivedMilestone = publishedMilestones === null ? null : deriveNextMilestone(publishedMilestones);
   const milestone = derivedMilestone ? derivedMilestone.title : form.nextMilestone.trim();
   const milestoneDate = derivedMilestone ? derivedMilestone.date : form.nextMilestoneDate.trim();
+  const selectedMilestone = publishedMilestones?.reduce((earliest, item) => {
+    const date = String(item?.dueDate ?? '').trim();
+    return isIsoDate(date) && (!earliest || date < String(earliest.dueDate ?? '').trim()) ? item : earliest;
+  }, null) || null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1929,6 +1995,17 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
     const missing = Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '';
     if (!required.has(field) || !missing) fieldErrors.clear(field);
     setForm((current) => ({ ...current, [field]: value }));
+  };
+  const changeMilestoneDate = async (date) => {
+    if (!selectedMilestone || readOnly || milestoneDateSaving) return;
+    setMilestoneDateSaving(true);
+    setMilestoneDateError('');
+    try {
+      const { milestone: saved } = await updateMilestone(selectedMilestone.id, { dueDate: date });
+      onMilestonesChange?.({ id: form.id, list: (publishedMilestones || []).map((item) => item.id === saved.id ? saved : item) });
+    } catch (saveError) {
+      setMilestoneDateError(saveError?.message || 'No se pudo actualizar la fecha del hito.');
+    } finally { setMilestoneDateSaving(false); }
   };
   // Typing in a money input clears its error; the value-rule errors depend on all three.
   const moneyChange = (field, setText) => (text, typed) => {
@@ -1951,7 +2028,7 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
   const weightedPreview = probabilityValue === null || Number.isNaN(probabilityValue) ? null : computeWeightedAmount({ amount: amountText, qaPercent: form.qaPercent, probability: probabilityValue });
   const submit = async (event) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || milestoneDateSaving) return;
     setError('');
     if (fieldErrors.show(validateOpportunityForm(form, { amountText, addedValueText, servicesAddedValueText, original: record }))) return;
     const amount = parseAmount(amountText);
@@ -2038,7 +2115,7 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
         <FormField form={fieldErrors} field="resolutionDate" label="Fecha resolución" required={isResult}><input type="date" value={form.resolutionDate} onChange={(event) => update('resolutionDate', event.target.value)} aria-required={isResult ? 'true' : undefined} disabled={saving} {...fieldErrors.fieldProps('resolutionDate')} /></FormField>
         <FormField form={fieldErrors} field="startDate" label="Fecha inicio"><input type="date" value={form.startDate} onChange={(event) => { fieldErrors.clear('endDate'); update('startDate', event.target.value); }} disabled={saving} {...fieldErrors.fieldProps('startDate')} /></FormField>
         <FormField form={fieldErrors} field="endDate" label="Fecha fin"><input type="date" value={form.endDate} min={form.startDate || undefined} onChange={(event) => update('endDate', event.target.value)} disabled={saving} {...fieldErrors.fieldProps('endDate')} /></FormField>
-         <label className="form-field">Fecha próximo hito<input type="date" value={milestoneDate} readOnly aria-readonly="true" /></label>
+          <label className="form-field">Fecha próximo hito<input type="date" value={milestoneDate} onChange={(event) => void changeMilestoneDate(event.target.value)} disabled={saving || milestoneDateSaving || !selectedMilestone || readOnly} aria-label="Fecha del próximo hito" />{milestoneDateSaving && <span className="field-hint">Guardando fecha…</span>}{milestoneDateError && <span className="field-error" role="alert">{milestoneDateError}</span>}{!selectedMilestone && publishedMilestones !== null && <span className="field-hint">Añade un hito en «Notas y acciones» para definir esta fecha.</span>}{selectedMilestone && <span className="field-hint">Actualiza la fecha del hito «{selectedMilestone.title}» en «Notas y acciones».</span>}</label>
         <FormField form={fieldErrors} field="nextActionDate" label="Fecha de próxima acción"><input type="date" value={form.nextActionDate} onChange={(event) => update('nextActionDate', event.target.value)} disabled={saving || nextActionDerived} {...fieldErrors.fieldProps('nextActionDate')} /><span className="field-hint">{nextActionDerived ? NEXT_ACTION_DERIVED_HINT : 'Opcional. Independiente del próximo hito. Se calcula sola con las acciones pendientes con fecha.'}</span></FormField>
         <h3 className="form-section-title">Clasificación comercial</h3>
          <label className="form-field">Tipo de Delivery<select value={form.deliveryType} onChange={(event) => update('deliveryType', event.target.value)} disabled={saving}><option value="">Sin definir</option>{DELIVERY_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
@@ -2065,7 +2142,7 @@ function OpportunityDialog({ record, milestones = null, onMilestonesChange, user
        <RecordComments kind="opportunities" id={isEditing ? form.id : ''} users={users} currentUserId={currentUserId} focus={focusComments} onMutation={onHistoryChange} />
       <div className="dialog-hint"><span className="info-mark">i</span> Las propuestas y estimaciones se gestionan como registros independientes vinculados.</div>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>{readOnly ? 'Cerrar' : 'Cancelar'}</button>{!readOnly && <button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : (isEditing ? 'Guardar cambios' : 'Crear oportunidad')}</button>}</div>
+       <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving || milestoneDateSaving}>{readOnly ? 'Cerrar' : 'Cancelar'}</button>{!readOnly && <button className="button button-primary" type="submit" disabled={saving || milestoneDateSaving}>{saving || milestoneDateSaving ? 'Guardando…' : (isEditing ? 'Guardar cambios' : 'Crear oportunidad')}</button>}</div>
     </form>
   </ResizableDialog>;
 }
@@ -2323,7 +2400,10 @@ function AgreementPanel({ title, subtitle, onCreate, agreements, query = '', onQ
   const [detail, setDetail] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const records = filterAgreements(agreements, query, clients, people).filter((item) => {
-    if (statusFilter !== 'all' && (item.status || 'active') !== statusFilter) return false;
+    const derivedStatus = agreementDisplayStatus(item);
+    if (statusFilter === 'current' && derivedStatus !== 'Vigente') return false;
+    if (statusFilter === 'expired' && derivedStatus !== 'Vencido') return false;
+    if (statusFilter === 'inactive' && derivedStatus !== 'Inactivo') return false;
     if (!filters) return true;
     if (item.archivedAt) return false;
     if (filters.status && (item.status || 'active') !== filters.status) return false;
@@ -2337,7 +2417,7 @@ function AgreementPanel({ title, subtitle, onCreate, agreements, query = '', onQ
   });
   const emptyMessage = query.trim() || statusFilter !== 'all' || filters ? 'No hay acuerdos marco que coincidan con los filtros.' : 'Todavía no hay acuerdos marco.';
   return <><PageHeader title={title} subtitle={subtitle} countLabel={`${records.length} ${records.length === 1 ? 'acuerdo' : 'acuerdos'}`} actions={access.canEdit && <button className="button button-primary" onClick={onCreate}><Icon name="plus" size={17} /> Nuevo acuerdo</button>} />
-    <div className="record-filters-toolbar"><SearchBox value={query} onChange={onQueryChange} label="Buscar acuerdos marco" placeholder="Buscar acuerdos…" /><label className="filter-select"><span className="sr-only">Filtrar por estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Todos los estados</option><option value="active">Vigentes</option><option value="inactive">Inactivos</option></select></label></div>
+     <div className="record-filters-toolbar"><SearchBox value={query} onChange={onQueryChange} label="Buscar acuerdos marco" placeholder="Buscar acuerdos…" /><label className="filter-select"><span className="sr-only">Filtrar por estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Todos los estados</option><option value="current">Vigentes</option><option value="expired">Vencidos</option><option value="inactive">Inactivos</option></select></label></div>
     <section className="secondary-panel"><div className="table-wrap"><DataTable tableId="agreements" className="data-table secondary-table agreements-table" rows={records} columns={[
     { id: 'id', label: 'ID', value: (item) => item.id, render: (item) => item.id.slice(0, 8) },
     { id: 'title', label: 'Acuerdo', value: (item) => item.title, render: (item) => item.title },
@@ -2350,7 +2430,7 @@ function AgreementPanel({ title, subtitle, onCreate, agreements, query = '', onQ
     { id: 'owner', label: 'Responsable', value: (item) => people.find((x) => x.id === item.ownerId)?.name },
     { id: 'assignedUserName', label: 'Asignado a', value: (item) => item.assignedUserName },
     { id: 'links', label: 'Enlaces', value: (item) => (item.links || []).map((link) => link.title).join(', '), render: (item) => <WorkspaceLinkList links={item.links} /> },
-    { id: 'status', label: 'Estado', value: (item) => (item.status === 'active' ? 'Vigente' : 'Inactivo'), render: (item) => <span className={`status-pill ${item.status === 'active' ? 'green' : 'violet'}`}>{item.status === 'active' ? 'Vigente' : 'Inactivo'}</span> },
+     { id: 'status', label: 'Estado', value: (item) => agreementDisplayStatus(item), render: (item) => { const status = agreementDisplayStatus(item); return <span className={`status-pill ${status === 'Vigente' ? 'green' : status === 'Vencido' ? 'red' : 'violet'}`}>{status}</span>; } },
   ]} onRowClick={onEdit} rowAriaLabel={(item) => `Editar ${item.title}`} actions={{ label: 'Acciones', className: 'master-actions', render: (item) => <><button className="button button-secondary" onClick={() => setDetail(item)}>Detalles</button><button className="button button-secondary" onClick={() => onEdit(item)}>{access.canEdit ? 'Editar' : 'Ver'}</button>{access.canDelete && <button className="button button-secondary button-danger" onClick={() => onDelete(item)}>Eliminar</button>}</> }} />{records.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div></section>{detail && <AgreementDetailsDialog agreement={detail} clients={clients} people={people} onClose={() => setDetail(null)} />}</>;
 }
 
@@ -2368,7 +2448,7 @@ function AgreementDetailsDialog({ agreement, clients = [], people = [], onClose 
     { label: 'Fecha próxima acción', value: agreement.nextActionDate ? <NextActionDate record={agreement} recordType="agreement" /> : '' },
     { label: 'Responsable', value: ownerName },
     { label: 'Asignado a', value: agreement.assignedUserName || agreement.assignedUserId },
-    { label: 'Estado', value: agreement.status === 'active' ? 'Vigente' : 'Inactivo' },
+    { label: 'Estado', value: <span className={`status-pill ${agreementDisplayStatus(agreement) === 'Vigente' ? 'green' : agreementDisplayStatus(agreement) === 'Vencido' ? 'red' : 'violet'}`}>{agreementDisplayStatus(agreement)}</span> },
     { label: 'Notas', value: agreement.notes },
     { label: 'Enlaces', value: <WorkspaceLinkList links={agreement.links} /> },
     { label: 'Creado', value: formatDateTime(agreement.createdAt) },

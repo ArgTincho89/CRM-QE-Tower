@@ -41,7 +41,7 @@ import {
   sendNoContent,
   serveStatic,
 } from './http.js';
-import { RESOURCES_PREFIX, serveResource } from './resources.js';
+import { RESOURCES_PREFIX, routeResourceApi, serveResource } from './resources.js';
 import { routeOperationsApi } from './operationsApi.js';
 import { deleteWorkspaceLinks, loadWorkspaceLinks, loadWorkspaceLinksByEntity, parseWorkspaceLinks, replaceWorkspaceLinks, sameWorkspaceLinks } from './workspaceLinks.js';
 
@@ -2987,6 +2987,11 @@ async function handleApi(ctx, req, res, pathname, query) {
   if (pathname.startsWith('/api/admin/')) {
     const admin = routeAdminApi(ctx, req, res, pathname, requireUser(ctx, req));
     if (admin) return admin;
+  }
+
+  if (pathname === '/api/resources' || pathname.startsWith('/api/resources/')) {
+    const result = await routeResourceApi(req, res, pathname, { resourcesDir: ctx.config.resourcesDir, user: req.authUser });
+    if (result !== false) return result;
   }
 
   if (pathname === '/api/health') {

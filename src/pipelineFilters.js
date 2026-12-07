@@ -1,5 +1,6 @@
 import { parseAmount } from './money.js';
 import { opportunityClientLabel } from './opportunities.js';
+import { opportunityTypes } from './data.js';
 
 export function createDefaultAdvancedFilters() {
   return {
@@ -52,10 +53,11 @@ function withinDateRange(value, from, to) {
 
 /** Advanced-filter value that selects legacy Opportunities without a type. */
 export const MISSING_OPPORTUNITY_TYPE_FILTER = 'none';
+const KNOWN_OPPORTUNITY_TYPE_IDS = new Set(opportunityTypes.map((item) => item.id));
 
 function matchesOpportunityType(value, filter = 'all') {
   if (filter === 'all') return true;
-  if (filter === MISSING_OPPORTUNITY_TYPE_FILTER) return !value;
+  if (filter === MISSING_OPPORTUNITY_TYPE_FILTER) return !value || !KNOWN_OPPORTUNITY_TYPE_IDS.has(value);
   return value === filter;
 }
 

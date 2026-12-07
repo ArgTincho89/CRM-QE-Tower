@@ -128,6 +128,9 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .kpi-breakdown { position: absolute; z-index: 30; top: calc(100% - 4px); left: 50%; transform: translateX(-50%); width: max-content; min-width: max(100%, 220px); max-width: min(320px, 92vw); display: grid; gap: 7px; margin: 0; padding: 12px 14px; border: 1px solid #d9e3ef; border-radius: 8px; background: #fff; box-shadow: 0 12px 28px #192d4b26; list-style: none; }
 .kpi-breakdown[hidden] { display: none; }
 .kpi-breakdown li { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.kpi-breakdown-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 2px 3px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.kpi-breakdown-item:hover, .kpi-breakdown-item:focus-visible { background: #f2f6fb; }
+.kpi-breakdown-item:focus-visible { outline: 2px solid #1268d5; outline-offset: 1px; }
 .kpi-breakdown .status-pill { white-space: nowrap; }
 .kpi-breakdown strong { color: #1f2d42; font-size: 13px; font-variant-numeric: tabular-nums; }
 .initiative-board-panel .heading-actions { flex-wrap: wrap; justify-content: flex-end; }
@@ -305,10 +308,11 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .mini-metric { display: flex; justify-content: space-between; padding: 8px 0; color: #79869a; font-size: 13px; }
 .mini-metric strong { color: #36465d; font-size: 14px; }
 .secondary-home { display: grid; gap: 13px; }
+.home-due-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 13px; align-items: start; }
 .welcome-panel { display: flex; align-items: center; justify-content: space-between; padding: 24px; border: 1px solid #e6edf5; border-radius: 9px; background: linear-gradient(110deg, #fff 50%, #f1f7ff); }
 .welcome-panel h2 { margin: 8px 0 5px; color: #25354c; font: 700 20px 'Manrope', sans-serif; }
 .welcome-panel p { margin: 0; color: #8490a1; font-size: 14px; }
-/* "Próximas acciones" on Inicio: overdue first (red), then today and the next days. */
+/* Home shows the full inclusive 10-day window beside permission-scoped anomaly alerts. */
 .upcoming-actions .panel-heading { flex-wrap: wrap; }
 .upcoming-actions .panel-heading strong { color: #3a485d; }
 .upcoming-actions-list { display: grid; margin: 0; padding: 0; overflow: hidden; border: 1px solid #e8edf2; border-radius: 8px; list-style: none; }
@@ -328,6 +332,15 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .upcoming-action-title strong { overflow: hidden; color: #3a485d; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .upcoming-action-text { overflow: hidden; color: #54627a; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .upcoming-action-main small { color: #97a1b0; font-size: 12px; }
+.home-alerts .panel-heading { align-items: flex-start; }
+.home-alert-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.home-alert-list li { padding: 10px 11px; border: 1px solid #f1d6d2; border-left: 3px solid #c84a42; border-radius: 6px; background: #fffafa; }
+.home-alert-list li > button, .home-alert-list li > div { width: 100%; display: grid; gap: 5px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.home-alert-list li > button { cursor: pointer; }
+.home-alert-list li strong { color: #5b3634; font-size: 13px; line-height: 1.4; }
+.home-alert-list li span { color: #7d6866; font-size: 12px; line-height: 1.45; }
+.home-alert-list li small { display: inline-flex; align-items: center; gap: 4px; color: #a23c36; font-size: 11px; font-weight: 600; }
+@media (max-width: 900px) { .home-due-grid { grid-template-columns: 1fr; } }
 @media (max-width: 620px) {
   .upcoming-action-row { grid-template-columns: minmax(0, 1fr) 18px; gap: 8px; padding: 10px; }
   .upcoming-action-when { grid-column: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -909,6 +922,11 @@ a.nav-item { text-decoration: none; }
 .resource-list-icon { display: inline-flex; color: #1268d5; }
 .resource-list-label { flex: 1; }
 .resource-list-hint { display: inline-flex; align-items: center; gap: 4px; color: #69768b; font-size: 12px; font-weight: 500; }
+.resource-managed-item { display: grid; gap: 5px; }
+.resource-managed-item > .inline-link { justify-self: end; }
+.resource-admin-form { display: grid; gap: 10px; margin-top: 16px; padding-top: 15px; border-top: 1px solid #edf0f4; }
+.resource-admin-form small { color: #778498; font-size: 12px; }
+.resource-admin-form .button { justify-self: start; }
 a.button { text-decoration: none; }
 
 /* People / Proyectos */
@@ -1176,6 +1194,7 @@ a.button { text-decoration: none; }
 .stage-progress-segment { min-width: 0; height: 8px; flex: 1 1 0; border: 1px solid #000; border-radius: 2px; background: #fff; }
 .stage-progress-segment.previous { background: #BAE6FD; }
 .stage-progress-segment.selected { background: #2563EB; }
+.initiative-table .stage-progress { min-width: 100px; margin: 0; }
 .read-only-note { margin: 0 24px 12px; padding: 8px 12px; border: 1px solid #f1dcb9; border-radius: 6px; background: #fff8ec; color: #8a5a00; font-size: 13px; line-height: 1.5; }
 .dialog-heading .read-only-note { margin: 8px 0 0; }
 .unauthorized-page { max-width: 680px; display: flex; align-items: flex-start; gap: 15px; padding: 22px; border: 1px solid #e8edf2; border-radius: 8px; background: white; }
