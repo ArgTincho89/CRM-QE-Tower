@@ -3,7 +3,7 @@ import net from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import { migrateResolutionDate } from './db.js';
 import { startTestServer } from './testing.js';
-import { ADMIN_PROFILE_ID, fullPermissions } from '../src/permissions.js';
+import { ADMIN_PROFILE_ID, fullPermissions, normalizeScopes } from '../src/permissions.js';
 
 const OPPORTUNITY_PAYLOAD = {
   title: 'Modernización de la plataforma de datos',
@@ -160,6 +160,8 @@ describe('CRM API', () => {
         role: 'admin',
         profile: { id: ADMIN_PROFILE_ID, name: 'Administrador' },
         permissions: fullPermissions(),
+        scopes: normalizeScopes({}),
+        limited: false,
         mustChangePassword: false,
       });
       assert.match(first.setCookie, /^crm_session=/);
@@ -183,7 +185,7 @@ describe('CRM API', () => {
     }
   });
 
-  test('members can list and update records created by the admin', async () => {
+  test('members can list but cannot update commercial, project or master records created by the admin', async () => {
     const fresh = await startTestServer();
     try {
       const admin = await fresh.register({ email: 'shared-admin@example.com', name: 'Shared Admin' });
@@ -258,7 +260,7 @@ describe('CRM API', () => {
         body: { title: 'Member Opportunity' }, cookie: member.cookie,
       });
       for (const response of [updatedClient, updatedTower, updatedPerson, updatedInitiative, updatedOpportunity]) {
-        assert.equal(response.status, 200);
+        assert.equal(response.status, 403);
       }
 
       const [updatedClients, updatedTowers, updatedPeople, updatedInitiatives, updatedOpportunities] = await Promise.all([
@@ -269,17 +271,17 @@ describe('CRM API', () => {
         fresh.json('GET', '/api/opportunities', { cookie: member.cookie }),
       ]);
       const savedClient = updatedClients.body.records.find((record) => record.id === client.body.record.id);
-      assert.equal(savedClient.name, 'Member Client');
-      assert.equal(savedClient.sector, 'Finance');
+      assert.equal(savedClient.name, 'Admin Client');
+      assert.equal(savedClient.sector, 'Technology');
       const savedTower = updatedTowers.body.records.find((record) => record.id === tower.body.record.id);
-      assert.equal(savedTower.name, 'Member Tower');
-      assert.equal(savedTower.responsibleId, secondPerson.body.record.id);
-      assert.equal(savedTower.responsibleName, 'Replacement Responsible');
+      assert.equal(savedTower.name, 'Admin Tower');
+      assert.equal(savedTower.responsibleId, firstPerson.body.record.id);
+      assert.equal(savedTower.responsibleName, 'Admin Responsible');
       const savedPerson = updatedPeople.body.records.find((record) => record.id === firstPerson.body.record.id);
-      assert.equal(savedPerson.name, 'Member Responsible');
-      assert.equal(savedPerson.email, 'member-responsible@example.com');
-      assert.equal(updatedInitiatives.body.initiatives.find((record) => record.id === initiative.body.initiative.id).title, 'Member Initiative');
-      assert.equal(updatedOpportunities.body.opportunities.find((record) => record.id === opportunity.body.opportunity.id).title, 'Member Opportunity');
+      assert.equal(savedPerson.name, 'Admin Responsible');
+      assert.equal(savedPerson.email, 'admin-responsible@example.com');
+      assert.equal(updatedInitiatives.body.initiatives.find((record) => record.id === initiative.body.initiative.id).title, 'Admin Initiative');
+      assert.equal(updatedOpportunities.body.opportunities.find((record) => record.id === opportunity.body.opportunity.id).title, 'Admin Opportunity');
     } finally {
       await fresh.cleanup();
     }
@@ -356,6 +358,8 @@ describe('CRM API', () => {
       role: 'admin',
       profile: { id: ADMIN_PROFILE_ID, name: 'Administrador' },
       permissions: fullPermissions(),
+      scopes: normalizeScopes({}),
+      limited: false,
       mustChangePassword: false,
     });
 

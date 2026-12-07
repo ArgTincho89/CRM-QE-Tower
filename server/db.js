@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AGREEMENT_ID_PREFIX, INITIATIVE_ID_PREFIX, OPPORTUNITY_ID_PREFIX, planIdRename } from './ids.js';
 import { normalizeDeliveryTarget, normalizeNaq, parseTalentProfiles } from '../src/people.js';
-import { ADMIN_PROFILE_ID, ADMIN_PROFILE_NAME, MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, fullPermissions, memberPermissions } from '../src/permissions.js';
+import { ADMIN_PROFILE_ID, ADMIN_PROFILE_NAME, MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, fullPermissions, memberPermissions, noPermissions, normalizePermissions, normalizeScopes } from '../src/permissions.js';
 
 const SERVICES_COLUMNS = `id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE,
       description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
@@ -75,9 +75,9 @@ const SCHEMA_STATEMENTS = [
      description TEXT NOT NULL DEFAULT '',
      is_system INTEGER NOT NULL DEFAULT 0,
      permissions TEXT NOT NULL DEFAULT '{}',
-     created_at TEXT NOT NULL,
-     updated_at TEXT NOT NULL
-   )`,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
   `CREATE TABLE IF NOT EXISTS sessions (
      token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -212,7 +212,24 @@ const SCHEMA_STATEMENTS = [
        location TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL DEFAULT '',
        level_category TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`,
+  `CREATE TABLE IF NOT EXISTS user_scope_towers (
+       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+       PRIMARY KEY(user_id, tower_id)
      )`,
+  `CREATE TABLE IF NOT EXISTS user_scope_lobs (
+       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       lob_id TEXT NOT NULL REFERENCES lobs(id) ON DELETE CASCADE,
+       PRIMARY KEY(user_id, lob_id)
+     )`,
+  `CREATE TABLE IF NOT EXISTS user_team_members (
+       manager_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       member_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       PRIMARY KEY(manager_user_id, member_user_id),
+       CHECK(manager_user_id <> member_user_id)
+     )`,
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_user_team_member_one_team ON user_team_members(member_user_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_talents_name ON talents(name COLLATE NOCASE)',
   // A talent can belong to several LoBs and towers; talents.primary_tower_id marks the main tower.
   `CREATE TABLE IF NOT EXISTS talent_lobs (
@@ -427,11 +444,19 @@ export function applySchema(db) {
   const userColumns = db.prepare('PRAGMA table_info(users)').all().map((row) => row.name);
   if (!userColumns.includes('profile_id')) db.exec('ALTER TABLE users ADD COLUMN profile_id TEXT REFERENCES profiles(id)');
   if (!userColumns.includes('active')) db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+  if (!userColumns.includes('limited')) db.exec('ALTER TABLE users ADD COLUMN limited INTEGER NOT NULL DEFAULT 0');
   if (!userColumns.includes('must_change_password')) db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   if (!userColumns.includes('last_login_at')) db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
   if (!userColumns.includes('updated_at')) db.exec("ALTER TABLE users ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+  if (!userColumns.includes('talent_id')) db.exec('ALTER TABLE users ADD COLUMN talent_id TEXT REFERENCES talents(id) ON DELETE SET NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_talent_unique ON users(talent_id) WHERE talent_id IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_profile ON users(profile_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
+  const profileColumns = db.prepare('PRAGMA table_info(profiles)').all().map((row) => row.name);
+  if (!profileColumns.includes('scopes')) db.exec("ALTER TABLE profiles ADD COLUMN scopes TEXT NOT NULL DEFAULT '{}'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_user_scope_towers_user ON user_scope_towers(user_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_user_scope_lobs_user ON user_scope_lobs(user_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_user_team_members_manager ON user_team_members(manager_user_id)');
   const columns = db.prepare('PRAGMA table_info(opportunities)').all().map((row) => row.name);
   const additions = [
     ['number', "TEXT NOT NULL DEFAULT ''"],
@@ -637,6 +662,39 @@ export function runMigrations(db) {
 
 const USER_PROFILES_MARKER = 'user_profiles_v1';
 
+const DEFAULT_PROFILE_DEFINITIONS = [
+  {
+    id: 'qe-direction', name: 'Dirección QE', description: 'Visión global de QE con edición comercial, de proyectos y personas.',
+    grants: { opportunities: ['view', 'edit', 'delete', 'export'], initiatives: ['view', 'edit', 'delete', 'export'], agreements: ['view', 'edit', 'delete', 'export'], projects: ['view', 'edit', 'delete', 'export'], people: ['view', 'edit', 'export'], performance: ['view', 'edit', 'export'], training: ['view', 'edit', 'export'], reports: ['view', 'export'], masterData: ['view', 'edit'] },
+  },
+  {
+    id: 'commercial-manager', name: 'Gestor comercial', description: 'Gestión comercial y de proyectos; Personas solo en lectura.',
+    grants: { opportunities: ['view', 'edit', 'delete', 'export'], initiatives: ['view', 'edit', 'delete', 'export'], agreements: ['view', 'edit', 'export'], projects: ['view', 'edit', 'export'], people: ['view'], training: ['view'], reports: ['view', 'export'], masterData: ['view'] },
+    scopes: { reports: 'own' },
+  },
+  {
+    id: 'team-lead', name: 'Responsable de equipo', description: 'Acceso acotado a sus towers, LoB y equipo asignados.',
+    grants: { opportunities: ['view', 'export'], initiatives: ['view', 'export'], agreements: ['view'], projects: ['view', 'edit', 'export'], people: ['view', 'edit', 'export'], performance: ['view', 'edit'], training: ['view', 'edit', 'export'], reports: ['view', 'export'], masterData: ['view'] },
+    scopes: { projects: 'towers', people: 'team', performance: 'team', training: 'team', reports: 'team' },
+  },
+];
+
+function profilePermissions(grants = {}) {
+  const permissions = noPermissions();
+  for (const [moduleId, actions] of Object.entries(grants)) {
+    for (const action of actions) if (permissions[moduleId] && Object.hasOwn(permissions[moduleId], action)) permissions[moduleId][action] = true;
+  }
+  return normalizePermissions(permissions);
+}
+
+function parsePermissionsJson(raw) {
+  try { return JSON.parse(raw || '{}'); } catch { return {}; }
+}
+
+function defaultProfileScopes(scopes = {}) {
+  return normalizeScopes(scopes);
+}
+
 /**
  * Seeds the two system profiles and assigns a profile to every user that has none. Runs on every
  * boot and only fills gaps, so it is idempotent and never overrides an administrator's choice:
@@ -651,7 +709,32 @@ export function migrateUserProfiles(db, now = new Date()) {
   withTransaction(db, () => {
     const insert = db.prepare('INSERT OR IGNORE INTO profiles (id, name, description, is_system, permissions, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)');
     insert.run(ADMIN_PROFILE_ID, ADMIN_PROFILE_NAME, 'Acceso completo a todos los módulos y a la administración de usuarios y perfiles.', JSON.stringify(fullPermissions()), stamp, stamp);
-    insert.run(MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, 'Acceso a todos los módulos operativos, sin administración de usuarios y perfiles.', JSON.stringify(memberPermissions()), stamp, stamp);
+    insert.run(MEMBER_PROFILE_ID, MEMBER_PROFILE_NAME, 'Lectura comercial y de proyectos; Personas, desempeño y Formación limitadas a la ficha propia.', JSON.stringify(memberPermissions()), stamp, stamp);
+    const storedMember = db.prepare('SELECT permissions FROM profiles WHERE id = ?').get(MEMBER_PROFILE_ID);
+    if (storedMember) {
+      const legacyMember = fullPermissions();
+      for (const action of Object.keys(legacyMember.users)) legacyMember.users[action] = false;
+      for (const moduleId of ['opportunities', 'initiatives', 'agreements', 'projects', 'people', 'performance']) {
+        legacyMember[moduleId].export = false;
+      }
+      if (JSON.stringify(normalizePermissions(parsePermissionsJson(storedMember.permissions))) === JSON.stringify(legacyMember)) {
+        db.prepare('UPDATE profiles SET permissions = ? WHERE id = ?').run(JSON.stringify(memberPermissions()), MEMBER_PROFILE_ID);
+      }
+    }
+    for (const profile of DEFAULT_PROFILE_DEFINITIONS) {
+      db.prepare('INSERT OR IGNORE INTO profiles (id, name, description, is_system, permissions, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)')
+        .run(profile.id, profile.name, profile.description, JSON.stringify(profilePermissions(profile.grants)), stamp, stamp);
+    }
+    const scopesColumn = db.prepare('PRAGMA table_info(profiles)').all().some((row) => row.name === 'scopes');
+    if (scopesColumn) {
+      const defaults = new Map([
+        [ADMIN_PROFILE_ID, defaultProfileScopes()],
+        [MEMBER_PROFILE_ID, defaultProfileScopes({ people: 'own', performance: 'own', training: 'own', reports: 'own' })],
+        ...DEFAULT_PROFILE_DEFINITIONS.map((profile) => [profile.id, defaultProfileScopes(profile.scopes)]),
+      ]);
+      const updateScopes = db.prepare("UPDATE profiles SET scopes = ? WHERE id = ? AND (scopes = '{}' OR scopes IS NULL)");
+      for (const [id, scopes] of defaults) updateScopes.run(JSON.stringify(scopes), id);
+    }
     db.prepare("UPDATE users SET profile_id = ? WHERE profile_id IS NULL AND role = 'admin'").run(ADMIN_PROFILE_ID);
     db.prepare('UPDATE users SET profile_id = ? WHERE profile_id IS NULL').run(MEMBER_PROFILE_ID);
     if (!db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(USER_PROFILES_MARKER)) {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getSessionUser } from './auth.js';
+import { assertRecordInAnyScope, assertRecordInScope, isRecordInAnyScope, isRecordInScope } from './dataScope.js';
 import { parseSpanishNumber } from './csv.js';
 import { withTransaction } from './db.js';
 import { HttpError, readJson, sendJson } from './http.js';
@@ -816,11 +817,14 @@ function appendEvent(db, resource, { id, user, action, detail = {}, now }) {
 }
 
 function listResource(ctx, req, res, resource) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const rows = ctx.db.prepare(`${resource.select} ${resource.order}`).all();
+  const visibleRows = rows.filter((row) => resource.scopeModules
+    ? isRecordInAnyScope(ctx.db, user, resource.scopeModules, resource.entityType, row.id)
+    : isRecordInScope(ctx.db, user, resource.moduleId, resource.entityType, row.id));
   const loaded = loadRelations(ctx.db, resource);
   const links = resource.linkEntityType ? loadWorkspaceLinksByEntity(ctx.db, resource.linkEntityType) : null;
-  sendJson(res, 200, { records: rows.map((row) => toRecord(resource, row, loaded, links)) });
+  sendJson(res, 200, { records: visibleRows.map((row) => toRecord(resource, row, loaded, links)) });
 }
 
 /** Parses, validates and inserts one record inside the caller's transaction; returns its id. */
@@ -838,6 +842,7 @@ function insertRecord(db, resource, body, { user, now }) {
   for (const rel of resource.relations || []) rel.replace(db, id, relations[rel.key]);
   if (resource.linkEntityType) replaceWorkspaceLinks(db, resource.linkEntityType, id, links, user, now);
   appendEvent(db, resource, { id, user, action: 'created', now });
+  assertRecordInScope(db, user, resource.moduleId, resource.entityType, id, resource.notFound);
   return id;
 }
 
@@ -883,6 +888,7 @@ async function updateResource(ctx, req, res, resource, rawId) {
   withTransaction(ctx.db, () => {
     const existing = ctx.db.prepare(`SELECT * FROM ${resource.table} WHERE id = ?`).get(id);
     if (!existing) throw new HttpError(404, 'not_found', resource.notFound);
+    assertRecordInScope(ctx.db, user, resource.moduleId, resource.entityType, id, resource.notFound);
     const merged = { ...existing };
     for (const [column, parser] of resource.fields) {
       if (Object.hasOwn(body, parser.key)) merged[column] = parser.parse(body[parser.key], ctx.db);
@@ -905,6 +911,7 @@ async function updateResource(ctx, req, res, resource, rawId) {
       .run(...changed.map((column) => merged[column]), now, id);
     for (const rel of changedRelations) rel.replace(ctx.db, id, relations[rel.key]);
     if (linksChanged) replaceWorkspaceLinks(ctx.db, resource.linkEntityType, id, nextLinks, user, now);
+    assertRecordInScope(ctx.db, user, resource.moduleId, resource.entityType, id, resource.notFound);
     const fields = [...changed.map(camelCase), ...changedRelations.map((rel) => rel.key), ...(linksChanged ? ['links'] : [])];
     appendEvent(ctx.db, resource, { id, user, action: 'updated', detail: { fields }, now });
   });
@@ -928,11 +935,12 @@ function collectDeleteLinks(db, resource, row) {
 }
 
 function deleteResource(ctx, req, res, resource, rawId) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const id = decodeId(rawId);
   withTransaction(ctx.db, () => {
     const row = getRow(ctx.db, resource, id);
     if (!row) throw new HttpError(404, 'not_found', resource.notFound);
+    assertRecordInScope(ctx.db, user, resource.moduleId, resource.entityType, id, resource.notFound);
     const { links, message } = collectDeleteLinks(ctx.db, resource, row);
     if (links.length > 0) throw new HttpError(409, `${resource.entityType}_in_use`, message);
     ctx.db.prepare('DELETE FROM entity_events WHERE entity_type = ? AND entity_id = ?').run(resource.entityType, id);
@@ -953,10 +961,12 @@ function deleteResource(ctx, req, res, resource, rawId) {
 
 /** `GET /api/<resource>/<id>/links`: what would block deleting the record, before asking to confirm. */
 function getDeleteLinks(ctx, req, res, resource, rawId) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const id = decodeId(rawId);
   const row = getRow(ctx.db, resource, id);
   if (!row) throw new HttpError(404, 'not_found', resource.notFound);
+  if (resource.scopeModules) assertRecordInAnyScope(ctx.db, user, resource.scopeModules, resource.entityType, id, 'view', resource.notFound);
+  else assertRecordInScope(ctx.db, user, resource.moduleId, resource.entityType, id, resource.notFound);
   const { links, message } = collectDeleteLinks(ctx.db, resource, row);
   sendJson(res, 200, { blocked: links.length > 0, links, message });
 }
@@ -967,14 +977,15 @@ function getDeleteLinks(ctx, req, res, resource, rawId) {
  * Only `sort_order` changes (no other column, no `updated_at`, no history event).
  */
 async function reorderTalents(ctx, req, res) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const body = await readJson(req);
   const ids = body?.ids;
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || id === '') || new Set(ids).size !== ids.length) {
     throw validationError('El orden debe ser una lista de talentos sin repetir.', 'ids');
   }
   const order = withTransaction(ctx.db, () => {
-    const current = ctx.db.prepare('SELECT id, sort_order FROM talents ORDER BY sort_order, name COLLATE NOCASE').all();
+    const current = ctx.db.prepare('SELECT id, sort_order FROM talents ORDER BY sort_order, name COLLATE NOCASE').all()
+      .filter((row) => isRecordInScope(ctx.db, user, 'people', 'talent', row.id));
     const known = new Set(current.map((row) => row.id));
     if (ids.some((id) => !known.has(id))) throw validationError('Alguno de los talentos indicados no existe.', 'ids');
     const listed = new Set(ids);
@@ -988,6 +999,13 @@ async function reorderTalents(ctx, req, res) {
 }
 
 const RESOURCE_NAMES = Object.keys(RESOURCES).join('|');
+const RESOURCE_MODULES = {
+  talents: 'people', 'activity-catalog': 'people', 'talent-skills': 'people', assignments: 'people',
+  'performance-reviews': 'performance', 'training-catalog': 'training', 'talent-certifications': 'training',
+  'training-strategies': 'training', 'training-plan': 'training', projects: 'projects', 'delivery-projects': 'projects',
+};
+const RESOURCE_SCOPE_MODULES = { talents: ['people', 'training', 'performance', 'projects'] };
+const scopedResource = (key) => ({ ...RESOURCES[key], moduleId: RESOURCE_MODULES[key], scopeModules: RESOURCE_SCOPE_MODULES[key] });
 const COLLECTION_PATTERN = new RegExp(`^/api/(${RESOURCE_NAMES})$`);
 const ITEM_PATTERN = new RegExp(`^/api/(${RESOURCE_NAMES})/([^/]+)$`);
 const LINKS_PATTERN = new RegExp(`^/api/(${RESOURCE_NAMES})/([^/]+)/links$`);
@@ -1004,18 +1022,18 @@ export function routeOperationsApi(ctx, req, res, pathname) {
   const links = LINKS_PATTERN.exec(pathname);
   if (links) {
     if (req.method !== 'GET') return rejectMethod(res, 'GET');
-    return Promise.resolve(getDeleteLinks(ctx, req, res, RESOURCES[links[1]], links[2]));
+    return Promise.resolve(getDeleteLinks(ctx, req, res, scopedResource(links[1]), links[2]));
   }
   const collection = COLLECTION_PATTERN.exec(pathname);
   if (collection) {
-    const resource = RESOURCES[collection[1]];
+    const resource = scopedResource(collection[1]);
     if (req.method === 'GET') return Promise.resolve(listResource(ctx, req, res, resource));
     if (req.method === 'POST') return createResource(ctx, req, res, resource);
     return rejectMethod(res, 'GET', 'POST');
   }
   const item = ITEM_PATTERN.exec(pathname);
   if (item) {
-    const resource = RESOURCES[item[1]];
+    const resource = scopedResource(item[1]);
     if (req.method === 'PATCH') return updateResource(ctx, req, res, resource, item[2]);
     if (req.method === 'DELETE') return Promise.resolve(deleteResource(ctx, req, res, resource, item[2]));
     return rejectMethod(res, 'PATCH', 'DELETE');

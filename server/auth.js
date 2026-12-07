@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { parseCookies, serializeCookie } from './http.js';
-import { ADMIN_PROFILE_ID, fullPermissions, noPermissions, normalizePermissions } from '../src/permissions.js';
+import { ADMIN_PROFILE_ID, fullPermissions, noPermissions, normalizePermissions, normalizeScopes } from '../src/permissions.js';
 
 const scryptAsync = promisify(scrypt);
 
@@ -223,8 +223,8 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
   const tokenHash = hashSessionToken(token);
   const row = db
     .prepare(
-      `SELECT s.expires_at, s.last_activity_at, s.created_at, u.id, u.email, u.name, u.role,
-              u.active, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions
+      `SELECT s.expires_at, s.last_activity_at, s.created_at, u.id, u.email, u.name, u.role, u.talent_id,
+              u.active, u.limited, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions, p.scopes AS profile_scopes
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          LEFT JOIN profiles p ON p.id = u.profile_id
@@ -261,6 +261,9 @@ export function getSessionUser(req, { db, config }, now = new Date()) {
     profileId: row.profile_id || '',
     profileName: row.profile_name || '',
     permissions: effectivePermissions(row.profile_id, row.profile_permissions),
+    scopes: effectiveScopes(row.profile_id, row.profile_scopes),
+    scopeAssignments: loadScopeAssignments(db, row.id, row.talent_id),
+    limited: Number(row.limited) === 1,
     mustChangePassword: Number(row.must_change_password) === 1,
   };
 }
@@ -281,10 +284,28 @@ export function effectivePermissions(profileId, rawPermissions) {
   return normalizePermissions(parsed);
 }
 
+export function effectiveScopes(profileId, rawScopes) {
+  if (!profileId || profileId === ADMIN_PROFILE_ID) return normalizeScopes({});
+  let parsed = {};
+  try { parsed = JSON.parse(rawScopes || '{}'); } catch { parsed = {}; }
+  return normalizeScopes(parsed);
+}
+
+function loadScopeAssignments(db, userId, talentId) {
+  return {
+    talentId: talentId || '',
+    towerIds: db.prepare('SELECT tower_id FROM user_scope_towers WHERE user_id = ? ORDER BY tower_id').all(userId).map((row) => row.tower_id),
+    lobIds: db.prepare('SELECT lob_id FROM user_scope_lobs WHERE user_id = ? ORDER BY lob_id').all(userId).map((row) => row.lob_id),
+    memberUserIds: db.prepare('SELECT member_user_id FROM user_team_members WHERE manager_user_id = ? ORDER BY member_user_id').all(userId).map((row) => row.member_user_id),
+    memberTalentIds: db.prepare(`SELECT t.id AS talent_id FROM user_team_members tm JOIN users u ON u.id = tm.member_user_id
+      JOIN talents t ON t.id = u.talent_id WHERE tm.manager_user_id = ?`).all(userId).map((row) => row.talent_id),
+  };
+}
+
 /** The account of `userId` in the same shape as getSessionUser, or null when it does not exist. */
 export function loadAccountUser(db, userId) {
   const row = db.prepare(
-    `SELECT u.id, u.email, u.name, u.role, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions
+    `SELECT u.id, u.email, u.name, u.role, u.talent_id, u.limited, u.must_change_password, u.profile_id, p.name AS profile_name, p.permissions AS profile_permissions, p.scopes AS profile_scopes
        FROM users u LEFT JOIN profiles p ON p.id = u.profile_id WHERE u.id = ?`,
   ).get(userId);
   if (!row) return null;
@@ -296,6 +317,9 @@ export function loadAccountUser(db, userId) {
     profileId: row.profile_id || '',
     profileName: row.profile_name || '',
     permissions: effectivePermissions(row.profile_id, row.profile_permissions),
+    scopes: effectiveScopes(row.profile_id, row.profile_scopes),
+    scopeAssignments: loadScopeAssignments(db, row.id, row.talent_id),
+    limited: Number(row.limited) === 1,
     mustChangePassword: Number(row.must_change_password) === 1,
   };
 }

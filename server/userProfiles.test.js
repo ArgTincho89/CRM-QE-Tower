@@ -30,9 +30,10 @@ describe('user profiles migration', () => {
     try {
       let db = openDatabase(fixture.dbPath);
       const profiles = db.prepare('SELECT id, name, is_system, permissions FROM profiles ORDER BY id').all();
-      assert.deepEqual(profiles.map((row) => [row.id, row.name, row.is_system]), [[ADMIN_PROFILE_ID, 'Administrador', 1], [MEMBER_PROFILE_ID, 'Miembro', 1]]);
-      assert.deepEqual(JSON.parse(profiles[0].permissions), fullPermissions());
-      assert.deepEqual(JSON.parse(profiles[1].permissions), memberPermissions());
+      assert.deepEqual(profiles.map((row) => row.id), ['administrator', 'commercial-manager', 'member', 'qe-direction', 'team-lead']);
+      assert.ok(profiles.every((row) => Number(row.is_system) === 1));
+      assert.deepEqual(JSON.parse(profiles.find((row) => row.id === ADMIN_PROFILE_ID).permissions), fullPermissions());
+      assert.deepEqual(JSON.parse(profiles.find((row) => row.id === MEMBER_PROFILE_ID).permissions), memberPermissions());
       const users = db.prepare('SELECT id, profile_id, active, must_change_password FROM users ORDER BY id').all().map((row) => ({ ...row }));
       assert.deepEqual(users, [
         { id: 'u-admin', profile_id: ADMIN_PROFILE_ID, active: 1, must_change_password: 0 },
@@ -42,7 +43,7 @@ describe('user profiles migration', () => {
       db.prepare("UPDATE profiles SET permissions = '{}' WHERE id = ?").run(MEMBER_PROFILE_ID);
       closeDatabase(db);
       db = openDatabase(fixture.dbPath);
-      assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM profiles').get().count), 2);
+       assert.equal(Number(db.prepare('SELECT COUNT(*) AS count FROM profiles').get().count), 5);
       assert.equal(db.prepare('SELECT permissions FROM profiles WHERE id = ?').get(MEMBER_PROFILE_ID).permissions, '{}');
       assert.equal(db.prepare("SELECT profile_id FROM users WHERE id = 'u-member'").get().profile_id, MEMBER_PROFILE_ID);
       closeDatabase(db);
@@ -87,6 +88,9 @@ describe('route access table', () => {
       assert.deepEqual(modules('POST', '/api/opportunities/OP-1/comments'), ['opportunities:view']);
       assert.deepEqual(modules('POST', '/api/delivery-projects/P-1/actions'), ['projects:edit']);
       assert.deepEqual(modules('GET', '/api/admin/users'), ['users:view']);
+      assert.deepEqual(modules('GET', '/api/admin/users/u1/export'), ['users:export']);
+      assert.deepEqual(modules('POST', '/api/admin/users/u1/anonymize'), ['users:delete']);
+      assert.deepEqual(modules('POST', '/api/admin/talents/T-1/anonymize'), ['users:delete']);
       assert.deepEqual(modules('DELETE', '/api/admin/profiles/x'), ['users:delete']);
       assert.equal(resolveRouteAccess(db, 'POST', '/api/auth/login').public, true);
     } finally {
@@ -107,8 +111,8 @@ describe('users and profiles API', () => {
     return response;
   }
 
-  async function createProfile(name, permissions) {
-    const response = await app.json('POST', '/api/admin/profiles', { cookie: admin, body: { name, description: `${name} profile`, permissions } });
+  async function createProfile(name, permissions, scopes = {}) {
+    const response = await app.json('POST', '/api/admin/profiles', { cookie: admin, body: { name, description: `${name} profile`, permissions, scopes } });
     assert.equal(response.status, 201, JSON.stringify(response.body));
     return response.body.profile;
   }
@@ -157,11 +161,326 @@ describe('users and profiles API', () => {
   test('anonymous requests stay 401 on protected routes', async () => {
     assert.equal((await app.json('GET', '/api/opportunities')).status, 401);
     assert.equal((await app.json('GET', '/api/admin/users')).status, 401);
+    assert.equal((await app.json('GET', '/api/talents/T-PRIVATE')).status, 401);
+  });
+
+  test('own and team people scopes filter lists and direct IDs without inferring identity', async () => {
+    const now = new Date().toISOString();
+    const addTalent = app.db.prepare('INSERT INTO talents (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    addTalent.run('T-OWN-SCOPE', 'Own Scope Person', now, now);
+    addTalent.run('T-TEAM-SCOPE', 'Team Scope Person', now, now);
+    addTalent.run('T-OTHER-SCOPE', 'Other Scope Person', now, now);
+
+    const ownProfile = await createProfile('Own scope profile', { people: { view: true, edit: true } }, { people: 'own' });
+    const own = await activeSession('own-scope@example.com', ownProfile.id);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${own.user.id}`, { cookie: admin, body: { talentId: 'T-OWN-SCOPE' } })).status, 200);
+    const ownRows = await app.json('GET', '/api/talents', { cookie: own.cookie });
+    assert.deepEqual(ownRows.body.records.map((row) => row.id), ['T-OWN-SCOPE']);
+    assert.equal((await app.json('GET', '/api/talents/T-OTHER-SCOPE', { cookie: own.cookie })).status, 404);
+    assert.equal((await app.json('PATCH', '/api/talents/T-OTHER-SCOPE', { cookie: own.cookie, body: { name: 'Out of scope' } })).status, 404);
+
+    const memberProfile = await createProfile('Team member scope profile', { people: { view: true } }, { people: 'own' });
+    const member = await activeSession('team-member-scope@example.com', memberProfile.id);
+    const duplicateLink = await app.json('PATCH', `/api/admin/users/${member.user.id}`, { cookie: admin, body: { talentId: 'T-OWN-SCOPE' } });
+    assert.equal(duplicateLink.status, 409);
+    assert.equal(duplicateLink.body.error.code, 'talent_already_linked');
+    assert.equal((await app.json('PATCH', `/api/admin/users/${member.user.id}`, { cookie: admin, body: { talentId: 'T-TEAM-SCOPE' } })).status, 200);
+    const managerProfile = await createProfile('Team scope profile', { people: { view: true, edit: true } }, { people: 'team' });
+    const manager = await activeSession('team-lead-scope@example.com', managerProfile.id);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${manager.user.id}`, { cookie: admin, body: { teamMemberIds: [member.user.id] } })).status, 200);
+    const teamRows = await app.json('GET', '/api/talents', { cookie: manager.cookie });
+    assert.deepEqual(teamRows.body.records.map((row) => row.id).sort(), ['T-TEAM-SCOPE']);
+    assert.equal((await app.json('GET', '/api/talents/T-OTHER-SCOPE', { cookie: manager.cookie })).status, 404);
+  });
+
+  test('assigned tower scopes filter opportunities and profile changes apply on the next request', async () => {
+    const now = new Date().toISOString();
+    const addTower = app.db.prepare('INSERT INTO towers (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    addTower.run('TOWER-SCOPE-A', 'Scope Tower A', now, now);
+    addTower.run('TOWER-SCOPE-B', 'Scope Tower B', now, now);
+    const createOpportunity = async (towerId, title) => {
+      const response = await app.json('POST', '/api/opportunities', { cookie: admin, body: {
+        title, account: 'Grupo Albor', amount: '1000', stage: 'prospecting', tower: towerId, towerId, towerIds: [towerId],
+        owner: 'Ana', due: '12 jun', opportunityType: 'staffing',
+      } });
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      return response.body.opportunity.id;
+    };
+    const allowedId = await createOpportunity('TOWER-SCOPE-A', 'Assigned tower opportunity');
+    const deniedOpportunityId = await createOpportunity('TOWER-SCOPE-B', 'Unassigned tower opportunity');
+    for (const [id, text] of [[allowedId, 'Allowed tower action'], [deniedOpportunityId, 'Hidden tower action']]) {
+      const action = await app.json('POST', `/api/opportunities/${id}/actions`, { cookie: admin, body: { text, kind: 'action', dueDate: '2026-12-20' } });
+      assert.equal(action.status, 201, JSON.stringify(action.body));
+    }
+    const profile = await createProfile('Tower scope profile', {
+      opportunities: { view: true }, calendar: { view: true }, reports: { view: true, export: true },
+    }, { opportunities: 'towers' });
+    const scoped = await activeSession('tower-scope@example.com', profile.id);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${scoped.user.id}`, { cookie: admin, body: { towerIds: ['TOWER-SCOPE-A'] } })).status, 200);
+    let rows = await app.json('GET', '/api/opportunities', { cookie: scoped.cookie });
+    assert.deepEqual(rows.body.opportunities.map((row) => row.id), [allowedId]);
+    assert.equal((await app.json('GET', `/api/opportunities/${rows.body.opportunities[0].id}/events`, { cookie: scoped.cookie })).status, 200);
+    const deniedId = app.db.prepare("SELECT id FROM opportunities WHERE title = 'Unassigned tower opportunity'").get().id;
+    assert.equal((await app.json('GET', `/api/opportunities/${deniedId}/events`, { cookie: scoped.cookie })).status, 404);
+    const calendar = await app.json('GET', '/api/actions', { cookie: scoped.cookie });
+    assert.deepEqual(calendar.body.actions.map((item) => item.text), ['Allowed tower action']);
+    const annual = await app.json('GET', `/api/reports/monthly?year=${new Date().getUTCFullYear()}`, { cookie: scoped.cookie });
+    assert.equal(annual.body.months.reduce((sum, month) => sum + month.opportunities.total, 0), 1);
+    assert.equal((await app.json('PATCH', `/api/admin/profiles/${profile.id}`, { cookie: admin, body: { scopes: { opportunities: 'global' } } })).status, 200);
+    rows = await app.json('GET', '/api/opportunities', { cookie: scoped.cookie });
+    assert.equal(rows.body.opportunities.length, 2);
+  });
+
+  test('report aggregates omit source modules the profile cannot view', async () => {
+    const now = new Date().toISOString();
+    const opportunity = await app.json('POST', '/api/opportunities', { cookie: admin, body: {
+      title: 'Report permission fixture', account: 'Grupo Albor', amount: '1000', stage: 'prospecting', tower: 'Data', owner: 'Ana', due: '12 jun', opportunityType: 'staffing',
+    } });
+    assert.equal(opportunity.status, 201);
+
+    const reportsOnly = await createProfile('Reports only', { reports: { view: true } });
+    const deniedSources = await activeSession('reports-only@example.com', reportsOnly.id);
+    const denied = await app.json('GET', `/api/reports/monthly?year=${new Date().getUTCFullYear()}`, { cookie: deniedSources.cookie });
+    assert.equal(denied.status, 200);
+    assert.equal(denied.body.totals.opportunities.total, 0);
+    assert.equal(denied.body.totals.initiativesWorked, 0);
+    assert.equal((await app.json('GET', '/api/reports/monthly-snapshots', { cookie: deniedSources.cookie })).status, 403);
+    const liveDenied = await app.json('GET', '/api/reports/monthly-live', { cookie: deniedSources.cookie });
+    assert.equal(liveDenied.status, 200);
+    assert.equal(liveDenied.body.report.opportunities.created.count, 0);
+
+    const permittedProfile = await createProfile('Opportunity reports', { reports: { view: true }, opportunities: { view: true } });
+    const permitted = await activeSession('opportunity-reports@example.com', permittedProfile.id);
+    const allowed = await app.json('GET', `/api/reports/monthly?year=${new Date().getUTCFullYear()}`, { cookie: permitted.cookie });
+    assert.equal(allowed.status, 200);
+    assert.ok(allowed.body.totals.opportunities.total > 0);
+    assert.equal((await app.json('GET', '/api/opportunities', { cookie: deniedSources.cookie })).status, 403);
+  });
+
+  test('training strategies require a derivable global data scope', async () => {
+    const created = await app.json('POST', '/api/training-strategies', { cookie: admin, body: { year: 2096, title: 'Scoped strategy fixture' } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const strategyId = created.body.record.id;
+
+    const globalProfile = await createProfile('Global strategy reader', { training: { view: true } });
+    const globalReader = await activeSession('global-strategy@example.com', globalProfile.id);
+    const visible = await app.json('GET', '/api/training-strategies', { cookie: globalReader.cookie });
+    assert.equal(visible.status, 200);
+    assert.ok(visible.body.records.some((record) => record.id === strategyId));
+    assert.equal((await app.json('GET', `/api/training-strategies/${strategyId}`, { cookie: globalReader.cookie })).status, 405);
+
+    for (const scope of ['own', 'team', 'towers']) {
+      const scopedProfile = await createProfile(`${scope} strategy reader`, { training: { view: true } }, { training: scope });
+      const scopedReader = await activeSession(`${scope}-strategy@example.com`, scopedProfile.id);
+      const list = await app.json('GET', '/api/training-strategies', { cookie: scopedReader.cookie });
+      assert.equal(list.status, 403);
+      assert.equal(list.body.error.code, 'scope_unavailable');
+      assert.equal((await app.json('GET', `/api/training-strategies/${strategyId}`, { cookie: scopedReader.cookie })).status, 403);
+    }
+  });
+
+  test('user export is explicit and admin anonymization scrubs linked identity data while preserving stable relations', async () => {
+    const viewOnly = await createProfile('User data viewer', { users: { view: true } });
+    const viewer = await activeSession('user-data-viewer@example.com', viewOnly.id);
+    const target = await activeSession('privacy.target@example.com', MEMBER_PROFILE_ID);
+    const targetId = target.user.id;
+    const deniedExport = await app.json('GET', `/api/admin/users/${targetId}/export`, { cookie: viewer.cookie });
+    assert.equal(deniedExport.status, 403);
+
+    const exportProfile = await createProfile('User data exporter', { users: { export: true } });
+    const exporter = await activeSession('user-data-exporter@example.com', exportProfile.id);
+    const exported = await app.json('GET', `/api/admin/users/${targetId}/export`, { cookie: exporter.cookie });
+    assert.equal(exported.status, 200);
+    assert.equal(exported.body.account.email, 'privacy.target@example.com');
+
+    const adminOnlyProfile = await createProfile('Delete permission without admin', { users: { delete: true } });
+    const nonAdmin = await activeSession('non-admin-anonymizer@example.com', adminOnlyProfile.id);
+    const deniedAnonymize = await app.json('POST', `/api/admin/users/${targetId}/anonymize`, { cookie: nonAdmin.cookie, body: {} });
+    assert.equal(deniedAnonymize.status, 403);
+    const deniedTalentAnonymize = await app.json('POST', '/api/admin/talents/T-NOT-OWNED/anonymize', { cookie: nonAdmin.cookie, body: {} });
+    assert.equal(deniedTalentAnonymize.status, 403);
+
+    const talentId = 'T-ANON-PRIVACY';
+    const createdAt = new Date().toISOString();
+    const snapshotOpportunity = await app.json('POST', '/api/opportunities', { cookie: admin, body: {
+      title: 'Anonymization snapshot fixture', account: 'Grupo Albor', amount: '1000', stage: 'prospecting', tower: 'Data', owner: 'Ana', due: '12 jun', opportunityType: 'staffing',
+    } });
+    assert.equal(snapshotOpportunity.status, 201);
+    app.db.prepare('INSERT INTO talents (id, name, first_name, last_name, second_last_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(talentId, 'Privacy Talent', 'Privacy', 'Talent', '', createdAt, createdAt);
+    app.db.prepare('UPDATE talents SET location = ?, category = ?, profile = ?, level_category = ?, role = ? WHERE id = ?')
+      .run('Madrid', 'QA Engineer', 'Automation', 'Senior', 'Engineer', talentId);
+    app.db.prepare(`INSERT INTO activity_catalog (id, name, created_at) VALUES ('ACT-ANON-PRIVACY', 'Privacy activity', ?)`)
+      .run(createdAt);
+    app.db.prepare(`INSERT INTO talent_skills (id, talent_id, activity_id, certificate, comment, career_level, created_at, updated_at)
+      VALUES ('SKILL-ANON-PRIVACY', ?, 'ACT-ANON-PRIVACY', ?, ?, ?, ?, ?)`)
+      .run(talentId, 'Privacy Subject Certificate', 'PRIVACY SUBJECT and privacy talent wrote this', 'Privacy Subject - Talent', createdAt, createdAt);
+    app.db.prepare(`INSERT INTO assignments (id, talent_id, percentage, created_at, updated_at)
+      VALUES ('ASSIGN-ANON-PRIVACY', ?, 40, ?, ?)`)
+      .run(talentId, createdAt, createdAt);
+    app.db.prepare(`INSERT INTO training_plan (id, talent_id, task, course_name, evidence, next_step, created_at, updated_at)
+      VALUES ('PLAN-ANON-PRIVACY', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(talentId, 'Privacy Subject follow-up', 'Privacy Talent course', 'privacy.target@example.com', 'PRIVACY SUBJECT next step', createdAt, createdAt);
+    app.db.prepare(`INSERT INTO training_catalog (id, name, created_at, updated_at) VALUES ('COURSE-ANON-PRIVACY', 'Privacy certification', ?, ?)`)
+      .run(createdAt, createdAt);
+    app.db.prepare(`INSERT INTO talent_certifications (id, talent_id, course_id, notes, created_at, updated_at)
+      VALUES ('CERT-ANON-PRIVACY', ?, 'COURSE-ANON-PRIVACY', ?, ?, ?)`)
+      .run(talentId, 'Privacy Subject earned this', createdAt, createdAt);
+    app.db.prepare(`INSERT INTO performance_reviews (id, talent_id, year, objective, notes, result_comment, created_at, updated_at)
+      VALUES ('REVIEW-ANON-PRIVACY', ?, 2026, ?, ?, ?, ?, ?)`)
+      .run(talentId, 'Privacy Subject objective', 'Privacy Talent notes', 'privacy.target@example.com result', createdAt, createdAt);
+    app.db.prepare(`INSERT INTO delivery_projects (id, name, talent_id, description, created_at, updated_at)
+      VALUES ('PROJECT-ANON-PRIVACY', 'Privacy Talent project', ?, 'Privacy Subject delivery', ?, ?)`)
+      .run(talentId, createdAt, createdAt);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${targetId}`, { cookie: admin, body: { name: 'Privacy Subject', talentId } })).status, 200);
+    app.db.prepare(`INSERT INTO entity_comments (id, entity_type, entity_id, user_id, user_name, body, mentions, edited, created_at, updated_at)
+      VALUES (?, 'opportunity', 'OP-ANON-PRIVACY', ?, ?, ?, ?, 0, ?, ?)`)
+      .run('COMMENT-ANON-PRIVACY', targetId, 'Privacy Subject', 'Privacy Subject (privacy.target@example.com) linked to PRIVACY TALENT; repeated: privacy subject. Keep this common substring: privacy.', JSON.stringify([targetId]), createdAt, createdAt);
+    app.db.prepare(`INSERT INTO entity_events (entity_type, entity_id, user_id, user_name, action, detail, created_at)
+      VALUES ('user', ?, ?, ?, 'updated', ?, ?)`)
+      .run(targetId, targetId, 'Privacy Subject', JSON.stringify({ changes: { name: { from: 'privacy-target', to: 'Privacy Subject' }, email: { from: 'privacy.target@example.com' } } }), createdAt);
+    app.db.prepare(`INSERT INTO card_events (card_id, user_id, user_name, action, detail, created_at) VALUES (?, ?, ?, 'updated', ?, ?)`)
+      .run(snapshotOpportunity.body.opportunity.id, targetId, 'Privacy Subject', 'Privacy Subject privacy.target@example.com', createdAt);
+    app.db.prepare(`INSERT INTO record_actions (id, entity_type, entity_id, text, kind, status, user_id, user_name, created_at)
+      VALUES ('ACTION-ANON-PRIVACY', 'opportunity', ?, 'Privacy Subject task', 'note', 'note', ?, ?, ?)`)
+      .run(snapshotOpportunity.body.opportunity.id, targetId, 'Privacy Subject', createdAt);
+    app.db.prepare(`INSERT INTO record_action_comments (id, action_id, user_id, user_name, text, created_at)
+      VALUES ('ACTION-COMMENT-ANON-PRIVACY', 'ACTION-ANON-PRIVACY', ?, ?, 'PRIVACY SUBJECT and privacy.target@example.com', ?)`)
+      .run(targetId, 'Privacy Subject', createdAt);
+    app.db.prepare(`INSERT INTO workspace_links (id, entity_type, entity_id, title, url, created_at, created_by_id, created_by_name)
+      VALUES ('LINK-ANON-PRIVACY', 'opportunity', ?, 'Privacy Talent reference', 'https://example.com', ?, ?, ?)`)
+      .run(snapshotOpportunity.body.opportunity.id, createdAt, targetId, 'Privacy Subject');
+    app.db.prepare(`INSERT INTO notifications (id, user_id, actor_user_id, actor_name, kind, entity_type, entity_id, entity_title, message, created_at)
+      VALUES ('NOTIFY-ANON-PRIVACY', ?, ?, ?, 'mention', 'opportunity', ?, 'Privacy Talent opportunity', 'Privacy Subject privacy.target@example.com', ?)`)
+      .run(targetId, targetId, 'Privacy Subject', snapshotOpportunity.body.opportunity.id, createdAt);
+    const secondSession = await signIn('privacy.target@example.com', 'password123');
+    assert.equal(secondSession.status, 200);
+    assert.equal(Number(app.db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ?').get(targetId).count), 2);
+
+    const self = await app.json('POST', `/api/admin/users/${adminId}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(self.status, 409);
+    assert.equal(self.body.error.code, 'cannot_anonymize_self');
+    const anonymized = await app.json('POST', `/api/admin/users/${targetId}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(anonymized.status, 200, JSON.stringify(anonymized.body));
+    const anonymizedEmail = app.db.prepare('SELECT email FROM users WHERE id = ?').get(targetId).email;
+    const repeated = await app.json('POST', `/api/admin/users/${targetId}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(repeated.status, 200);
+    assert.equal(repeated.body.alreadyAnonymized, true);
+    assert.equal(app.db.prepare('SELECT email FROM users WHERE id = ?').get(targetId).email, anonymizedEmail);
+
+    const account = app.db.prepare('SELECT id, name, email, active, talent_id FROM users WHERE id = ?').get(targetId);
+    assert.equal(account.id, targetId);
+    assert.equal(account.name, 'Usuario anonimizado');
+    assert.doesNotMatch(account.email, /privacy\.target@example\.com/);
+    assert.equal(Number(account.active), 0);
+    assert.equal(account.talent_id, talentId);
+    assert.equal((await app.json('GET', '/api/me', { cookie: target.cookie })).status, 401);
+    assert.equal(Number(app.db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ?').get(targetId).count), 0);
+    const anonymizedExport = await app.json('GET', `/api/admin/users/${targetId}/export`, { cookie: admin });
+    assert.equal(anonymizedExport.status, 200);
+    assert.doesNotMatch(JSON.stringify(anonymizedExport.body), /Privacy Subject|Privacy Talent|privacy\.target@example\.com/i);
+
+    const talent = app.db.prepare('SELECT id, name, first_name, last_name, second_last_name, location, category, profile, level_category, role FROM talents WHERE id = ?').get(talentId);
+    assert.equal(talent.id, talentId);
+    assert.match(talent.name, /^Persona anonimizada /);
+    assert.deepEqual([talent.first_name, talent.last_name, talent.second_last_name, talent.location, talent.category, talent.profile, talent.level_category, talent.role], ['', '', '', '', '', '', '', '']);
+    const comment = app.db.prepare('SELECT id, user_id, user_name, body, mentions FROM entity_comments WHERE id = ?').get('COMMENT-ANON-PRIVACY');
+    assert.equal(comment.id, 'COMMENT-ANON-PRIVACY');
+    assert.equal(comment.user_id, targetId);
+    assert.equal(comment.user_name, 'Usuario anonimizado');
+    assert.doesNotMatch(comment.body, /Privacy Subject|Privacy Talent|privacy\.target@example\.com/i);
+    assert.match(comment.body, /Keep this common substring: privacy\./);
+    assert.deepEqual(JSON.parse(comment.mentions), []);
+    const historicalSnapshots = [
+      app.db.prepare('SELECT user_name, detail FROM card_events WHERE card_id = ? AND user_id = ?').get(snapshotOpportunity.body.opportunity.id, targetId),
+      app.db.prepare('SELECT user_name, text FROM record_actions WHERE id = ?').get('ACTION-ANON-PRIVACY'),
+      app.db.prepare('SELECT user_name, text FROM record_action_comments WHERE id = ?').get('ACTION-COMMENT-ANON-PRIVACY'),
+      app.db.prepare('SELECT created_by_name, title FROM workspace_links WHERE id = ?').get('LINK-ANON-PRIVACY'),
+      app.db.prepare('SELECT actor_name, entity_title, message FROM notifications WHERE id = ?').get('NOTIFY-ANON-PRIVACY'),
+    ];
+    assert.ok(historicalSnapshots.every((row) => !/Privacy Subject|Privacy Talent|privacy\.target@example\.com/i.test(Object.values(row).join(' '))));
+    const history = app.db.prepare("SELECT action, detail FROM entity_events WHERE entity_type = 'user' AND entity_id = ?").all(targetId);
+    assert.ok(history.some((event) => event.action === 'anonymized'));
+    assert.ok(history.every((event) => !/Privacy Subject|privacy\.target@example\.com|privacy-target/i.test(event.detail)));
+    const talentRows = [
+      app.db.prepare('SELECT certificate, comment, career_level FROM talent_skills WHERE id = ?').get('SKILL-ANON-PRIVACY'),
+      app.db.prepare('SELECT task, course_name, evidence, next_step FROM training_plan WHERE id = ?').get('PLAN-ANON-PRIVACY'),
+      app.db.prepare('SELECT notes FROM talent_certifications WHERE id = ?').get('CERT-ANON-PRIVACY'),
+      app.db.prepare('SELECT objective, notes, result_comment FROM performance_reviews WHERE id = ?').get('REVIEW-ANON-PRIVACY'),
+      app.db.prepare('SELECT name, description FROM delivery_projects WHERE id = ?').get('PROJECT-ANON-PRIVACY'),
+    ];
+    assert.ok(talentRows.every((row) => !/Privacy Subject|Privacy Talent|privacy\.target@example\.com/i.test(Object.values(row).join(' '))));
+    assert.equal(app.db.prepare('SELECT talent_id FROM talent_skills WHERE id = ?').get('SKILL-ANON-PRIVACY').talent_id, talentId);
+    assert.equal(app.db.prepare('SELECT talent_id FROM assignments WHERE id = ?').get('ASSIGN-ANON-PRIVACY').talent_id, talentId);
+    assert.equal(app.db.prepare('SELECT talent_id FROM training_plan WHERE id = ?').get('PLAN-ANON-PRIVACY').talent_id, talentId);
+    assert.equal(app.db.prepare('SELECT talent_id FROM talent_certifications WHERE id = ?').get('CERT-ANON-PRIVACY').talent_id, talentId);
+    assert.equal(app.db.prepare('SELECT talent_id FROM performance_reviews WHERE id = ?').get('REVIEW-ANON-PRIVACY').talent_id, talentId);
+    assert.equal(app.db.prepare('SELECT talent_id FROM delivery_projects WHERE id = ?').get('PROJECT-ANON-PRIVACY').talent_id, talentId);
+    assert.deepEqual(app.db.prepare('PRAGMA foreign_key_check').all(), []);
+
+    const standaloneTalentId = 'T-ANON-STANDALONE';
+    app.db.prepare('INSERT INTO talents (id, name, first_name, last_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(standaloneTalentId, 'Standalone Person', 'Standalone', 'Person', createdAt, createdAt);
+    app.db.prepare(`INSERT INTO talent_skills (id, talent_id, activity_id, comment, created_at, updated_at)
+      VALUES ('SKILL-ANON-STANDALONE', ?, 'ACT-ANON-PRIVACY', 'Standalone Person wrote this', ?, ?)`)
+      .run(standaloneTalentId, createdAt, createdAt);
+    const standalone = await app.json('POST', `/api/admin/talents/${standaloneTalentId}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(standalone.status, 200, JSON.stringify(standalone.body));
+    const standaloneAgain = await app.json('POST', `/api/admin/talents/${standaloneTalentId}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(standaloneAgain.status, 200);
+    assert.equal(standaloneAgain.body.alreadyAnonymized, true);
+    assert.match(app.db.prepare('SELECT name FROM talents WHERE id = ?').get(standaloneTalentId).name, /^Persona anonimizada /);
+    assert.doesNotMatch(app.db.prepare('SELECT comment FROM talent_skills WHERE id = ?').get('SKILL-ANON-STANDALONE').comment, /Standalone Person/i);
+  });
+
+  test('anonymization transaction rolls back every scrub when a linked Talent update fails', async () => {
+    const target = await activeSession('rollback.subject@example.com', MEMBER_PROFILE_ID);
+    const talentId = 'T-ANON-ROLLBACK';
+    const createdAt = new Date().toISOString();
+    app.db.prepare('INSERT INTO talents (id, name, first_name, last_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(talentId, 'Rollback Subject', 'Rollback', 'Subject', createdAt, createdAt);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${target.user.id}`, { cookie: admin, body: { name: 'Rollback Account', talentId } })).status, 200);
+    app.db.prepare(`INSERT INTO entity_comments (id, entity_type, entity_id, user_id, user_name, body, mentions, edited, created_at, updated_at)
+      VALUES ('COMMENT-ANON-ROLLBACK', 'opportunity', 'OP-ANON-ROLLBACK', ?, ?, ?, '[]', 0, ?, ?)`)
+      .run(target.user.id, 'Rollback Account', 'Rollback Subject remains in this comment', createdAt, createdAt);
+    app.db.exec(`CREATE TRIGGER fail_anonymization_talent_update BEFORE UPDATE ON talents
+      WHEN OLD.id = '${talentId}' BEGIN SELECT RAISE(ABORT, 'forced anonymization failure'); END`);
+    try {
+      const failed = await app.json('POST', `/api/admin/users/${target.user.id}/anonymize`, { cookie: admin, body: {} });
+      assert.equal(failed.status, 500);
+      assert.equal(app.db.prepare('SELECT name FROM users WHERE id = ?').get(target.user.id).name, 'Rollback Account');
+      assert.equal(app.db.prepare('SELECT name FROM talents WHERE id = ?').get(talentId).name, 'Rollback Subject');
+      assert.match(app.db.prepare('SELECT body FROM entity_comments WHERE id = ?').get('COMMENT-ANON-ROLLBACK').body, /Rollback Account|Rollback Subject/);
+      assert.equal(Number(app.db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ?').get(target.user.id).count), 1);
+    } finally {
+      app.db.exec('DROP TRIGGER IF EXISTS fail_anonymization_talent_update');
+    }
+    const retried = await app.json('POST', `/api/admin/users/${target.user.id}/anonymize`, { cookie: admin, body: {} });
+    assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  });
+
+  test('limited accounts retain reads, deny writes, and recover profile permissions when activated', async () => {
+    const limitedProfile = await createProfile('Limited test profile', { opportunities: { view: true, edit: true, delete: true }, users: { view: true } });
+    const { user, cookie } = await activeSession('limited-account@example.com', limitedProfile.id);
+    const opportunity = await app.json('POST', '/api/opportunities', { cookie: admin, body: { title: 'Limited read target', account: 'Grupo Albor', amount: '1000', stage: 'prospecting', tower: 'Data', owner: 'Ana', due: '12 jun', opportunityType: 'staffing' } });
+    assert.equal(opportunity.status, 201);
+    assert.equal((await app.json('PATCH', `/api/admin/users/${user.id}`, { cookie: admin, body: { limited: true } })).status, 200);
+    assert.equal((await app.json('GET', '/api/opportunities', { cookie })).status, 200);
+    const denied = await app.json('PATCH', `/api/opportunities/${opportunity.body.opportunity.id}`, { cookie, body: { title: 'Blocked edit' } });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error.code, 'account_limited');
+    assert.equal((await app.json('POST', '/api/opportunities', { cookie, body: { title: 'Blocked create', account: 'Grupo Albor', amount: '1000', stage: 'prospecting', tower: 'Data', owner: 'Ana', due: '12 jun', opportunityType: 'staffing' } })).body.error.code, 'account_limited');
+    assert.equal((await app.json('DELETE', `/api/opportunities/${opportunity.body.opportunity.id}`, { cookie })).body.error.code, 'account_limited');
+    const deniedExport = await app.json('GET', `/api/admin/users/${user.id}/export`, { cookie });
+    assert.equal(deniedExport.status, 403);
+    assert.equal(deniedExport.body.error.code, 'account_limited');
+    assert.equal((await app.json('PATCH', `/api/admin/users/${user.id}`, { cookie: admin, body: { limited: false } })).status, 200);
+    assert.equal((await app.json('PATCH', `/api/opportunities/${opportunity.body.opportunity.id}`, { cookie, body: { title: 'Allowed after activation' } })).status, 200);
   });
 
   test('a restricted profile gets 403 on create, delete and on modules it cannot view; Administrador gets 200', async () => {
     const readOnly = await createProfile('Consulta comercial', { opportunities: { view: true }, initiatives: { view: true }, calendar: { view: true } });
-    assert.deepEqual(readOnly.permissions.opportunities, { view: true, edit: false, delete: false });
+    assert.deepEqual(readOnly.permissions.opportunities, { view: true, edit: false, delete: false, export: false });
     const { cookie } = await activeSession('viewer@example.com', readOnly.id);
 
     const me = await app.json('GET', '/api/me', { cookie });
@@ -212,7 +531,7 @@ describe('users and profiles API', () => {
     // Permission changes apply on the next request.
     const widened = await app.json('PATCH', `/api/admin/profiles/${readOnly.id}`, { cookie: admin, body: { permissions: { ...readOnly.permissions, agreements: { delete: true } } } });
     assert.equal(widened.status, 200);
-    assert.deepEqual(widened.body.profile.permissions.agreements, { view: true, edit: false, delete: true });
+    assert.deepEqual(widened.body.profile.permissions.agreements, { view: true, edit: false, delete: true, export: false });
     assert.equal((await app.json('GET', '/api/agreements', { cookie })).status, 200);
   });
 
@@ -266,6 +585,9 @@ describe('users and profiles API', () => {
     const selfDeactivate = await app.json('PATCH', `/api/admin/users/${adminId}`, { cookie: admin, body: { active: false } });
     assert.equal(selfDeactivate.status, 409);
     assert.equal(selfDeactivate.body.error.code, 'cannot_deactivate_self');
+    const selfLimit = await app.json('PATCH', `/api/admin/users/${adminId}`, { cookie: admin, body: { limited: true } });
+    assert.equal(selfLimit.status, 409);
+    assert.equal(selfLimit.body.error.code, 'last_writable_administrator');
     const selfDemote = await app.json('PATCH', `/api/admin/users/${adminId}`, { cookie: admin, body: { profileId: MEMBER_PROFILE_ID } });
     assert.equal(selfDemote.status, 409);
     assert.equal(selfDemote.body.error.code, 'cannot_remove_own_access');

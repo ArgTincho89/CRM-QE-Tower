@@ -18,7 +18,8 @@ import {
   verifyLoginPassword,
   loadAccountUser,
 } from './auth.js';
-import { assertAccess, assertPasswordChangeNotPending, forbiddenError, resolveRouteAccess } from './authorization.js';
+import { assertAccess, assertLimitedReadOnly, assertPasswordChangeNotPending, assertScopedRoute, forbiddenError, resolveRouteAccess } from './authorization.js';
+import { assertRecordInScope, effectiveScope, isRecordInScope } from './dataScope.js';
 import { changeOwnPassword, routeAdminApi } from './adminApi.js';
 import { ADMIN_PROFILE_ID, MEMBER_PROFILE_ID, hasPermission, moduleForRecordType } from '../src/permissions.js';
 import { withTransaction } from './db.js';
@@ -349,7 +350,9 @@ function publicUser(user) {
     role: user.role,
     profile: { id: user.profileId, name: user.profileName },
     permissions: user.permissions,
+    scopes: user.scopes,
     mustChangePassword: Boolean(user.mustChangePassword),
+    limited: Boolean(user.limited),
   };
 }
 
@@ -496,7 +499,7 @@ function mapMaster(row, kind, links = []) {
   return mapped;
 }
 
-function mapInitiative(row, db) {
+function mapInitiative(row, db, user = null) {
   const services = db ? loadJoinRows(db, 'initiative_services', 'services', 'initiative_id', 'service_id', row.id) : [];
   const lobs = db ? loadJoinRows(db, 'initiative_lobs', 'lobs', 'initiative_id', 'lob_id', row.id) : [];
   const towers = db ? loadJoinRows(db, 'initiative_towers', 'towers', 'initiative_id', 'tower_id', row.id) : [];
@@ -508,7 +511,8 @@ function mapInitiative(row, db) {
              FROM opportunities WHERE initiative_id = ? ORDER BY created_at DESC, id DESC`,
         )
         .all(row.id)
-        .map((item) => ({
+         .filter((item) => !user || isRecordInScope(db, user, 'opportunities', 'opportunity', item.id))
+         .map((item) => ({
           id: item.id,
           title: item.title,
           stage: item.stage,
@@ -1205,7 +1209,7 @@ function sessionActivity(ctx, req, res) {
 }
 
 function listOpportunities(ctx, req, res, query) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const archived = query?.get('archived') === '1';
   const rows = ctx.db
     .prepare(
@@ -1214,7 +1218,7 @@ function listOpportunities(ctx, req, res, query) {
         ORDER BY opportunities.created_at DESC, opportunities.id DESC`,
     )
     .all();
-  sendJson(res, 200, { opportunities: rows.map((row) => mapOpportunity(row, ctx.db)) });
+  sendJson(res, 200, { opportunities: rows.filter((row) => isRecordInScope(ctx.db, user, 'opportunities', 'opportunity', row.id)).map((row) => mapOpportunity(row, ctx.db)) });
 }
 
 function assertRecordsExist(db, table, ids, field) {
@@ -1403,6 +1407,7 @@ async function createOpportunity(ctx, req, res, rawSourceInitiativeId = null) {
         );
         replaceJoinRows(ctx.db, 'opportunity_towers', 'opportunity_id', id, 'tower_id', towerIds);
         replaceJoinRows(ctx.db, 'opportunity_lobs', 'opportunity_id', id, 'lob_id', lobIds);
+        assertRecordInScope(ctx.db, user, 'opportunities', 'opportunity', id);
         replaceJoinRows(ctx.db, 'opportunity_services', 'opportunity_id', id, 'service_id', serviceIds);
         replaceWorkspaceLinks(ctx.db, 'opportunity', id, links, user, nowIso);
         insertCardEvent(ctx.db, {
@@ -1433,7 +1438,7 @@ async function createOpportunity(ctx, req, res, rawSourceInitiativeId = null) {
   const row = getOpportunityForDisplay(ctx.db, createdId);
   const payload = { opportunity: mapOpportunity(row, ctx.db) };
   if (sourceInitiativeId !== null) {
-    payload.initiative = mapInitiative(getInitiativeForDisplay(ctx.db, sourceInitiativeId), ctx.db);
+    payload.initiative = mapInitiative(getInitiativeForDisplay(ctx.db, sourceInitiativeId), ctx.db, user);
   }
   sendJson(res, 201, payload);
 }
@@ -1598,6 +1603,7 @@ async function patchOpportunity(ctx, req, res, rawId) {
 
     if (hasTowerIds) replaceJoinRows(ctx.db, 'opportunity_towers', 'opportunity_id', id, 'tower_id', towerIds);
     if (hasLobIds) replaceJoinRows(ctx.db, 'opportunity_lobs', 'opportunity_id', id, 'lob_id', lobIds);
+    assertRecordInScope(ctx.db, user, 'opportunities', 'opportunity', id);
     if (hasServiceIds) replaceJoinRows(ctx.db, 'opportunity_services', 'opportunity_id', id, 'service_id', serviceIds);
     if (hasLinks) replaceWorkspaceLinks(ctx.db, 'opportunity', id, links, user, nowIso);
 
@@ -1960,7 +1966,7 @@ function getInitiativeForDisplay(db, id) {
 }
 
 function listInitiatives(ctx, req, res, query) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const archived = query?.get('archived') === '1';
   const rows = ctx.db
     .prepare(
@@ -1969,7 +1975,7 @@ function listInitiatives(ctx, req, res, query) {
         ORDER BY initiatives.created_at DESC, initiatives.id DESC`,
     )
     .all();
-  sendJson(res, 200, { initiatives: rows.map((row) => mapInitiative(row, ctx.db)) });
+  sendJson(res, 200, { initiatives: rows.filter((row) => isRecordInScope(ctx.db, user, 'initiatives', 'initiative', row.id)).map((row) => mapInitiative(row, ctx.db, user)) });
 }
 
 function notFoundInitiativeError() {
@@ -2018,6 +2024,7 @@ async function mutateInitiative(ctx, req, res, rawId = null) {
           replaceJoinRows(ctx.db, 'initiative_services', 'initiative_id', nextId, 'service_id', serviceIds);
           replaceJoinRows(ctx.db, 'initiative_lobs', 'initiative_id', nextId, 'lob_id', lobIds);
           replaceJoinRows(ctx.db, 'initiative_towers', 'initiative_id', nextId, 'tower_id', towerIds);
+          assertRecordInScope(ctx.db, user, 'initiatives', 'initiative', nextId);
           replaceWorkspaceLinks(ctx.db, 'initiative', nextId, links, user, now);
           appendEntityEvent(ctx.db, { type: 'initiative', id: nextId, user, action: 'created', now });
           notifyAssignment(ctx.db, { recipientId: fields.assigned_user_id, actor: user, entityType: 'initiative', entityId: nextId, entityTitle: fields.title, now });
@@ -2072,6 +2079,7 @@ async function mutateInitiative(ctx, req, res, rawId = null) {
       if (hasServiceIds) replaceJoinRows(ctx.db, 'initiative_services', 'initiative_id', id, 'service_id', serviceIds);
       if (hasLobIds) replaceJoinRows(ctx.db, 'initiative_lobs', 'initiative_id', id, 'lob_id', lobIds);
       if (hasTowerIds) replaceJoinRows(ctx.db, 'initiative_towers', 'initiative_id', id, 'tower_id', towerIds);
+      assertRecordInScope(ctx.db, user, 'initiatives', 'initiative', id);
       if (hasLinks) replaceWorkspaceLinks(ctx.db, 'initiative', id, links, user, now);
       if (changedFields.length > 0 || hasServiceIds || hasLobIds || hasTowerIds || hasLinks) {
         appendEntityEvent(ctx.db, {
@@ -2098,7 +2106,7 @@ async function mutateInitiative(ctx, req, res, rawId = null) {
       }
     });
   }
-  sendJson(res, req.method === 'POST' ? 201 : 200, { initiative: mapInitiative(getInitiativeForDisplay(ctx.db, id), ctx.db) });
+  sendJson(res, req.method === 'POST' ? 201 : 200, { initiative: mapInitiative(getInitiativeForDisplay(ctx.db, id), ctx.db, user) });
 }
 
 function setInitiativeArchive(ctx, req, res, rawId, archived) {
@@ -2112,7 +2120,7 @@ function setInitiativeArchive(ctx, req, res, rawId, archived) {
       .run(archived ? nowIso : null, archived ? user.id : null, archived ? user.name : '', nowIso, id);
     appendEntityEvent(ctx.db, { type: 'initiative', id, user, action: archived ? 'archived' : 'restored', now: nowIso });
   });
-  sendJson(res, 200, { initiative: mapInitiative(getInitiativeForDisplay(ctx.db, id), ctx.db) });
+  sendJson(res, 200, { initiative: mapInitiative(getInitiativeForDisplay(ctx.db, id), ctx.db, user) });
 }
 
 function unlinkInitiativeOpportunity(ctx, req, res, rawInitiativeId, rawOpportunityId) {
@@ -2136,7 +2144,7 @@ function unlinkInitiativeOpportunity(ctx, req, res, rawInitiativeId, rawOpportun
   });
   const opportunity = getOpportunityForDisplay(ctx.db, opportunityId);
   sendJson(res, 200, {
-    initiative: mapInitiative(getInitiativeForDisplay(ctx.db, initiativeId), ctx.db),
+    initiative: mapInitiative(getInitiativeForDisplay(ctx.db, initiativeId), ctx.db, user),
     opportunity: mapOpportunity(opportunity, ctx.db),
   });
 }
@@ -2145,9 +2153,9 @@ const AGREEMENT_DISPLAY_SELECT = `SELECT framework_agreements.*, assigned_users.
     FROM framework_agreements LEFT JOIN users AS assigned_users ON assigned_users.id = framework_agreements.assigned_user_id`;
 
 function listAgreements(ctx, req, res) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const rows = ctx.db.prepare(`${AGREEMENT_DISPLAY_SELECT} ORDER BY framework_agreements.created_at DESC`).all();
-  sendJson(res, 200, { agreements: rows.map((row) => mapAgreement(row, ctx.db)) });
+  sendJson(res, 200, { agreements: rows.filter((row) => isRecordInScope(ctx.db, user, 'agreements', 'agreement', row.id)).map((row) => mapAgreement(row, ctx.db)) });
 }
 
 function getAgreementForDisplay(db, id) {
@@ -2176,6 +2184,7 @@ async function createAgreement(ctx, req, res) {
       id = withTransaction(ctx.db, () => {
         const nextId = nextAgreementId(ctx.db);
         insert.run(nextId, title, clientId, ownerId, endDate, nextActionDate, amount, notes, registryId, assignedUserId, deliveryType, 'active', now, now);
+        assertRecordInScope(ctx.db, user, 'agreements', 'agreement', nextId);
         replaceWorkspaceLinks(ctx.db, AGREEMENT_ENTITY_TYPE, nextId, links, user, now);
         appendEntityEvent(ctx.db, { type: AGREEMENT_ENTITY_TYPE, id: nextId, user, action: 'created', now });
         notifyAssignment(ctx.db, { recipientId: assignedUserId, actor: user, entityType: AGREEMENT_ENTITY_TYPE, entityId: nextId, entityTitle: title, now });
@@ -2372,18 +2381,21 @@ function listScheduledActions(ctx, req, res) {
   const rows = ctx.db.prepare(`${MILESTONE_ACTION_SELECT}
     WHERE record_actions.kind = 'action' AND record_actions.due_date <> ''
     ORDER BY record_actions.due_date, record_actions.created_at, record_actions.id`).all()
-    .filter((row) => hasPermission(user.permissions, moduleForRecordType(row.entity_type), 'view'));
+    .filter((row) => hasPermission(user.permissions, moduleForRecordType(row.entity_type), 'view')
+      && isRecordInScope(ctx.db, user, moduleForRecordType(row.entity_type), row.entity_type, row.entity_id));
   sendJson(res, 200, { actions: rows.map((row) => ({ ...mapRecordAction(row), entityType: row.entity_type, entityId: row.entity_id })) });
 }
 
 /** Every milestone of one owner type, for the calendar; only type-specific fields are exposed. */
 function listAllMilestones(ctx, req, res, type) {
-  requireUser(ctx, req);
+  const user = requireUser(ctx, req);
   const config = milestoneConfig(type);
   const rows = ctx.db.prepare(`SELECT m.*, owner.${config.ownerTitleColumn} AS owner_title FROM ${config.table} m
     JOIN ${config.ownerTable} owner ON owner.id = m.${config.ownerColumn}
     ORDER BY m.due_date, m.created_at, m.id`).all();
-  sendJson(res, 200, { milestones: rows.map((row) => mapMilestone(row, type)) });
+  const moduleId = type === 'opportunity' ? 'opportunities' : 'projects';
+  const entityType = type === 'opportunity' ? 'opportunity' : 'delivery_project';
+  sendJson(res, 200, { milestones: rows.filter((row) => isRecordInScope(ctx.db, user, moduleId, entityType, row[config.ownerColumn])).map((row) => mapMilestone(row, type)) });
 }
 
 /** Milestones of one record, oldest due date first. */
@@ -2854,22 +2866,57 @@ function prepareReports(ctx, req) {
   return now;
 }
 
+function scopedReportDataset(ctx, user) {
+  const dataset = loadReportDataset(ctx.db);
+  const definitions = [
+    ['opportunities', 'opportunity', 'opportunities'],
+    ['initiatives', 'initiative', 'initiatives'],
+    ['agreements', 'agreement', 'agreements'],
+  ];
+  const visible = new Map();
+  for (const [key, type, moduleId] of definitions) {
+    const records = hasPermission(user.permissions, moduleId, 'view')
+      ? (dataset[key] || []).filter((row) => isRecordInScope(ctx.db, user, moduleId, type, row.id))
+      : [];
+    dataset[key] = records;
+    visible.set(type, new Set(records.map((row) => row.id)));
+  }
+  const rowVisible = (row) => {
+    const ids = visible.get(row.entity_type);
+    return ids ? ids.has(row.entity_id) : true;
+  };
+  for (const key of ['events', 'comments', 'actions', 'actionComments']) dataset[key] = (dataset[key] || []).filter(rowVisible);
+  return dataset;
+}
+
 function monthlyAggregates(ctx, req, res, query) {
+  const user = requireUser(ctx, req);
   const now = prepareReports(ctx, req);
   const raw = query?.get('year');
   const year = raw === null || raw === undefined || raw === '' ? now.getUTCFullYear() : Number(raw);
   if (!Number.isInteger(year) || year < MIN_REPORT_YEAR || year > MAX_REPORT_YEAR) {
     throw validationError(`El año debe estar entre ${MIN_REPORT_YEAR} y ${MAX_REPORT_YEAR}.`, 'year');
   }
-  sendJson(res, 200, buildYearAggregates(loadReportDataset(ctx.db), year));
+  sendJson(res, 200, buildYearAggregates(scopedReportDataset(ctx, user), year));
 }
 
 function listReportSnapshots(ctx, req, res) {
+  const user = requireUser(ctx, req);
+  assertSnapshotReportAccess(user);
   const now = prepareReports(ctx, req);
   sendJson(res, 200, { snapshots: listMonthlyReports(ctx.db), currentPeriod: currentPeriod(now) });
 }
 
+function assertSnapshotReportAccess(user) {
+  const sourceModules = ['opportunities', 'initiatives', 'agreements'];
+  if (sourceModules.some((moduleId) => !hasPermission(user.permissions, moduleId, 'view') || effectiveScope(user, moduleId) !== 'global')) {
+    throw new HttpError(403, 'report_scope_unavailable', 'El informe mensual histórico requiere acceso global de lectura a sus módulos de origen.');
+  }
+}
+
 function getReportSnapshot(ctx, req, res, rawPeriod) {
+  const user = requireUser(ctx, req);
+  assertSnapshotReportAccess(user);
   prepareReports(ctx, req);
   const period = decodeId(rawPeriod);
   if (!isValidPeriod(period)) throw validationError('El periodo debe tener el formato AAAA-MM.', 'period');
@@ -2880,10 +2927,11 @@ function getReportSnapshot(ctx, req, res, rawPeriod) {
 
 /** The month in progress ("en vivo"): built by the same builder on every request, never stored. */
 function liveMonthlyReport(ctx, req, res) {
+  const user = requireUser(ctx, req);
   const now = prepareReports(ctx, req);
   const period = currentPeriod(now);
   const generatedAt = now.toISOString();
-  sendJson(res, 200, { period, generatedAt, live: true, report: buildMonthlyReport(loadReportDataset(ctx.db), period, { generatedAt, live: true }) });
+  sendJson(res, 200, { period, generatedAt, live: true, report: buildMonthlyReport(scopedReportDataset(ctx, user), period, { generatedAt, live: true }) });
 }
 
 // ---------------------------------------------------------------------------
@@ -2924,8 +2972,11 @@ async function handleApi(ctx, req, res, pathname, query) {
   const access = resolveRouteAccess(ctx.db, req.method, pathname);
   if (!access.public && !access.unknown) {
     const user = requireUser(ctx, req);
+    req.authUser = user;
     assertPasswordChangeNotPending(user, pathname);
+    assertLimitedReadOnly(user, req.method, pathname, query);
     assertAccess(user, access);
+    assertScopedRoute(ctx.db, user, pathname, req.method);
   }
 
   if (pathname === '/api/me/password') {

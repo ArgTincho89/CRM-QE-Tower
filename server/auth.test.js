@@ -110,6 +110,9 @@ test('a signed session cookie resolves the user', () => {
       profileId: '',
       profileName: '',
       permissions: noPermissions(),
+      scopes: Object.fromEntries(['opportunities', 'initiatives', 'agreements', 'projects', 'people', 'performance', 'training', 'calendar', 'reports', 'masterData', 'resources', 'users', 'settings'].map((module) => [module, 'global'])),
+      scopeAssignments: { talentId: '', towerIds: [], lobIds: [], memberUserIds: [], memberTalentIds: [] },
+      limited: false,
       mustChangePassword: false,
     });
   } finally {

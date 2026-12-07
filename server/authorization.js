@@ -1,5 +1,6 @@
 import { HttpError } from './http.js';
 import { hasPermission, moduleForRecordType } from '../src/permissions.js';
+import { assertRecordInAnyScope, assertRecordInScope, effectiveScope } from './dataScope.js';
 
 /**
  * Module-level authorization of every API route ("Usuarios y perfiles").
@@ -99,7 +100,12 @@ export function resolveRouteAccess(db, method, pathname) {
 
   // Administration of users and profiles.
   if (pathname === '/api/admin/users' || pathname === '/api/admin/profiles'
-    || /^\/api\/admin\/(users|profiles)\/[^/]+(\/reset-password)?$/.test(pathname)) {
+    || pathname === '/api/admin/scope-options'
+    || /^\/api\/admin\/users\/[^/]+(\/(reset-password|export|anonymize))?$/.test(pathname)
+    || /^\/api\/admin\/talents\/[^/]+\/anonymize$/.test(pathname)
+    || /^\/api\/admin\/profiles\/[^/]+$/.test(pathname)) {
+    if (/^\/api\/admin\/users\/[^/]+\/export$/.test(pathname)) return need('users', 'export');
+    if (/^\/api\/admin\/(?:users|talents)\/[^/]+\/anonymize$/.test(pathname)) return need('users', 'delete');
     if (method === 'GET') return need('users', 'view');
     if (method === 'DELETE') return need('users', 'delete');
     return need('users', 'edit');
@@ -217,4 +223,62 @@ export function requirePermission(user, moduleId, action) {
 export function assertPasswordChangeNotPending(user, pathname) {
   if (!user?.mustChangePassword || PASSWORD_CHANGE_ALLOWED_PATHS.has(pathname)) return;
   throw new HttpError(403, 'password_change_required', 'Debes cambiar tu contraseña antes de continuar.');
+}
+
+/** Limited accounts retain authenticated reads and account/session security operations only. */
+export function assertLimitedReadOnly(user, method, pathname, query = null) {
+  if (!user?.limited) return;
+  const allowedSecurityOperations = new Set(['/api/auth/logout', '/api/auth/activity', '/api/me/password']);
+  const isExport = /^\/api\/admin\/users\/[^/]+\/export$/.test(pathname)
+    || query?.get('export') === '1' || query?.get('download') === '1';
+  if (method === 'GET' || method === 'HEAD') {
+    if (!isExport) return;
+  }
+  if (allowedSecurityOperations.has(pathname)) return;
+  throw new HttpError(403, 'account_limited', 'Tu cuenta está limitada: puedes consultar información, pero no crear, editar, eliminar ni exportar datos.');
+}
+
+/** Record-level guard for nested routes, histories, comments, milestones, and direct-ID mutations. */
+export function assertScopedRoute(db, user, pathname, method = 'GET') {
+  if (pathname === '/api/training-strategies' || pathname.startsWith('/api/training-strategies/')) {
+    if (effectiveScope(user, 'training') !== 'global') {
+      throw new HttpError(403, 'scope_unavailable', 'El alcance del perfil no se puede aplicar a las estrategias de formación.');
+    }
+  }
+  const direct = /^\/api\/(opportunities|initiatives|agreements|delivery-projects|performance-reviews|talents|talent-skills|assignments|training-plan|talent-certifications|training-catalog|training-strategies|projects)\/([^/]+)/.exec(pathname);
+  if (direct && direct[2] !== 'reorder') {
+    const [segment, type] = {
+      opportunities: ['opportunities', 'opportunity'], initiatives: ['initiatives', 'initiative'], agreements: ['agreements', 'agreement'],
+      'delivery-projects': ['projects', 'delivery_project'], 'performance-reviews': ['performance', 'performance_review'],
+      talents: ['people', 'talent'], 'talent-skills': ['people', 'talent_skill'], assignments: ['people', 'assignment'],
+      'training-plan': ['training', 'training_plan'], 'talent-certifications': ['training', 'talent_certification'],
+      'training-catalog': ['training', 'training_course'], 'training-strategies': ['training', 'training_strategy'], projects: ['projects', 'project'],
+    }[direct[1]];
+    if (type === 'talent' && (method === 'GET' || method === 'HEAD')) {
+      assertRecordInAnyScope(db, user, ['people', 'training', 'performance', 'projects'], type, decode(direct[2]));
+    } else if (type) assertRecordInScope(db, user, segment, type, decode(direct[2]));
+    if (direct[1] === 'initiatives') {
+      const opportunity = /^\/api\/initiatives\/[^/]+\/opportunities\/([^/]+)$/.exec(pathname);
+      if (opportunity) assertRecordInScope(db, user, 'opportunities', 'opportunity', decode(opportunity[1]));
+    }
+    return;
+  }
+  const action = /^\/api\/actions\/([^/]+)/.exec(pathname);
+  if (action) {
+    const row = db.prepare('SELECT entity_type, entity_id FROM record_actions WHERE id = ?').get(decode(action[1]));
+    if (row) assertRecordInScope(db, user, moduleForRecordType(row.entity_type), row.entity_type, row.entity_id);
+  }
+  const comment = /^\/api\/comments\/([^/]+)$/.exec(pathname);
+  if (comment) {
+    const row = db.prepare('SELECT entity_type, entity_id FROM entity_comments WHERE id = ?').get(decode(comment[1]));
+    if (row) assertRecordInScope(db, user, moduleForRecordType(row.entity_type), row.entity_type, row.entity_id);
+  }
+  const milestone = /^\/api\/milestones\/([^/]+)$/.exec(pathname);
+  if (milestone) {
+    const id = decode(milestone[1]);
+    const opportunity = db.prepare('SELECT opportunity_id AS id FROM opportunity_milestones WHERE id = ?').get(id);
+    const project = db.prepare('SELECT project_id AS id FROM project_milestones WHERE id = ?').get(id);
+    if (opportunity) assertRecordInScope(db, user, 'opportunities', 'opportunity', opportunity.id);
+    if (project) assertRecordInScope(db, user, 'projects', 'delivery_project', project.id);
+  }
 }
