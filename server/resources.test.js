@@ -190,8 +190,70 @@ describe('GET /resources/*', () => {
     assert.equal(privateProtocol.status, 400);
     const safeLink = await app.json('POST', '/api/resources/links', { cookie: session, body: { title: 'Guide', url: 'https://example.test/guide' } });
     assert.equal(safeLink.status, 201);
+    const deniedLinkEdit = await app.json('PATCH', `/api/resources/links/${safeLink.body.link.id}`, { cookie: memberSession, body: { title: 'Changed', url: 'https://example.test/changed' } });
+    assert.equal(deniedLinkEdit.status, 403);
+    const linkEdit = await app.json('PATCH', `/api/resources/links/${safeLink.body.link.id}`, { cookie: session, body: { title: 'Updated guide', url: 'https://example.test/updated' } });
+    assert.equal(linkEdit.status, 200);
+    assert.equal(linkEdit.body.link.id, safeLink.body.link.id);
+    assert.equal(linkEdit.body.link.title, 'Updated guide');
+    assert.equal(linkEdit.body.link.url, 'https://example.test/updated');
+    const deniedLinkDelete = await app.json('DELETE', `/api/resources/links/${safeLink.body.link.id}`, { cookie: memberSession });
+    assert.equal(deniedLinkDelete.status, 403);
     const removed = await app.json('DELETE', `/api/resources/links/${safeLink.body.link.id}`, { cookie: session });
     assert.equal(removed.status, 204);
+  });
+
+  test('document rename and replacement retain the resource ID and failed replacement preserves the previous file', async () => {
+    const originalBytes = Buffer.from('%PDF-1.7 original contents');
+    const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Original.pdf') }, body: originalBytes,
+    });
+    assert.equal(created.status, 201);
+    const { document } = await created.json();
+
+    const deniedRename = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: memberSession, body: { fileName: 'Unauthorized.pdf' } });
+    assert.equal(deniedRename.status, 403);
+    const deniedReplacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
+      method: 'PUT', headers: { cookie: memberSession, 'content-type': 'application/octet-stream', 'x-resource-name': 'Replacement.pdf' }, body: Buffer.from('%PDF-1.7 denied'),
+    });
+    assert.equal(deniedReplacement.status, 403);
+
+    const renamed = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: session, body: { fileName: 'Renamed.pdf' } });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.document.id, document.id);
+    assert.equal(renamed.body.document.fileName, 'Renamed.pdf');
+    const indexPath = path.join(app.config.resourcesDir, 'resource-index.json');
+    const metadataBeforeFailedReplacement = JSON.parse(await readFile(indexPath, 'utf8')).documents.find((item) => item.id === document.id);
+
+    const invalidReplacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
+      method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Broken.pdf') }, body: Buffer.from('not a PDF'),
+    });
+    assert.equal(invalidReplacement.status, 400);
+    const metadataAfterFailedReplacement = JSON.parse(await readFile(indexPath, 'utf8')).documents.find((item) => item.id === document.id);
+    assert.deepEqual(metadataAfterFailedReplacement, metadataBeforeFailedReplacement);
+    const unchanged = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: session } });
+    assert.equal(unchanged.status, 200);
+    assert.match(unchanged.headers.get('content-disposition'), /filename\*=UTF-8''Renamed\.pdf/);
+    assert.deepEqual(Buffer.from(await unchanged.arrayBuffer()), originalBytes);
+
+    const replacementBytes = Buffer.from('%PDF-1.7 replacement contents');
+    const replacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
+      method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Replaced.pdf') }, body: replacementBytes,
+    });
+    assert.equal(replacement.status, 200);
+    const { document: updated } = await replacement.json();
+    assert.equal(updated.id, document.id);
+    assert.equal(updated.fileName, 'Replaced.pdf');
+    const downloaded = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), replacementBytes);
+
+    const deniedDelete = await app.json('DELETE', `/api/resources/documents/${document.id}`, { cookie: memberSession });
+    assert.equal(deniedDelete.status, 403);
+    const removed = await app.json('DELETE', `/api/resources/documents/${document.id}`, { cookie: session });
+    assert.equal(removed.status, 204);
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: session } })).status, 404);
   });
 
   test('resource uploads reject path-like names, unsupported types and files above the size limit', async () => {

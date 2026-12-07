@@ -20,7 +20,7 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listAllMilestones, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead, listResources, uploadResourceDocument, createResourceLink, deleteResourceDocument, deleteResourceLink, updateMilestone } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listAllMilestones, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead, listResources, uploadResourceDocument, replaceResourceDocument, renameResourceDocument, createResourceLink, updateResourceLink, deleteResourceDocument, deleteResourceLink, updateMilestone } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import { ForcedPasswordChange, PasswordChangeDialog } from './PasswordChange.jsx';
 import { ModuleScope, PermissionsProvider, useModuleAccess, usePermissions } from './PermissionsContext.jsx';
@@ -1646,7 +1646,7 @@ const typeSortLabel = (item) => {
 };
 
 function OpportunityRows({ opportunities, onEdit }) {
-  return <div className="list-view">{opportunities.map((item) => <button className="list-row" key={item.id} onClick={() => onEdit(item)}><span className="list-accent" /><span className="list-main"><small>{item.id}{item.number && ` · N.º ${item.number}`} <span>·</span> {opportunityClientLabel(item)}</small><strong>{item.title}</strong></span><span className="list-stage"><i className={stages.find((stage) => stage.id === item.stage).tone} />{stages.find((stage) => stage.id === item.stage).label}</span><span className="list-tower">{item.tower}</span><strong className="list-amount">{item.amount}</strong><span className="table-owner"><Avatar name={item.owner} compact />{item.owner}</span><span className="list-date"><Icon name="calendar" size={14} />{item.due}</span><Icon name="chevron" size={16} /></button>)}{opportunities.length === 0 && <p className="empty-state">No hay oportunidades que coincidan con los filtros.</p>}</div>;
+  return <div className="list-view">{opportunities.map((item) => <button className="list-row" key={item.id} onClick={() => onEdit(item)}><span className="list-accent" /><span className="list-main"><small>{item.id}{item.number && ` · N.º ${item.number}`} <span>·</span> {opportunityClientLabel(item)}</small><strong>{item.title}</strong></span><CompactStageProgress stages={stages} selectedStage={item.stage} /><span className="list-tower">{item.tower}</span><strong className="list-amount">{item.amount}</strong><span className="table-owner"><Avatar name={item.owner} compact />{item.owner}</span><span className="list-date"><Icon name="calendar" size={14} />{item.due}</span><Icon name="chevron" size={16} /></button>)}{opportunities.length === 0 && <p className="empty-state">No hay oportunidades que coincidan con los filtros.</p>}</div>;
 }
 
 /** "Datos Maestros": one page whose tabs hold the former Clientes, LoB, Towers, Responsables and Servicios pages. */
@@ -1683,6 +1683,8 @@ function ResourcesPage({ onNavigate, user }) {
   const [file, setFile] = useState(null);
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [editingResource, setEditingResource] = useState(null);
+  const [replacementFile, setReplacementFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const loadResources = () => listResources().then((result) => {
@@ -1707,6 +1709,31 @@ function ResourcesPage({ onNavigate, user }) {
     catch (error) { showNotice(error?.message || 'No se pudo añadir el enlace.', 'error'); }
     finally { setBusy(false); }
   };
+  const beginResourceEdit = (kind, item) => {
+    setReplacementFile(null);
+    setEditingResource(kind === 'documents'
+      ? { kind, id: item.id, fileName: item.fileName }
+      : { kind, id: item.id, title: item.title, url: item.url });
+  };
+  const saveResourceEdit = async (event) => {
+    event.preventDefault();
+    if (!editingResource || busy) return;
+    setBusy(true);
+    try {
+      if (editingResource.kind === 'links') {
+        await updateResourceLink(editingResource.id, { title: editingResource.title, url: editingResource.url });
+      } else if (replacementFile) {
+        await replaceResourceDocument(editingResource.id, replacementFile, editingResource.fileName);
+      } else {
+        await renameResourceDocument(editingResource.id, editingResource.fileName);
+      }
+      setEditingResource(null);
+      setReplacementFile(null);
+      await loadResources();
+      showNotice(editingResource.kind === 'links' ? 'Enlace externo actualizado.' : 'Documento interno actualizado.');
+    } catch (error) { showNotice(error?.message || 'No se pudo actualizar el recurso.', 'error'); }
+    finally { setBusy(false); }
+  };
   const removeResource = async (kind, item) => {
     if (!window.confirm(`¿Eliminar «${item.fileName || item.title}» de Recursos?`)) return;
     try {
@@ -1725,7 +1752,7 @@ function ResourcesPage({ onNavigate, user }) {
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
       <ul className="resource-list">
         {documents.map((item) => <li key={item.id}><button type="button" className="resource-list-item" onClick={() => onNavigate(item.id)}><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><Icon name="chevron" size={15} /></button></li>)}
-        {resources.documents.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-label">{item.fileName}</span><span className="resource-list-hint">Descargar</span></a>{isAdministrator && <button type="button" className="inline-link comment-delete" onClick={() => void removeResource('documents', item)}>Eliminar</button>}</li>)}
+         {resources.documents.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-label">{item.fileName}</span><span className="resource-list-hint">Descargar</span></a>{isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit('documents', item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeResource('documents', item)}>Eliminar</button></div>}{isAdministrator && editingResource?.kind === 'documents' && editingResource.id === item.id && <form className="resource-admin-form resource-edit-form" onSubmit={saveResourceEdit}><strong>Editar documento interno</strong><label className="form-field">Nombre del archivo<input type="text" value={editingResource.fileName} maxLength="180" onChange={(event) => setEditingResource((current) => ({ ...current, fileName: event.target.value }))} required /></label><label className="form-field">Reemplazar archivo (opcional)<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt" onChange={(event) => { const selected = event.target.files?.[0] || null; setReplacementFile(selected); if (selected) setEditingResource((current) => ({ ...current, fileName: selected.name })); }} /></label><small>Sin seleccionar un archivo, solo se cambiará el nombre. Si lo reemplazas, se validará el tipo y el límite de 20 MB.</small><div className="resource-edit-actions"><button className="button button-primary" type="submit" disabled={!editingResource.fileName.trim() || busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button><button className="button button-secondary" type="button" onClick={() => { setEditingResource(null); setReplacementFile(null); }}>Cancelar</button></div></form>}</li>)}
       </ul>
       {isAdministrator && <form className="resource-admin-form" onSubmit={addDocument}><label className="form-field">Subir documento<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt" onChange={(event) => setFile(event.target.files?.[0] || null)} required /></label><small>PDF, Office, RTF, CSV o texto · máximo 20 MB</small><button className="button button-primary" type="submit" disabled={!file || busy}>{busy ? 'Guardando…' : 'Añadir documento'}</button></form>}
     </section>
@@ -1734,7 +1761,7 @@ function ResourcesPage({ onNavigate, user }) {
       <p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p>
       <ul className="resource-list">
         {externalLinks.map((item) => <li key={item.id}><a className="resource-list-item" href={item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a></li>)}
-        {resources.links.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={item.url} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{item.title}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{isAdministrator && <button type="button" className="inline-link comment-delete" onClick={() => void removeResource('links', item)}>Eliminar</button>}</li>)}
+         {resources.links.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={item.url} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{item.title}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit('links', item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeResource('links', item)}>Eliminar</button></div>}{isAdministrator && editingResource?.kind === 'links' && editingResource.id === item.id && <form className="resource-admin-form resource-edit-form" onSubmit={saveResourceEdit}><strong>Editar enlace externo</strong><label className="form-field">Nombre del enlace<input type="text" value={editingResource.title} maxLength="200" onChange={(event) => setEditingResource((current) => ({ ...current, title: event.target.value }))} required /></label><label className="form-field">URL<input type="url" value={editingResource.url} maxLength="2048" onChange={(event) => setEditingResource((current) => ({ ...current, url: event.target.value }))} required /></label><div className="resource-edit-actions"><button className="button button-primary" type="submit" disabled={!editingResource.title.trim() || !editingResource.url.trim() || busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button><button className="button button-secondary" type="button" onClick={() => setEditingResource(null)}>Cancelar</button></div></form>}</li>)}
       </ul>
       {isAdministrator && <form className="resource-admin-form" onSubmit={addLink}><label className="form-field">Nombre del enlace<input type="text" value={linkTitle} onChange={(event) => setLinkTitle(event.target.value)} maxLength="200" required /></label><label className="form-field">URL<input type="url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" maxLength="2048" required /></label><button className="button button-primary" type="submit" disabled={!linkTitle.trim() || !linkUrl.trim() || busy}>{busy ? 'Guardando…' : 'Añadir enlace'}</button></form>}
     </section>
@@ -1790,7 +1817,7 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
       { id: 'registryId', label: 'ICRM', value: (item) => item.registryId },
       { id: 'title', label: 'Oportunidad', value: (item) => item.title, render: (item) => <button className="table-title" onClick={() => onEdit(item)} disabled={archivedView}>{item.title}</button> },
       { id: 'account', label: 'Cliente', value: (item) => item.account, render: (item) => item.account || <span className="muted-text">{NO_CLIENT_LABEL}</span> },
-      { id: 'stage', label: 'Etapa', type: 'number', value: stageOrder, render: (item) => { const stage = stages.find((entry) => entry.id === item.stage); return <span className={`status-pill ${stage?.tone || ''}`}>{stage?.label || item.stage}</span>; } },
+      { id: 'stage', label: 'Etapa', type: 'number', value: stageOrder, cellClassName: 'compact-stage-cell', render: (item) => <CompactStageProgress stages={stages} selectedStage={item.stage} /> },
       { id: 'outcome', label: 'Resultado', value: outcomeSortLabel, render: (item) => <OutcomeCell outcome={item.outcome} /> },
       { id: 'opportunityType', label: 'Tipo', value: typeSortLabel, render: (item) => <OpportunityTypePill type={item.opportunityType} /> },
       { id: 'tower', label: 'Tower', value: (item) => item.tower },
@@ -1871,7 +1898,7 @@ function InitiativeBoard({ page, title, subtitle, onCreate, initiatives, archive
 
 /** Compact initiative rows, mirroring the CRM QE list view. */
 function InitiativeList({ rows, emptyMessage, onEdit }) {
-  return <div className="list-view">{rows.map((item) => { const urgency = describeInitiativeUrgency(item); return <button type="button" className={`list-row initiative-list-row${urgency.level !== 'none' ? ` urgency-${urgency.level}` : ''}`} key={item.id} onClick={() => onEdit(item)}><span className="list-accent" /><span className="list-main"><small>{item.id} <span>·</span> {item.account}</small><strong>{item.title}</strong></span><span className="list-stage"><i className={item.stageTone} />{item.stageLabel}</span><span className={`priority-text ${String(item.priority).toLowerCase()}`}>{item.priority}</span><span className="list-date"><Icon name="calendar" size={14} />{item.nextActionDate || 'Sin próxima acción'}{urgency.label && <span className={`urgency-cue ${urgency.level}`}>{urgency.label}</span>}</span><span className="table-owner">{item.assignedUserName ? <><Avatar name={item.assignedUserName} compact />{item.assignedUserName}</> : 'Sin asignar'}</span><Icon name="chevron" size={16} /></button>; })}{rows.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div>;
+  return <div className="list-view">{rows.map((item) => { const urgency = describeInitiativeUrgency(item); return <button type="button" className={`list-row initiative-list-row${urgency.level !== 'none' ? ` urgency-${urgency.level}` : ''}`} key={item.id} onClick={() => onEdit(item)}><span className="list-accent" /><span className="list-main"><small>{item.id} <span>·</span> {item.account}</small><strong>{item.title}</strong></span><CompactStageProgress stages={initiativeStages} selectedStage={item.stage} /><span className={`priority-text ${String(item.priority).toLowerCase()}`}>{item.priority}</span><span className="list-date"><Icon name="calendar" size={14} />{item.nextActionDate || 'Sin próxima acción'}{urgency.label && <span className={`urgency-cue ${urgency.level}`}>{urgency.label}</span>}</span><span className="table-owner">{item.assignedUserName ? <><Avatar name={item.assignedUserName} compact />{item.assignedUserName}</> : 'Sin asignar'}</span><Icon name="chevron" size={16} /></button>; })}{rows.length === 0 && <p className="empty-state">{emptyMessage}</p>}</div>;
 }
 
 /** Initiative table shared by Iniciativas (Tabla view and archived) and Cross-Selling. */
@@ -1882,7 +1909,7 @@ function InitiativeTable({ tableId, rows, archived, emptyMessage, onEdit, onArch
     { id: 'title', label: 'Iniciativa', value: (item) => item.title, render: (item) => (archived ? item.title : <button className="table-title" onClick={() => onEdit(item)}>{item.title}</button>) },
     { id: 'category', label: 'Categoría', value: (item) => item.categoryLabel },
     { id: 'account', label: 'Cliente', value: (item) => item.clientName },
-    { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), render: (item) => <StageProgress stages={initiativeStages} selectedStage={item.stage} /> },
+    { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), cellClassName: 'compact-stage-cell', render: (item) => <CompactStageProgress stages={initiativeStages} selectedStage={item.stage} /> },
     { id: 'status', label: 'Estado operativo', value: (item) => item.statusLabel },
     { id: 'priority', label: 'Prioridad', type: 'number', value: (item) => priorityOrder(item.priority), render: (item) => item.priority },
     { id: 'nextActionDate', label: 'Fecha próxima acción', type: 'date', value: (item) => item.nextActionDate, render: (item) => <NextActionDate record={item} recordType="initiative" archived={archived} /> },
@@ -1929,9 +1956,18 @@ function MoneyInput({ value, onChange, placeholder, required = false, disabled, 
 /** Display-only progress across the entity's ordered Kanban stages. */
 function StageProgress({ stages: stageList, selectedStage }) {
   const selectedIndex = stageList.findIndex((stage) => stage.id === selectedStage);
-  return <div className="stage-progress" aria-label={`Etapa actual: ${stageList[selectedIndex]?.label || 'Sin definir'}`}>
+  return <span className="stage-progress" role="img" aria-label={`Etapa actual: ${stageList[selectedIndex]?.label || 'Sin definir'}`}>
     {stageList.map((stage, index) => <span key={stage.id} className={`stage-progress-segment${index < selectedIndex ? ' previous' : index === selectedIndex ? ' selected' : ''}`} title={stage.label} />)}
-  </div>;
+  </span>;
+}
+
+/** Compact list/table stage display: the ordered progress bar plus its current semantic label. */
+function CompactStageProgress({ stages: stageList, selectedStage }) {
+  const current = stageList.find((stage) => stage.id === selectedStage);
+  return <span className="compact-stage-progress">
+    <StageProgress stages={stageList} selectedStage={selectedStage} />
+    <span className={`status-pill compact-stage-chip ${current?.tone || 'gray'}`} title={current?.label || 'Sin definir'}>{current?.label || 'Sin definir'}</span>
+  </span>;
 }
 
 function OpportunityDialog({ record, milestones = null, onMilestonesChange, users = [], clients, towers, services, currentServiceYear, lobs, people, initiatives, onQuickCreate, onClose, onSave, saving, saveError, historyRefresh, onHistoryChange, currentUserId = '', focusComments = false, onNextActionDateSynced }) {

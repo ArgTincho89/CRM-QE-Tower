@@ -114,6 +114,14 @@ function matchesUploadType(extension, data) {
   return false;
 }
 
+function validStoragePath(item, id, extension) {
+  if (typeof item.storagePath !== 'string' || path.dirname(item.storagePath) !== RESOURCE_UPLOAD_DIR) return false;
+  const fileName = path.basename(item.storagePath);
+  if (path.extname(fileName).toLowerCase() !== extension) return false;
+  const stem = fileName.slice(0, -extension.length);
+  return stem === id || new RegExp(`^${id}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, 'i').test(stem);
+}
+
 async function ensureUploadDirectory(resourcesDir) {
   const root = path.resolve(resourcesDir);
   const uploads = path.join(root, RESOURCE_UPLOAD_DIR);
@@ -142,6 +150,34 @@ async function uploadDocument(resourcesDir, req) {
   return { id, fileName, contentType, size: data.length, storagePath: relativePath, createdAt: new Date().toISOString() };
 }
 
+async function replaceDocument(resourcesDir, req, existing) {
+  let fileName;
+  try { fileName = decodeURIComponent(String(req.headers['x-resource-name'] ?? '')); } catch { throw badResource('El nombre del documento no es válido.', 'fileName'); }
+  fileName = safeOriginalFileName(fileName);
+  if (!fileName) throw badResource('Usa un nombre de archivo sin rutas ni caracteres de control.', 'fileName');
+  const extension = path.extname(fileName).toLowerCase();
+  const contentType = RESOURCE_UPLOAD_TYPES[extension];
+  if (!contentType) throw badResource('Tipo de archivo no permitido. Usa PDF, Office, RTF, CSV o texto.', 'file');
+  const data = await readUpload(req, RESOURCE_UPLOAD_MAX_BYTES);
+  if (!matchesUploadType(extension, data)) throw badResource('El contenido no coincide con el tipo de archivo.', 'file');
+  const directory = await ensureUploadDirectory(resourcesDir);
+  const storageName = `${existing.id}-${randomUUID()}${extension}`;
+  const target = path.join(directory, storageName);
+  const handle = await open(target, 'wx', 0o600);
+  try { await handle.writeFile(data); await handle.sync(); } catch (error) { await unlink(target).catch(() => {}); throw error; } finally { await handle.close(); }
+  return {
+    ...existing,
+    fileName,
+    contentType,
+    size: data.length,
+    storagePath: `${RESOURCE_UPLOAD_DIR}/${storageName}`,
+  };
+}
+
+function resourceIdIsValid(id) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+}
+
 async function serveUploadedDocument(req, res, resourcesDir, id) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('allow', 'GET, HEAD'); throw new HttpError(405, 'method_not_allowed', 'Método no permitido.'); }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
@@ -150,7 +186,7 @@ async function serveUploadedDocument(req, res, resourcesDir, id) {
   if (!item) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
   if (safeOriginalFileName(item.fileName) !== item.fileName) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
   const extension = path.extname(item.fileName).toLowerCase();
-  if (!RESOURCE_UPLOAD_TYPES[extension] || item.storagePath !== `${RESOURCE_UPLOAD_DIR}/${id}${extension}`) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  if (!RESOURCE_UPLOAD_TYPES[extension] || !validStoragePath(item, id, extension)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
   const realUploads = await ensureUploadDirectory(resourcesDir);
   const target = path.resolve(resourcesDir, item.storagePath);
   const expectedDirectory = path.resolve(resourcesDir, RESOURCE_UPLOAD_DIR) + path.sep;
@@ -185,7 +221,8 @@ export async function routeResourceApi(req, res, pathname, { resourcesDir, user 
   const documentUpload = pathname === '/api/resources/documents' && req.method === 'POST';
   const linkCreate = pathname === '/api/resources/links' && req.method === 'POST';
   const removeMatch = /^\/api\/resources\/(documents|links)\/([^/]+)$/.exec(pathname);
-  if (!documentUpload && !linkCreate && !(removeMatch && req.method === 'DELETE')) return false;
+  const updateMatch = removeMatch && (req.method === 'PATCH' || (removeMatch[1] === 'documents' && req.method === 'PUT')) ? removeMatch : null;
+  if (!documentUpload && !linkCreate && !(removeMatch && req.method === 'DELETE') && !updateMatch) return false;
   if (user?.profileId !== ADMIN_PROFILE_ID) throw new HttpError(403, 'forbidden', 'Solo un Administrador puede gestionar los recursos.');
 
   if (documentUpload) {
@@ -217,6 +254,64 @@ export async function routeResourceApi(req, res, pathname, { resourcesDir, user 
     });
     return sendJson(res, 201, { link });
   }
+  if (updateMatch) {
+    const [, kind, id] = updateMatch;
+    if (!resourceIdIsValid(id)) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
+    if (kind === 'links') {
+      const body = await readJson(req, 16384);
+      const title = String(body.title ?? '').trim();
+      const url = safeExternalUrl(body.url);
+      if (!title || title.length > 200) throw badResource('El nombre del enlace es obligatorio y no puede superar 200 caracteres.', 'title');
+      if (!url || url.length > 2048) throw badResource('Introduce una URL http o https válida.', 'url');
+      const link = await enqueueMutation(async () => {
+        const index = await loadResourceIndex(resourcesDir);
+        const existing = index.links.find((item) => item.id === id);
+        if (!existing) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
+        const updated = { ...existing, title, url };
+        await storeResourceIndex(resourcesDir, { ...index, links: index.links.map((item) => item.id === id ? updated : item) });
+        return updated;
+      });
+      return sendJson(res, 200, { link });
+    }
+
+    if (req.method === 'PATCH') {
+      const body = await readJson(req, 16384);
+      const fileName = safeOriginalFileName(body.fileName);
+      if (!fileName) throw badResource('Usa un nombre de archivo sin rutas ni caracteres de control.', 'fileName');
+      const document = await enqueueMutation(async () => {
+        const index = await loadResourceIndex(resourcesDir);
+        const existing = index.documents.find((item) => item.id === id);
+        if (!existing) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
+        if (path.extname(fileName).toLowerCase() !== path.extname(existing.fileName).toLowerCase()) {
+          throw badResource('Mantén la extensión actual al cambiar el nombre; selecciona un archivo nuevo para cambiar el tipo.', 'fileName');
+        }
+        const updated = { ...existing, fileName };
+        await storeResourceIndex(resourcesDir, { ...index, documents: index.documents.map((item) => item.id === id ? updated : item) });
+        return updated;
+      });
+      const { storagePath, ...publicDocument } = document;
+      return sendJson(res, 200, { document: publicDocument });
+    }
+
+    const document = await enqueueMutation(async () => {
+      const index = await loadResourceIndex(resourcesDir);
+      const existing = index.documents.find((item) => item.id === id);
+      if (!existing) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
+      const updated = await replaceDocument(resourcesDir, req, existing);
+      try {
+        await storeResourceIndex(resourcesDir, { ...index, documents: index.documents.map((item) => item.id === id ? updated : item) });
+      } catch (error) {
+        const directory = await ensureUploadDirectory(resourcesDir).catch(() => '');
+        if (directory) await unlink(path.join(directory, path.basename(updated.storagePath))).catch(() => {});
+        throw error;
+      }
+      const oldPath = path.join(await ensureUploadDirectory(resourcesDir), path.basename(existing.storagePath));
+      if (oldPath !== path.join(await ensureUploadDirectory(resourcesDir), path.basename(updated.storagePath))) await unlink(oldPath).catch(() => {});
+      return updated;
+    });
+    const { storagePath, ...publicDocument } = document;
+    return sendJson(res, 200, { document: publicDocument });
+  }
   if (removeMatch) {
     const [, kind, id] = removeMatch;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
@@ -228,9 +323,9 @@ export async function routeResourceApi(req, res, pathname, { resourcesDir, user 
       let documentPath = '';
       if (kind === 'documents') {
         const extension = path.extname(item.fileName).toLowerCase();
-        if (!RESOURCE_UPLOAD_TYPES[extension] || item.storagePath !== `${RESOURCE_UPLOAD_DIR}/${id}${extension}`) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
+        if (!RESOURCE_UPLOAD_TYPES[extension] || !validStoragePath(item, id, extension)) throw new HttpError(404, 'not_found', 'Recurso no encontrado.');
         const directory = await ensureUploadDirectory(resourcesDir);
-        documentPath = path.join(directory, `${id}${extension}`);
+        documentPath = path.join(directory, path.basename(item.storagePath));
       }
       await storeResourceIndex(resourcesDir, { ...index, [key]: index[key].filter((entry) => entry.id !== id) });
       if (documentPath) await unlink(documentPath).catch(() => {});

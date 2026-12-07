@@ -923,10 +923,13 @@ a.nav-item { text-decoration: none; }
 .resource-list-label { flex: 1; }
 .resource-list-hint { display: inline-flex; align-items: center; gap: 4px; color: #69768b; font-size: 12px; font-weight: 500; }
 .resource-managed-item { display: grid; gap: 5px; }
-.resource-managed-item > .inline-link { justify-self: end; }
+.resource-admin-actions, .resource-edit-actions { display: flex; align-items: center; gap: 12px; }
+.resource-admin-actions { justify-self: end; }
 .resource-admin-form { display: grid; gap: 10px; margin-top: 16px; padding-top: 15px; border-top: 1px solid #edf0f4; }
 .resource-admin-form small { color: #778498; font-size: 12px; }
 .resource-admin-form .button { justify-self: start; }
+.resource-edit-form { margin: 4px 0 8px; padding: 12px; border: 1px solid #e4e9f1; border-radius: 7px; background: #fafbfd; }
+.resource-edit-form > strong { color: #2d3b51; font-size: 13px; }
 a.button { text-decoration: none; }
 
 /* People / Proyectos */
@@ -1195,6 +1198,14 @@ a.button { text-decoration: none; }
 .stage-progress-segment.previous { background: #BAE6FD; }
 .stage-progress-segment.selected { background: #2563EB; }
 .initiative-table .stage-progress { min-width: 100px; margin: 0; }
+.compact-stage-progress { width: 100%; max-width: 150px; display: grid; justify-items: start; gap: 4px; }
+.compact-stage-progress .stage-progress { width: 100%; min-width: 90px; height: 6px; gap: 3px; margin: 0; }
+.compact-stage-progress .stage-progress-segment { height: 6px; border-radius: 2px; }
+.compact-stage-chip { max-width: 100%; padding: 1px 5px; font-size: 11px; line-height: 1.35; white-space: normal; }
+.initiative-table .compact-stage-cell { min-width: 110px; white-space: normal; }
+.initiative-table .compact-stage-progress { min-width: 100px; }
+.opportunity-management-table .compact-stage-cell { min-width: 120px; white-space: normal; }
+.opportunity-management-table .compact-stage-progress { min-width: 110px; }
 .read-only-note { margin: 0 24px 12px; padding: 8px 12px; border: 1px solid #f1dcb9; border-radius: 6px; background: #fff8ec; color: #8a5a00; font-size: 13px; line-height: 1.5; }
 .dialog-heading .read-only-note { margin: 8px 0 0; }
 .unauthorized-page { max-width: 680px; display: flex; align-items: flex-start; gap: 15px; padding: 22px; border: 1px solid #e8edf2; border-radius: 8px; background: white; }

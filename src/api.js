@@ -163,7 +163,13 @@ export const uploadResourceDocument = (file) => request('/resources/documents', 
   method: 'POST', rawBody: file,
   headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name) },
 });
+export const renameResourceDocument = (id, fileName) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'PATCH', body: { fileName } });
+export const replaceResourceDocument = (id, file, fileName = file.name) => request(`/resources/documents/${encodeURIComponent(id)}`, {
+  method: 'PUT', rawBody: file,
+  headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(fileName) },
+});
 export const createResourceLink = (body) => request('/resources/links', { method: 'POST', body });
+export const updateResourceLink = (id, body) => request(`/resources/links/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const deleteResourceDocument = (id) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const deleteResourceLink = (id) => request(`/resources/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
 // "Informes": per-month aggregates of a year, stored monthly snapshots and the live current month.

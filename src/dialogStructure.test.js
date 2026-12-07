@@ -68,9 +68,24 @@ test('opportunity milestone date picker persists the selected milestone rather t
   assert.match(app, /Añade un hito en «Notas y acciones» para definir esta fecha/);
 });
 
-test('cross-selling table reuses the initiative stage progress indicator', () => {
+test('initiative, opportunity and Cross-selling table/list rows show compact stage progress and labels', () => {
   const app = read('./App.jsx');
-  assert.match(app, /id: 'stage', label: 'Etapa'[\s\S]*?render: \(item\) => <StageProgress stages=\{initiativeStages\} selectedStage=\{item\.stage\} \/>/);
+  const css = read('./styles.css');
+  assert.match(app, /const tableOnly = page === 'crossSelling'/);
+  assert.match(app, /content = <InitiativeTable tableId=\{`\$\{tableOnly \? 'cross-selling' : 'initiatives'\}/);
+  assert.match(app, /tableOnly \? 'cross-selling' : 'initiatives'/);
+  assert.match(app, /function InitiativeTable\(/);
+  assert.match(app, /function InitiativeList\(/);
+  assert.match(app, /function InitiativeTable\([\s\S]*?<CompactStageProgress stages=\{initiativeStages\} selectedStage=\{item\.stage\} \/>/);
+  assert.match(app, /function InitiativeList\([\s\S]*?<CompactStageProgress stages=\{initiativeStages\} selectedStage=\{item\.stage\} \/>/);
+  assert.match(app, /function OpportunityRows\([\s\S]*?<CompactStageProgress stages=\{stages\} selectedStage=\{item\.stage\} \/>/);
+  assert.match(app, /cellClassName: 'compact-stage-cell', render: \(item\) => <CompactStageProgress stages=\{stages\} selectedStage=\{item\.stage\} \/>/);
+  assert.match(app, /function CompactStageProgress\(\{ stages: stageList, selectedStage \}\)/);
+  assert.match(app, /current\?\.tone \|\| 'gray'/);
+  assert.match(app, /title=\{current\?\.label \|\| 'Sin definir'\}>\{current\?\.label \|\| 'Sin definir'\}/);
+  assert.match(css, /\.compact-stage-progress \.stage-progress \{[^}]*height: 6px/);
+  assert.match(css, /\.compact-stage-chip \{[^}]*font-size: 11px/);
+  assert.match(css, /\.opportunity-management-table \.compact-stage-cell \{[^}]*min-width: 120px/);
 });
 
 test('Resources exposes separate admin-only upload and external URL management controls', () => {
@@ -79,6 +94,12 @@ test('Resources exposes separate admin-only upload and external URL management c
   assert.match(app, /user\?\.profile\?\.id === ADMIN_PROFILE_ID/);
   assert.match(app, /uploadResourceDocument\(file\)/);
   assert.match(app, /createResourceLink\(\{ title: linkTitle, url: linkUrl \}\)/);
+  assert.match(app, /updateResourceLink\(editingResource\.id, \{ title: editingResource\.title, url: editingResource\.url \}\)/);
+  assert.match(app, /renameResourceDocument\(editingResource\.id, editingResource\.fileName\)/);
+  assert.match(app, /replaceResourceDocument\(editingResource\.id, replacementFile, editingResource\.fileName\)/);
+  assert.match(app, /Editar documento interno/);
+  assert.match(app, /Editar enlace externo/);
+  assert.match(app, /isAdministrator && <div className="resource-admin-actions">/);
   assert.match(app, /Documentos internos/);
   assert.match(app, /Enlaces externos/);
 });
