@@ -77,12 +77,13 @@ function NaqPortfolioPanel({ onHeaderMeta, clients, services = [], currentServic
   // The QA owner is a person: talents plus any name already stored.
   const ownerOptions = mergeOptions(talents.records.map((talent) => talent.name), records.map((record) => record.qaOwner));
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
+  const titleColumn = (id, label) => ({ id, label, value: (row) => row[id], render: (row) => row[id] ? <strong className="table-object-title">{row[id]}</strong> : '—' });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
 
   return <>
     <RecordPanel title="Asignar NAQ" description="Cartera de aplicaciones con servicio QA. Pulsa una fila para editar su ficha." tableId="projects-portfolio"
       columns={[
-        textColumn('code', 'ID'), textColumn('applicationName', 'Aplicación'), textColumn('version', 'Versión'), textColumn('client', 'Cliente'), textColumn('naq', 'NAQ'),
+        textColumn('code', 'ID'), titleColumn('applicationName', 'Aplicación'), textColumn('version', 'Versión'), textColumn('client', 'Cliente'), textColumn('naq', 'NAQ'),
         textColumn('projectType', 'Tipo de proyecto'), { id: 'deliveryTarget', label: 'Objetivo de delivery', value: (row) => row.deliveryTarget, render: (row) => projectOptionLabel(row.deliveryTarget) },
         { id: 'serviceNames', label: 'Servicios', value: (row) => (row.serviceNames || []).join(', ') },
         { id: 'testingScope', label: 'Alcance de pruebas', sortable: false, value: scopeText, render: (row) => (row.testingScope?.length ? <span className="ops-chips">{row.testingScope.map((item) => <span key={item} className="status-pill ops-chip">{item}</span>)}</span> : '—') },
@@ -181,6 +182,7 @@ function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], o
     .filter((row) => !reportFilter?.status || (reportFilter.status === 'open' ? row.status !== 'Cerrado' : reportFilter.status === 'none' ? !row.status : row.status === reportFilter.status));
   useEffect(() => onHeaderMeta({ countLabel: `${rows.length} ${rows.length === 1 ? 'proyecto' : 'proyectos'}`, createLabel: 'Nuevo proyecto', onCreate: access.canEdit ? () => actions.setEditing({}) : null }), [rows.length, onHeaderMeta, actions.setEditing, access.canEdit]);
   const textColumn = (id, label) => ({ id, label, value: (row) => row[id] });
+  const titleColumn = (id, label) => ({ id, label, value: (row) => row[id], render: (row) => row[id] ? <strong className="table-object-title">{row[id]}</strong> : '—' });
   const dateColumn = (id, label) => ({ id, label, type: 'date', value: (row) => row[id] });
   const projectOpportunityLabel = (row) => deliveryProjectOpportunityLabel({ id: row.opportunityId, number: row.opportunityNumber, title: row.opportunityTitle });
   const projectMoney = formatOptionalCurrency;
@@ -192,7 +194,7 @@ function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], o
   return <>
     <RecordPanel title="Proyectos" description="Proyectos en curso por cliente. Pulsa una fila para editar su ficha. La fecha próxima acción y todos los hitos con fecha aparecen en el Calendario mientras el proyecto no está cerrado." tableId="delivery-projects"
       columns={[
-        textColumn('name', 'Nombre'), textColumn('clientName', 'Cliente'), textColumn('towerName', 'Tower'), textColumn('talentName', 'Responsable'),
+        titleColumn('name', 'Nombre'), textColumn('clientName', 'Cliente'), textColumn('towerName', 'Tower'), textColumn('talentName', 'Responsable'),
         { id: 'deliveryType', label: 'Tipo de delivery', value: (row) => row.deliveryType },
         { id: 'opportunity', label: 'Oportunidad', value: projectOpportunityLabel },
         { id: 'soldAmount', label: 'Importe vendido', value: (row) => row.soldAmount, render: (row) => projectMoney(row.soldAmount) },

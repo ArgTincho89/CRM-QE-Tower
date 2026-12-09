@@ -259,6 +259,8 @@ button.kpi-card-main:focus-visible { outline: 2px solid #1268d5; outline-offset:
 .opportunity-empty-state { display: grid; justify-items: center; gap: 10px; }
 .table-id { display: block; margin-bottom: 4px; color: #9ba5b2; font-size: 12px; }
 .table-title { max-width: 240px; overflow: hidden; padding: 0; border: 0; background: none; color: #344258; font-size: 13px; font-weight: 700; text-align: left; text-overflow: ellipsis; cursor: pointer; }
+.initiative-table .table-title { font-weight: 800 !important; }
+.data-table .table-object-title { color: #344258; font-weight: 800; }
 .table-amount { color: #334359 !important; font-weight: 700; }
 .status-pill { display: inline-flex; align-items: center; padding: 4px 7px; border-radius: 4px; background: #eef5fd; color: #5082be; font-size: 12px; white-space: nowrap; }
 .status-pill.violet { background: #f1effd; color: #7969c0; }.status-pill.amber { background: #fff5e8; color: #b8833e; }.status-pill.orange { background: #fff0e7; color: #c27447; }.status-pill.green { background: #eaf8f0; color: #3e9870; }.status-pill.gray { background: #f0f2f5; color: #7f8997; }.status-pill.red { background: #fdecec; color: #b54a4a; } .status-pill.warning { background: #fff3c4; color: #8a5a00; }
@@ -931,7 +933,7 @@ a.nav-item { text-decoration: none; }
 }
 @media (max-width: 640px) {
   .resource-section-heading { align-items: stretch; flex-direction: column; }
-  .resource-section-heading > .button { align-self: flex-start; }
+  .resource-section-heading > .resource-section-actions { align-self: flex-start; }
   .resource-row-main { grid-template-columns: minmax(0, 1fr); }
   .resource-admin-actions { justify-self: start; }
   .resource-page-bar .button { flex: 0 0 auto; }
@@ -976,7 +978,8 @@ a.nav-item { text-decoration: none; }
 .resource-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .resource-section-heading .resource-list-title { margin-bottom: 8px; }
 .resource-section-heading .resource-list-description { margin: 0; }
-.resource-section-heading > .button { flex: 0 0 auto; white-space: normal; }
+.resource-section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.resource-section-actions > .button { flex: 0 0 auto; white-space: normal; }
 .resource-format-note { margin: 14px 0 0; }
 .resource-dialog { min-width: min(280px, calc(100vw - 24px)); }
 .resource-modal-fields { display: grid; gap: 14px; }
@@ -1299,7 +1302,7 @@ a.button { text-decoration: none; }
 /* Resource-specific wrapping comes after shared page rules so it wins at narrow widths. */
 @media (max-width: 640px) {
   .resource-section-heading { align-items: stretch; flex-direction: column; }
-  .resource-section-heading > .button { align-self: flex-start; }
+  .resource-section-heading > .resource-section-actions { align-self: flex-start; }
   .resource-row-main { grid-template-columns: minmax(0, 1fr); }
   .resource-admin-actions { justify-self: start; }
   .resource-page-bar .button { flex: 0 0 auto; }

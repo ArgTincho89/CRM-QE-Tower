@@ -1703,6 +1703,7 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
   const dialogRef = useRef(null);
   const [resources, setResources] = useState({ documents: [], links: [], builtins: {} });
   const [modal, setModal] = useState(null);
+  const [editingSections, setEditingSections] = useState({ documents: false, links: false });
   const [form, setForm] = useState({ title: '', url: '', file: null });
   const [replacementFile, setReplacementFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -1728,6 +1729,15 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
     setModal({ mode: 'edit', item });
   };
   const requestDelete = (item) => setModal({ mode: 'delete', item });
+  const toggleResourceEditing = (kind) => {
+    const section = kind === 'document' ? 'documents' : 'links';
+    const isEditing = editingSections[section];
+    setEditingSections((current) => ({ ...current, [section]: !current[section] }));
+    if (isEditing && modal?.mode === 'edit' && modal.item.kind === kind) {
+      setModal(null);
+      setReplacementFile(null);
+    }
+  };
   const submitResourceForm = async (event) => {
     event.preventDefault();
     if (!modal || busy) return;
@@ -1766,7 +1776,7 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
     finally { setBusy(false); }
   };
   const deleteResource = async () => {
-    if (!modal?.item || busy) return;
+    if (modal?.mode !== 'delete' || !modal.item || busy || !isAdministrator) return;
     setBusy(true);
     try {
       const { item } = modal;
@@ -1787,13 +1797,13 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
   const documents = [...builtins.filter((item) => item.kind === 'document'), ...resources.documents.map((item) => ({ ...item, title: item.displayTitle || item.fileName, kind: 'document', builtin: false }))];
   const externalLinks = [...builtins.filter((item) => item.kind === 'link'), ...resources.links.map((item) => ({ ...item, kind: 'link', builtin: false }))];
   const resourceName = (item) => item.title || item.displayTitle || item.fileName || item.label || 'Recurso';
-  const adminActions = (item) => isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit(item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => requestDelete(item)}>Eliminar</button></div>;
+  const adminActions = (item) => isAdministrator && editingSections[item.kind === 'document' ? 'documents' : 'links'] && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit(item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => requestDelete(item)}>Eliminar</button></div>;
   const isHtml = (item) => item.builtin ? Boolean(item.resource) : /\.html?$/i.test(item.fileName);
   return <div className="resource-sections">
     <section className="resource-list-card" aria-labelledby="resource-section-documents">
-      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-documents">Documentos internos</h2><p className="resource-list-description">Documentación de referencia y archivos almacenados de forma privada.</p></div>{isAdministrator && <button type="button" className="button button-primary" onClick={openAddDocument}>Añadir documento</button>}</div>
+      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-documents">Documentos internos</h2><p className="resource-list-description">Documentación de referencia y archivos almacenados de forma privada.</p></div>{isAdministrator && <div className="resource-section-actions"><button type="button" className="button button-primary" onClick={openAddDocument}>Añadir documento</button><button type="button" className="button button-secondary" aria-pressed={editingSections.documents} aria-controls="resource-documents-list" onClick={() => toggleResourceEditing('document')}>{editingSections.documents ? 'Finalizar edición' : 'Editar'}</button></div>}</div>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
-      <ul className="resource-list">
+      <ul className="resource-list" id="resource-documents-list">
         {documents.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main">
           {item.builtin || isHtml(item)
             ? <button type="button" className="resource-list-item" onClick={() => item.builtin ? onNavigate(item.id) : onPreview(item)}><span className="resource-list-icon"><Icon name={item.builtin ? 'book' : 'file'} size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span>{!item.builtin && <small className="resource-list-filename">{item.fileName}</small>}</span><Icon name="chevron" size={15} /></button>
@@ -1804,8 +1814,8 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
       <p className="resource-list-description resource-format-note">PDF, Office, RTF, CSV, texto y HTML (.html/.htm) · máximo 20 MB.</p>
     </section>
     <section className="resource-list-card" aria-labelledby="resource-section-external">
-      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-external">Enlaces externos</h2><p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p></div>{isAdministrator && <button type="button" className="button button-primary" onClick={openAddLink}>Añadir enlace</button>}</div>
-      <ul className="resource-list">
+      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-external">Enlaces externos</h2><p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p></div>{isAdministrator && <div className="resource-section-actions"><button type="button" className="button button-primary" onClick={openAddLink}>Añadir enlace</button><button type="button" className="button button-secondary" aria-pressed={editingSections.links} aria-controls="resource-links-list" onClick={() => toggleResourceEditing('link')}>{editingSections.links ? 'Finalizar edición' : 'Editar'}</button></div>}</div>
+      <ul className="resource-list" id="resource-links-list">
         {externalLinks.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main"><a className="resource-list-item" href={item.url || item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{resourceName(item)}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{adminActions(item)}</div></li>)}
       </ul>
     </section>
@@ -1888,7 +1898,7 @@ function OpportunityManagementPanel({ opportunities, onEdit, loading, error, onR
       { id: 'id', label: 'ID interno', value: (item) => item.id },
       { id: 'number', label: 'N.º externo', value: (item) => item.number },
       { id: 'registryId', label: 'ICRM', value: (item) => item.registryId },
-      { id: 'title', label: 'Oportunidad', value: (item) => item.title, render: (item) => <button className="table-title" onClick={() => onEdit(item)} disabled={archivedView}>{item.title}</button> },
+      { id: 'title', label: 'Oportunidad', value: (item) => item.title, render: (item) => <button className="table-title" onClick={() => onEdit(item)} disabled={archivedView}><strong className="table-object-title">{item.title}</strong></button> },
       { id: 'account', label: 'Cliente', value: (item) => item.account, render: (item) => item.account || <span className="muted-text">{NO_CLIENT_LABEL}</span> },
       { id: 'stage', label: 'Etapa', type: 'number', value: stageOrder, cellClassName: 'compact-stage-cell', render: (item) => <CompactStageProgress stages={stages} selectedStage={item.stage} /> },
       { id: 'outcome', label: 'Resultado', value: outcomeSortLabel, render: (item) => <OutcomeCell outcome={item.outcome} /> },
@@ -1979,7 +1989,7 @@ function InitiativeTable({ tableId, rows, archived, emptyMessage, onEdit, onArch
   const access = useModuleAccess();
   const columns = [
     { id: 'id', label: 'ID', value: (item) => item.id },
-    { id: 'title', label: 'Iniciativa', value: (item) => item.title, render: (item) => (archived ? item.title : <button className="table-title" onClick={() => onEdit(item)}>{item.title}</button>) },
+    { id: 'title', label: 'Iniciativa', value: (item) => item.title, render: (item) => (archived ? <strong className="table-object-title">{item.title}</strong> : <button className="table-title" onClick={() => onEdit(item)}><strong className="table-object-title">{item.title}</strong></button>) },
     { id: 'category', label: 'Categoría', value: (item) => item.categoryLabel },
     { id: 'account', label: 'Cliente', value: (item) => item.clientName },
     { id: 'stage', label: 'Etapa', type: 'number', value: (item) => initiativeStages.findIndex((stage) => stage.id === item.stage), cellClassName: 'compact-stage-cell', render: (item) => <CompactStageProgress stages={initiativeStages} selectedStage={item.stage} /> },
@@ -2529,7 +2539,7 @@ function AgreementPanel({ title, subtitle, onCreate, agreements, query = '', onQ
      <div className="record-filters-toolbar"><SearchBox value={query} onChange={onQueryChange} label="Buscar acuerdos marco" placeholder="Buscar acuerdos…" /><label className="filter-select"><span className="sr-only">Filtrar por estado</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">Todos los estados</option><option value="current">Vigentes</option><option value="expired">Vencidos</option><option value="inactive">Inactivos</option></select></label></div>
     <section className="secondary-panel"><div className="table-wrap"><DataTable tableId="agreements" className="data-table secondary-table agreements-table" rows={records} columns={[
     { id: 'id', label: 'ID', value: (item) => item.id, render: (item) => item.id.slice(0, 8) },
-    { id: 'title', label: 'Acuerdo', value: (item) => item.title, render: (item) => item.title },
+    { id: 'title', label: 'Acuerdo', value: (item) => item.title, render: (item) => <strong className="table-object-title">{item.title}</strong> },
     { id: 'registryId', label: 'ID registro', value: (item) => item.registryId },
     { id: 'client', label: 'Cliente', value: (item) => clients.find((x) => x.id === item.clientId)?.name },
     { id: 'amount', label: 'Importe', type: 'amount', value: (item) => Number(item.amount) || 0, render: (item) => formatCurrency(item.amount) },

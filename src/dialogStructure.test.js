@@ -129,10 +129,39 @@ test('Resources uses accessible modals and routes HTML rows to isolated previews
   assert.doesNotMatch(app, />Vista previa<\/button>/);
   assert.match(app, /Editar documento interno/);
   assert.match(app, /Editar enlace externo/);
-  assert.match(app, /isAdministrator && <div className="resource-admin-actions">/);
+  assert.match(app, /isAdministrator && editingSections\[item\.kind === 'document' \? 'documents' : 'links'\] && <div className="resource-admin-actions">/);
   assert.match(app, /const isHtml = \(item\) => item\.builtin \? Boolean\(item\.resource\) : \/\\.html\?\$\/i\.test\(item\.fileName\)/);
   assert.match(app, /Documentos internos/);
   assert.match(app, /Enlaces externos/);
+});
+
+test('resource edit controls are opt-in per section and deletion only runs from confirmation', () => {
+  const app = read('./App.jsx');
+  const resources = app.slice(app.indexOf('function ResourcesPage('), app.indexOf('function UploadedHtmlPreviewPage('));
+  assert.match(resources, /useState\(\{ documents: false, links: false \}\)/);
+  assert.match(resources, /Añadir documento<\/button><button type="button" className="button button-secondary" aria-pressed=\{editingSections\.documents\} aria-controls="resource-documents-list" onClick=\{\(\) => toggleResourceEditing\('document'\)\}>\{editingSections\.documents \? 'Finalizar edición' : 'Editar'\}/);
+  assert.match(resources, /Añadir enlace<\/button><button type="button" className="button button-secondary" aria-pressed=\{editingSections\.links\} aria-controls="resource-links-list" onClick=\{\(\) => toggleResourceEditing\('link'\)\}>\{editingSections\.links \? 'Finalizar edición' : 'Editar'\}/);
+  assert.match(resources, /if \(isEditing && modal\?\.mode === 'edit' && modal\.item\.kind === kind\) \{\s*setModal\(null\);\s*setReplacementFile\(null\);/);
+
+  const deletion = resources.slice(resources.indexOf('const deleteResource = async () =>'), resources.indexOf('const builtins ='));
+  assert.match(deletion, /if \(modal\?\.mode !== 'delete' \|\| !modal\.item \|\| busy \|\| !isAdministrator\) return;/);
+  const confirmation = resources.slice(resources.indexOf("{modal?.mode === 'delete' ?"), resources.indexOf(': modal && <form'));
+  const cancelButton = confirmation.match(/<button\b(?:(?!<\/button>)[\s\S])*?onClick=\{\(\) => setModal\(null\)\}(?:(?!<\/button>)[\s\S])*?>Cancelar<\/button>/)?.[0] || '';
+  assert.match(cancelButton, /onClick=\{\(\) => setModal\(null\)\}/);
+  assert.doesNotMatch(cancelButton, /deleteResource|deleteBuiltinResource|deleteResourceDocument|deleteResourceLink/);
+  assert.match(confirmation, /onClick=\{\(\) => void deleteResource\(\)\}/);
+  assert.equal((resources.match(/deleteResource\(\)/g) || []).length, 1, 'only the confirmation action invokes the guarded deletion handler');
+  assert.doesNotMatch(confirmation, /deleteBuiltinResource\(|deleteResourceDocument\(|deleteResourceLink\(/);
+});
+
+test('all requested table listings render bold object titles without changing their sortable values', () => {
+  const app = read('./App.jsx');
+  const css = read('./styles.css');
+  assert.match(app, /value: \(item\) => item\.title, render: \(item\) => <button className="table-title"[\s\S]*?<strong className="table-object-title">\{item\.title\}<\/strong><\/button>/);
+  assert.match(app, /value: \(item\) => item\.title, render: \(item\) => \(archived \? <strong className="table-object-title">\{item\.title\}<\/strong> : <button className="table-title"[\s\S]*?<strong className="table-object-title">\{item\.title\}<\/strong><\/button>\)/);
+  assert.match(app, /id: 'title', label: 'Acuerdo', value: \(item\) => item\.title, render: \(item\) => <strong className="table-object-title">\{item\.title\}<\/strong>/);
+  assert.match(css, /\.initiative-table \.table-title \{[^}]*font-weight: 800 !important/);
+  assert.match(css, /\.data-table \.table-object-title \{[^}]*font-weight: 800/);
 });
 
 test('shared layout and resource controls stay bounded at zoomed widths without wrapping table actions', () => {

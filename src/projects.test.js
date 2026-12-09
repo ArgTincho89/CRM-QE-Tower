@@ -54,6 +54,16 @@ test('delivery project UI exposes optional opportunity and EUR fields and wires 
   assert.match(app, /<ProjectsPage[^>]+opportunities=\{opportunities\}/);
 });
 
+test('both Projects tables render their object titles in bold without changing sort values', () => {
+  const page = readFileSync(new URL('./ProjectsPage.jsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  assert.equal((page.match(/const titleColumn = \(id, label\) => \(\{ id, label, value: \(row\) => row\[id\], render:/g) || []).length, 2);
+  assert.match(page, /titleColumn\('applicationName', 'Aplicación'\)/);
+  assert.match(page, /titleColumn\('name', 'Nombre'\)/);
+  assert.match(page, /<strong className="table-object-title">\{row\[id\]\}<\/strong>/);
+  assert.match(css, /\.data-table \.table-object-title \{[^}]*font-weight: 800/);
+});
+
 test('open delivery projects show their next action, actions and dated milestones in the calendar', () => {
   assert.ok(CALENDAR_EVENT_TYPES.some((type) => type.id === 'project' && type.label === 'Proyecto'));
   const events = buildCalendarEvents({
