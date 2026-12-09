@@ -116,7 +116,8 @@ export function resolveRouteAccess(db, method, pathname) {
   // Resources are readable by the module permission; every mutation is additionally restricted
   // to the canonical Administrator profile inside the resource handler.
   if (pathname === '/api/resources' || /^\/api\/resources\/(?:documents|links)(?:\/[^/]+)?$/.test(pathname)
-    || /^\/api\/resources\/(?:files|previews)\/[^/]+$/.test(pathname)) return need('resources', 'view');
+    || /^\/api\/resources\/(?:files|previews)\/[^/]+$/.test(pathname)
+    || /^\/api\/resources\/builtins\/[a-zA-Z0-9-]+(?:\/(?:content|preview))?$/.test(pathname)) return need('resources', 'view');
 
   // Calendar feed of dated actions: filtered per module inside the handler.
   if (pathname === '/api/actions') return AUTHENTICATED;

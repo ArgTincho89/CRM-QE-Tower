@@ -159,19 +159,40 @@ export const listNotifications = () => request('/notifications');
 export const markNotificationRead = (id) => request(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' });
 export const markAllNotificationsRead = () => request('/notifications/read-all', { method: 'POST' });
 export const listResources = () => request('/resources');
-export const uploadResourceDocument = (file) => request('/resources/documents', {
-  method: 'POST', rawBody: file,
-  headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name) },
-});
-export const renameResourceDocument = (id, fileName) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'PATCH', body: { fileName } });
-export const replaceResourceDocument = (id, file, fileName = file.name) => request(`/resources/documents/${encodeURIComponent(id)}`, {
-  method: 'PUT', rawBody: file,
-  headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(fileName) },
-});
+function normalizedResourceDisplayTitle(value) {
+  const title = typeof value === 'string' ? value.normalize('NFC').trim() : '';
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value) || !title || /^undefined$/i.test(title) || title.length > 200) {
+    throw new ApiError(400, 'invalid_resource', 'Introduce un título válido para mostrar.', 'displayTitle');
+  }
+  return title;
+}
+export const uploadResourceDocument = (file, displayTitle) => {
+  const title = normalizedResourceDisplayTitle(displayTitle);
+  return request('/resources/documents', {
+    method: 'POST', rawBody: file,
+    headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name), 'x-resource-title': encodeURIComponent(title) },
+  });
+};
+export const updateResourceDocumentTitle = (id, displayTitle) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'PATCH', body: { displayTitle: normalizedResourceDisplayTitle(displayTitle) } });
+export const replaceResourceDocument = (id, file, displayTitle) => {
+  const titleHeader = displayTitle === undefined ? {} : { 'x-resource-title': encodeURIComponent(normalizedResourceDisplayTitle(displayTitle)) };
+  return request(`/resources/documents/${encodeURIComponent(id)}`, {
+    method: 'PUT', rawBody: file,
+    headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name), ...titleHeader },
+  });
+};
 export const createResourceLink = (body) => request('/resources/links', { method: 'POST', body });
 export const updateResourceLink = (id, body) => request(`/resources/links/${encodeURIComponent(id)}`, { method: 'PATCH', body });
 export const deleteResourceDocument = (id) => request(`/resources/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const deleteResourceLink = (id) => request(`/resources/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const updateBuiltinResource = (id, body) => request(`/resources/builtins/${encodeURIComponent(id)}`, {
+  method: 'PATCH', body: { ...body, title: normalizedResourceDisplayTitle(body?.title) },
+});
+export const replaceBuiltinResourceDocument = (id, file, displayTitle) => request(`/resources/builtins/${encodeURIComponent(id)}/content`, {
+  method: 'PUT', rawBody: file,
+  headers: { 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(file.name), 'x-resource-title': encodeURIComponent(normalizedResourceDisplayTitle(displayTitle)) },
+});
+export const deleteBuiltinResource = (id) => request(`/resources/builtins/${encodeURIComponent(id)}`, { method: 'DELETE' });
 // "Informes": per-month aggregates of a year, stored monthly snapshots and the live current month.
 export const getMonthlyAggregates = (year) => request(`/reports/monthly?year=${encodeURIComponent(year)}`);
 export const listMonthlySnapshots = () => request('/reports/monthly-snapshots');

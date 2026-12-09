@@ -105,23 +105,52 @@ test('initiative, opportunity and Cross-selling table/list rows show compact sta
   assert.match(css, /\.opportunity-management-table \.compact-stage-cell \{[^}]*min-width: 120px/);
 });
 
-test('Resources exposes separate admin-only upload and external URL management controls', () => {
+test('Resources uses accessible modals and routes HTML rows to isolated previews', () => {
   const app = read('./App.jsx');
-  assert.match(app, /function ResourcesPage\(\{ onNavigate, onPreview, user \}\)/);
-  assert.match(app, /ResourcesPage onNavigate=\{navigate\} onPreview=\{setResourcePreview\} user=\{user\}/);
+  assert.match(app, /function ResourcesPage\(\{ onNavigate, onPreview, user, onCatalogChange \}\)/);
+  assert.match(app, /ResourcesPage onNavigate=\{navigate\} onPreview=\{setResourcePreview\} user=\{user\} onCatalogChange=\{setResourceCatalog\}/);
   assert.match(app, /user\?\.profile\?\.id === ADMIN_PROFILE_ID/);
-  assert.match(app, /onClick=\{\(\) => onPreview\(item\)\}>Vista previa<\/button>/);
-  assert.match(app, /href=\{`\/api\/resources\/files\/\$\{encodeURIComponent\(item\.id\)\}`\} download>Descargar<\/a>/);
-  assert.match(app, /uploadResourceDocument\(file\)/);
-  assert.match(app, /createResourceLink\(\{ title: linkTitle, url: linkUrl \}\)/);
-  assert.match(app, /updateResourceLink\(editingResource\.id, \{ title: editingResource\.title, url: editingResource\.url \}\)/);
-  assert.match(app, /renameResourceDocument\(editingResource\.id, editingResource\.fileName\)/);
-  assert.match(app, /replaceResourceDocument\(editingResource\.id, replacementFile, editingResource\.fileName\)/);
+  assert.match(app, /uploadResourceDocument\(form\.file, displayTitle\)/);
+  assert.match(app, /createResourceLink\(\{ title: displayTitle, url: form\.url \}\)/);
+  assert.match(app, /updateResourceLink\(item\.id, \{ title: displayTitle, url: form\.url \}\)/);
+  assert.match(app, /updateResourceDocumentTitle\(item\.id, displayTitle\)/);
+  assert.match(app, /replaceResourceDocument\(item\.id, replacementFile, displayTitle\)/);
+  assert.match(app, /updateBuiltinResource\(item\.id/);
+  assert.match(app, /deleteBuiltinResource\(item\.id\)/);
+  assert.match(app, /<ResizableDialog kind="resource-management"/);
+  assert.match(app, /onCancel=\{\(event\) => \{ event\.preventDefault\(\); if \(!busy\) setModal\(null\); \}\}/);
+  assert.match(app, /modal\?\.mode === 'delete'/);
+  assert.match(app, /item\.builtin \? onNavigate\(item\.id\) : onPreview\(item\)/);
+  assert.match(app, /item\.builtin \|\| isHtml\(item\)[\s\S]*?<button type="button" className="resource-list-item"/);
+  assert.match(app, /: <a className="resource-list-item" href=\{`\/api\/resources\/files\/\$\{encodeURIComponent\(item\.id\)\}`\} download>/);
+  assert.match(app, /src=\{`\/api\/resources\/previews\/\$\{encodeURIComponent\(document\.id\)\}`\}/);
+  assert.match(app, /sandbox=""/);
+  assert.match(app, /document\.displayTitle \|\| document\.fileName/);
+  assert.doesNotMatch(app, />Vista previa<\/button>/);
   assert.match(app, /Editar documento interno/);
   assert.match(app, /Editar enlace externo/);
   assert.match(app, /isAdministrator && <div className="resource-admin-actions">/);
+  assert.match(app, /const isHtml = \(item\) => item\.builtin \? Boolean\(item\.resource\) : \/\\.html\?\$\/i\.test\(item\.fileName\)/);
   assert.match(app, /Documentos internos/);
   assert.match(app, /Enlaces externos/);
+});
+
+test('shared layout and resource controls stay bounded at zoomed widths without wrapping table actions', () => {
+  const css = read('./styles.css');
+  const sizes = read('./dialogSize.js');
+  assert.match(css, /@media \(min-width: 901px\) and \(max-width: 1120px\)/);
+  assert.match(css, /\.sidebar \{ width: 232px; \}[\s\S]*?\.main-area \{ margin-left: 232px; \}/);
+  assert.match(css, /\.topbar \{ height: auto; min-height: 68px; flex-wrap: wrap/);
+  assert.match(css, /\.page-heading \{ align-items: flex-start; flex-wrap: wrap; \}/);
+  assert.match(css, /\.calendar-week-view \{ grid-template-columns: 1fr; \}/);
+  assert.match(css, /\.resource-page-bar \{ display: flex; flex-wrap: wrap/);
+  assert.match(css, /\.resource-row-main \{ min-width: 0; display: grid/);
+  assert.match(css, /\.resource-modal-actions \{ flex-wrap: wrap; \}/);
+  assert.match(css, /\.resource-dialog \{ min-width: min\(280px, calc\(100vw - 24px\)\); \}/);
+  assert.match(sizes, /export const MIN_DIALOG_WIDTH = 280/);
+  assert.match(sizes, /const upper = Math\.max\(1, Math\.min\(max, viewportWidth - 24\)\)/);
+  assert.match(css, /td\.master-actions\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.list-view, \.table-wrap\s*\{[^}]*overflow:\s*auto/);
 });
 
 test('initiative and opportunity dialogs show a controlled bar for their own ordered stages', () => {
@@ -296,15 +325,32 @@ test('Datos Maestros › Clientes shows a sortable "Vínculos" column', () => {
   assert.match(app, /\{ id: 'clientLinks', label: 'Vínculos', type: 'number'/);
 });
 
-test('Recursos separates static resource types from admin-managed documents and links', () => {
+test('Resources uses modal management, built-in overrides, and isolated HTML preview routes', () => {
   const app = read('./App.jsx');
-  assert.match(app, /const documents = RESOURCE_SECTIONS\.find\(\(section\) => section\.id === 'documents'\)\?\.items \|\| \[\];/);
-  assert.match(app, /const externalLinks = RESOURCE_SECTIONS\.find\(\(section\) => section\.id === 'external'\)\?\.items \|\| \[\];/);
-  assert.match(app, /\{documents\.map\(\(item\) => <li key=\{item\.id\}><button type="button" className="resource-list-item" onClick=\{\(\) => onNavigate\(item\.id\)\}/);
-  assert.match(app, /\{externalLinks\.map\(\(item\) => <li key=\{item\.id\}><a className="resource-list-item" href=\{item\.href\} target="_blank" rel="noopener noreferrer"/);
-  assert.match(app, /\{resources\.documents\.map\(/);
-  assert.match(app, /\{resources\.links\.map\(/);
-  assert.match(app, /isAdministrator && <form className="resource-admin-form" onSubmit=\{addDocument\}/);
-  assert.match(app, /isAdministrator && <form className="resource-admin-form" onSubmit=\{addLink\}/);
-  assert.match(read('./styles.css'), /\.resource-sections \{[^}]*display: grid;/);
+  const resources = app.slice(app.indexOf('function ResourcesPage('), app.indexOf('function UploadedHtmlPreviewPage('));
+  assert.match(resources, /function ResourcesPage\(\{ onNavigate, onPreview, user, onCatalogChange \}\)/);
+  assert.match(resources, /const openAddDocument = \(\) => \{ setForm\(\{ title: '', url: '', file: null \}\); setModal\(\{ mode: 'add-document' \}\); \};/);
+  assert.match(resources, /const openAddLink = \(\) => \{ setForm\(\{ title: '', url: '', file: null \}\); setModal\(\{ mode: 'add-link' \}\); \};/);
+  assert.match(resources, /const beginResourceEdit = \(item\) => \{/);
+  assert.match(resources, /const requestDelete = \(item\) => setModal\(\{ mode: 'delete', item \}\);/);
+  assert.match(resources, /<ResizableDialog kind="resource-management"/);
+  assert.match(resources, /modal\?\.mode === 'delete'/);
+  assert.match(resources, /modal\.mode === 'add-document' \? 'Añadir documento interno' : modal\.mode === 'add-link' \? 'Añadir enlace externo' : modal\.item\.kind === 'link' \? 'Editar enlace externo' : 'Editar documento interno'/);
+  assert.match(resources, /\{modal\.mode === 'add-link' \|\| \(modal\.mode === 'edit' && modal\.item\.kind === 'link'\) \? 'Título del enlace' : 'Título para mostrar'\}<input autoFocus type="text" value=\{form\.title\} maxLength="200"[\s\S]*?required \/>/);
+  assert.match(resources, /const builtins = RESOURCE_SECTIONS\.flatMap\(\(section\) => section\.items\)/);
+  assert.match(resources, /const override = resources\.builtins\[item\.id\] \|\| \{\};/);
+  assert.match(resources, /title: override\.title \|\| item\.label/);
+  assert.match(resources, /const resourceName = \(item\) => item\.title \|\| item\.displayTitle/);
+  assert.match(resources, /replaceBuiltinResourceDocument\(item\.id, replacementFile, displayTitle\)/);
+  assert.match(resources, /updateBuiltinResource\(item\.id, item\.kind === 'link' \? \{ title: displayTitle, url: form\.url \} : \{ title: displayTitle \}\)/);
+  assert.match(resources, /deleteBuiltinResource\(item\.id\)/);
+  assert.match(resources, /item\.builtin \? onNavigate\(item\.id\) : onPreview\(item\)/);
+  assert.match(app, /resourcePreview\s*\? <UploadedHtmlPreviewPage document=\{resourcePreview\}/);
+  assert.match(app, /<iframe className=\{`resource-frame\$\{loaded \? ' loaded' : ''\}`\} src=\{`\/api\/resources\/previews\/\$\{encodeURIComponent\(document\.id\)\}`\} title=\{document\.displayTitle \|\| document\.fileName\} sandbox=""/);
+  assert.match(app, /document\.displayTitle \|\| document\.fileName/);
+  assert.match(app, /label: staticOverride\?\.title \|\| staticResource\.label/);
+  assert.match(app, /resourcePreview && <a className="button button-secondary" href=\{`\/api\/resources\/previews\/\$\{encodeURIComponent\(resourcePreview\.id\)\}`\} target="_blank" rel="noopener noreferrer">/);
+  assert.match(app, /resourcePage && <a className="button button-secondary" href=\{resourcePage\.previewSrc \|\| resourcePage\.href \|\| resourcePage\.resource\} target="_blank" rel="noopener noreferrer">/);
+  assert.match(app, /target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(resources, /resource-admin-form/);
 });

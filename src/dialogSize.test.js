@@ -37,9 +37,11 @@ describe('dialog width clamping', () => {
     assert.equal(clampDialogWidth(700, { min: 400, max: 600, viewportWidth: 700 }), 600);
   });
 
-  test('leaves room for the viewport and never exceeds the minimum', () => {
+  test('bounds the dialog to the viewport even below its preferred minimum', () => {
     assert.equal(clampDialogWidth(640, { viewportWidth: 500 }), 476);
-    assert.equal(clampDialogWidth(640, { viewportWidth: 300 }), MIN_DIALOG_WIDTH);
+    assert.equal(clampDialogWidth(640, { viewportWidth: 300 }), 276);
+    assert.equal(clampDialogWidth(640, { viewportWidth: 320 }), 296);
+    assert.equal(clampDialogWidth(280, { viewportWidth: 320 }), 280);
   });
 
   test('returns null for invalid values', () => {

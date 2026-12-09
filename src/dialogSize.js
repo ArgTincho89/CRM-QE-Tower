@@ -2,7 +2,7 @@ import { defaultPreferenceStorage } from './preferences.js';
 
 // Each dialog kind keeps its width in one browser preference, independent of the others.
 export const DIALOG_WIDTH_PREFIX = 'crm.dialog.width.';
-export const MIN_DIALOG_WIDTH = 360;
+export const MIN_DIALOG_WIDTH = 280;
 export const MAX_DIALOG_WIDTH = 1280;
 export const DIALOG_WIDTH_STEP = 24;
 
@@ -21,7 +21,7 @@ export function clampDialogWidth(value, { viewportWidth = Infinity, min = MIN_DI
     ? value
     : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
   if (!Number.isFinite(numeric)) return null;
-  const upper = Math.max(min, Math.min(max, viewportWidth - 24));
+  const upper = Math.max(1, Math.min(max, viewportWidth - 24));
   const lower = Math.min(min, upper);
   return Math.round(Math.min(upper, Math.max(lower, numeric)));
 }

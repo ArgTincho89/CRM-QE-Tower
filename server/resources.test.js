@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { after, before, describe, test } from 'node:test';
 import { RESOURCE_UPLOAD_MAX_BYTES, resolveResourcePath } from './resources.js';
 import { startTestServer } from './testing.js';
@@ -155,12 +155,13 @@ describe('GET /resources/*', () => {
   test('an Administrator upload is stored durably and downloaded privately with a safe filename', async () => {
     const bytes = Buffer.from('%PDF-1.7 internal content');
     const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Informe interno.pdf') }, body: bytes,
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Informe interno.pdf'), 'x-resource-title': encodeURIComponent('Informe de calidad') }, body: bytes,
     });
     assert.equal(response.status, 201);
     const { document } = await response.json();
     assert.match(document.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     assert.equal(document.fileName, 'Informe interno.pdf');
+    assert.equal(document.displayTitle, 'Informe de calidad');
     assert.equal('storagePath' in document, false);
     assert.deepEqual(await readFile(path.join(app.config.resourcesDir, 'uploads', `${document.id}.pdf`)), bytes);
 
@@ -168,6 +169,14 @@ describe('GET /resources/*', () => {
     const catalog = await listed.json();
     assert.ok(catalog.documents.some((item) => item.id === document.id));
     assert.equal('storagePath' in catalog.documents.find((item) => item.id === document.id), false);
+
+    const indexPath = path.join(app.config.resourcesDir, 'resource-index.json');
+    const index = JSON.parse(await readFile(indexPath, 'utf8'));
+    assert.equal(index.documents.find((item) => item.id === document.id).displayTitle, 'Informe de calidad');
+    delete index.documents.find((item) => item.id === document.id).displayTitle;
+    await writeFile(indexPath, JSON.stringify(index));
+    const legacyListing = await app.json('GET', '/api/resources', { cookie: session });
+    assert.equal(legacyListing.body.documents.find((item) => item.id === document.id).displayTitle, 'Informe interno.pdf');
 
     const downloaded = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
     assert.equal(downloaded.status, 200);
@@ -183,7 +192,7 @@ describe('GET /resources/*', () => {
     for (const extension of ['.html', '.htm']) {
       const originalBytes = Buffer.from(`<!doctype html><title>Original ${extension}</title>`);
       const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
-        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Guide${extension}`) }, body: originalBytes,
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Guide${extension}`), 'x-resource-title': encodeURIComponent(`Guide title ${extension}`) }, body: originalBytes,
       });
       assert.equal(created.status, 201);
       const { document } = await created.json();
@@ -206,6 +215,7 @@ describe('GET /resources/*', () => {
       const { document: updated } = await replacement.json();
       assert.equal(updated.id, document.id);
       assert.equal(updated.fileName, `Updated${extension}`);
+      assert.equal(updated.displayTitle, `Guide title ${extension}`);
       assert.equal(updated.contentType, 'text/html; charset=utf-8');
 
       const replacementDownload = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
@@ -220,7 +230,7 @@ describe('GET /resources/*', () => {
   test('HTML preview is a separate authorized sandbox-target response and never changes attachment downloads', async () => {
     const bytes = Buffer.from('<!doctype html><script>window.previewExecuted = true</script><img src="https://example.test/remote.png"><style>body{color:navy}</style>');
     const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Preview.html') }, body: bytes,
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Preview.html'), 'x-resource-title': encodeURIComponent('Preview title') }, body: bytes,
     });
     assert.equal(created.status, 201);
     const { document } = await created.json();
@@ -250,7 +260,7 @@ describe('GET /resources/*', () => {
     assert.equal((await fetch(`${app.baseUrl}/api/resources/previews/not-an-id`, { headers: { cookie: memberSession } })).status, 404);
 
     const pdf = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('NoPreview.pdf') }, body: Buffer.from('%PDF-1.7 data'),
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('NoPreview.pdf'), 'x-resource-title': encodeURIComponent('No preview') }, body: Buffer.from('%PDF-1.7 data'),
     });
     const { document: pdfDocument } = await pdf.json();
     assert.equal((await fetch(`${app.baseUrl}/api/resources/previews/${pdfDocument.id}`, { headers: { cookie: memberSession } })).status, 404);
@@ -264,14 +274,14 @@ describe('GET /resources/*', () => {
     for (const extension of ['.html', '.htm']) {
       const originalBytes = Buffer.from('<p>Valid document</p>');
       const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
-        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Valid${extension}`) }, body: originalBytes,
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Valid${extension}`), 'x-resource-title': encodeURIComponent(`Valid ${extension}`) }, body: originalBytes,
       });
       assert.equal(created.status, 201);
       const { document } = await created.json();
 
       for (const [label, invalidBytes] of invalidContents) {
         const upload = await fetch(`${app.baseUrl}/api/resources/documents`, {
-          method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Invalid${extension}`) }, body: invalidBytes,
+          method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Invalid${extension}`), 'x-resource-title': encodeURIComponent(`Invalid ${extension}`) }, body: invalidBytes,
         });
         assert.equal(upload.status, 400, `${extension} upload should reject ${label}`);
 
@@ -311,25 +321,105 @@ describe('GET /resources/*', () => {
     assert.equal(removed.status, 204);
   });
 
+  test('built-in resources keep stable IDs, accept Administrator overrides, and persist deletion tombstones', async () => {
+    const initial = await app.json('GET', '/api/resources', { cookie: memberSession });
+    assert.equal(initial.body.builtins['resource-quality-gates'], undefined);
+
+    const deniedEdit = await app.json('PATCH', '/api/resources/builtins/resource-quality-gates', { cookie: memberSession, body: { title: 'Denied' } });
+    assert.equal(deniedEdit.status, 403);
+    const updated = await app.json('PATCH', '/api/resources/builtins/resource-quality-gates', { cookie: session, body: { title: 'Gobernanza de calidad actualizada' } });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.resource.id, 'resource-quality-gates');
+    assert.equal(updated.body.resource.title, 'Gobernanza de calidad actualizada');
+    const listed = await app.json('GET', '/api/resources', { cookie: memberSession });
+    assert.equal(listed.body.builtins['resource-quality-gates'].title, 'Gobernanza de calidad actualizada');
+
+    const unsafeBuiltinLink = await app.json('PATCH', '/api/resources/builtins/qaAcceleratorsDemos', { cookie: session, body: { title: 'Unsafe', url: 'javascript:alert(1)' } });
+    assert.equal(unsafeBuiltinLink.status, 400);
+    const builtinLink = await app.json('PATCH', '/api/resources/builtins/qaAcceleratorsDemos', { cookie: session, body: { title: 'Demos actualizadas', url: 'https://example.test/demos' } });
+    assert.equal(builtinLink.status, 200);
+    assert.equal(builtinLink.body.resource.id, 'qaAcceleratorsDemos');
+    assert.equal(builtinLink.body.resource.url, 'https://example.test/demos');
+    const builtinLinkListing = await app.json('GET', '/api/resources', { cookie: memberSession });
+    assert.equal(builtinLinkListing.body.builtins.qaAcceleratorsDemos.title, 'Demos actualizadas');
+    assert.equal(builtinLinkListing.body.builtins.qaAcceleratorsDemos.url, 'https://example.test/demos');
+
+    const deniedDelete = await app.json('DELETE', '/api/resources/builtins/resource-quality-gates', { cookie: memberSession });
+    assert.equal(deniedDelete.status, 403);
+    assert.equal((await app.json('DELETE', '/api/resources/builtins/resource-quality-gates', { cookie: session })).status, 204);
+    const hidden = await app.json('GET', '/api/resources', { cookie: session });
+    assert.equal(hidden.body.builtins['resource-quality-gates'].hidden, true);
+    const persisted = JSON.parse(await readFile(path.join(app.config.resourcesDir, 'resource-index.json'), 'utf8'));
+    assert.equal(persisted.builtins['resource-quality-gates'].hidden, true);
+  });
+
+  test('built-in HTML replacement stays isolated and failed replacement preserves the previous content', async () => {
+    const id = 'resource-normativa-calidad';
+    const initialTitle = await app.json('PATCH', `/api/resources/builtins/${id}`, { cookie: session, body: { title: 'Título original' } });
+    assert.equal(initialTitle.status, 200);
+    const source = Buffer.from('<!doctype html><script>window.unsafe = true</script><p>Safe replacement</p>');
+    const replaced = await fetch(`${app.baseUrl}/api/resources/builtins/${id}/content`, {
+      method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'Replacement.html', 'x-resource-title': encodeURIComponent('  Cafe\u0301 actualizado  ') }, body: source,
+    });
+    assert.equal(replaced.status, 200);
+    const preview = await fetch(`${app.baseUrl}/api/resources/builtins/${id}/preview`, { headers: { cookie: memberSession } });
+    assert.equal(preview.status, 200);
+    assert.match(preview.headers.get('content-security-policy'), /script-src 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /; sandbox$/);
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), source);
+    const updatedCatalog = await app.json('GET', '/api/resources', { cookie: memberSession });
+    assert.equal(updatedCatalog.body.builtins[id].title, 'Café actualizado');
+
+    const invalid = await fetch(`${app.baseUrl}/api/resources/builtins/${id}/content`, {
+      method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'Invalid.html', 'x-resource-title': encodeURIComponent('No debe persistir') }, body: Buffer.from('<p>invalid\0content</p>'),
+    });
+    assert.equal(invalid.status, 400);
+    const unchanged = await fetch(`${app.baseUrl}/api/resources/builtins/${id}/preview`, { headers: { cookie: memberSession } });
+    assert.deepEqual(Buffer.from(await unchanged.arrayBuffer()), source);
+    const catalog = await app.json('GET', '/api/resources', { cookie: memberSession });
+    assert.equal(catalog.body.builtins[id].replaced, true);
+    assert.equal(catalog.body.builtins[id].title, 'Café actualizado');
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/builtins/${id}/preview`)).status, 401);
+  });
+
+  test('built-in title edits use normalized upload-title validation and leave metadata unchanged when invalid', async () => {
+    const id = 'resource-quality-gates';
+    const indexPath = path.join(app.config.resourcesDir, 'resource-index.json');
+    const baseline = await app.json('PATCH', `/api/resources/builtins/${id}`, { cookie: session, body: { title: '  Cafe\u0301 title  ' } });
+    assert.equal(baseline.status, 200);
+    assert.equal(baseline.body.resource.title, 'Café title');
+
+    for (const [label, title] of [
+      ['missing', undefined], ['blank', '   '], ['literal undefined', 'undefined'],
+      ['control character', '\tInvalid'], ['too long', 'x'.repeat(201)],
+    ]) {
+      const before = await readFile(indexPath, 'utf8');
+      const response = await app.json('PATCH', `/api/resources/builtins/${id}`, { cookie: session, body: title === undefined ? {} : { title } });
+      assert.equal(response.status, 400, `${label} title should be rejected`);
+      assert.deepEqual(await readFile(indexPath, 'utf8'), before, `${label} title must not change existing metadata`);
+    }
+  });
+
   test('document rename and replacement retain the resource ID and failed replacement preserves the previous file', async () => {
     const originalBytes = Buffer.from('%PDF-1.7 original contents');
     const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Original.pdf') }, body: originalBytes,
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Original.pdf'), 'x-resource-title': encodeURIComponent('Original title') }, body: originalBytes,
     });
     assert.equal(created.status, 201);
     const { document } = await created.json();
 
-    const deniedRename = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: memberSession, body: { fileName: 'Unauthorized.pdf' } });
+    const deniedRename = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: memberSession, body: { displayTitle: 'Unauthorized title' } });
     assert.equal(deniedRename.status, 403);
     const deniedReplacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
       method: 'PUT', headers: { cookie: memberSession, 'content-type': 'application/octet-stream', 'x-resource-name': 'Replacement.pdf' }, body: Buffer.from('%PDF-1.7 denied'),
     });
     assert.equal(deniedReplacement.status, 403);
 
-    const renamed = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: session, body: { fileName: 'Renamed.pdf' } });
+    const renamed = await app.json('PATCH', `/api/resources/documents/${document.id}`, { cookie: session, body: { displayTitle: 'Renamed title' } });
     assert.equal(renamed.status, 200);
     assert.equal(renamed.body.document.id, document.id);
-    assert.equal(renamed.body.document.fileName, 'Renamed.pdf');
+    assert.equal(renamed.body.document.fileName, 'Original.pdf');
+    assert.equal(renamed.body.document.displayTitle, 'Renamed title');
     const indexPath = path.join(app.config.resourcesDir, 'resource-index.json');
     const metadataBeforeFailedReplacement = JSON.parse(await readFile(indexPath, 'utf8')).documents.find((item) => item.id === document.id);
 
@@ -341,7 +431,7 @@ describe('GET /resources/*', () => {
     assert.deepEqual(metadataAfterFailedReplacement, metadataBeforeFailedReplacement);
     const unchanged = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: session } });
     assert.equal(unchanged.status, 200);
-    assert.match(unchanged.headers.get('content-disposition'), /filename\*=UTF-8''Renamed\.pdf/);
+    assert.match(unchanged.headers.get('content-disposition'), /filename\*=UTF-8''Original\.pdf/);
     assert.deepEqual(Buffer.from(await unchanged.arrayBuffer()), originalBytes);
 
     const replacementBytes = Buffer.from('%PDF-1.7 replacement contents');
@@ -352,6 +442,7 @@ describe('GET /resources/*', () => {
     const { document: updated } = await replacement.json();
     assert.equal(updated.id, document.id);
     assert.equal(updated.fileName, 'Replaced.pdf');
+    assert.equal(updated.displayTitle, 'Renamed title');
     const downloaded = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
     assert.equal(downloaded.status, 200);
     assert.equal(downloaded.headers.get('x-content-type-options'), 'nosniff');
@@ -365,15 +456,63 @@ describe('GET /resources/*', () => {
   });
 
   test('resource uploads reject path-like names, unsupported types and files above the size limit', async () => {
+    const missingTitle = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'untitled.pdf' }, body: Buffer.from('%PDF-1.7 data'),
+    });
+    assert.equal(missingTitle.status, 400);
     for (const [name, expectedStatus] of [['../escape.pdf', 400], ['active.exe', 400], ['mismatched.pdf', 400]]) {
       const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
-        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(name) }, body: Buffer.from('payload'),
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(name), 'x-resource-title': encodeURIComponent('Test document') }, body: Buffer.from('payload'),
       });
       assert.equal(response.status, expectedStatus);
     }
     const tooLarge = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'large.pdf' }, body: Buffer.alloc(RESOURCE_UPLOAD_MAX_BYTES + 1),
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': 'large.pdf', 'x-resource-title': 'Large document' }, body: Buffer.alloc(RESOURCE_UPLOAD_MAX_BYTES + 1),
     });
     assert.equal(tooLarge.status, 413);
+  });
+
+  test('document uploads require a normalized display title and do not persist invalid-title uploads', async () => {
+    const indexPath = path.join(app.config.resourcesDir, 'resource-index.json');
+    const uploadDirectory = path.join(app.config.resourcesDir, 'uploads');
+    const indexBefore = JSON.parse(await readFile(indexPath, 'utf8'));
+    const filesBefore = (await readdir(uploadDirectory)).sort();
+
+    for (const [label, title] of [['missing', undefined], ['blank', '   '], ['literal undefined', 'undefined']]) {
+      const headers = {
+        cookie: session,
+        'content-type': 'application/octet-stream',
+        'x-resource-name': encodeURIComponent(`${label}.pdf`),
+        ...(title === undefined ? {} : { 'x-resource-title': encodeURIComponent(title) }),
+      };
+      const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
+        method: 'POST', headers, body: Buffer.from('%PDF-1.7 invalid title'),
+      });
+      assert.equal(response.status, 400, `${label} title should be rejected`);
+      const payload = await response.json();
+      assert.equal(payload.error.code, 'invalid_resource');
+      assert.equal(payload.error.field, 'displayTitle');
+
+      assert.deepEqual(JSON.parse(await readFile(indexPath, 'utf8')), indexBefore, `${label} title must not change the index`);
+      assert.deepEqual((await readdir(uploadDirectory)).sort(), filesBefore, `${label} title must not create a file`);
+    }
+
+    const htmlBytes = Buffer.from('<!doctype html><title>Valid titled upload</title>');
+    const validHtml = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST',
+      headers: {
+        cookie: session,
+        'content-type': 'application/octet-stream',
+        'x-resource-name': 'Valid.html',
+        'x-resource-title': encodeURIComponent('  Cafe\u0301 guide  '),
+      },
+      body: htmlBytes,
+    });
+    assert.equal(validHtml.status, 201);
+    const { document } = await validHtml.json();
+    assert.equal(document.displayTitle, 'Café guide');
+    assert.deepEqual(await readFile(path.join(uploadDirectory, `${document.id}.html`)), htmlBytes);
+    const indexAfter = JSON.parse(await readFile(indexPath, 'utf8'));
+    assert.equal(indexAfter.documents.find((item) => item.id === document.id).displayTitle, 'Café guide');
   });
 });

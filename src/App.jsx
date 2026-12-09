@@ -20,7 +20,7 @@ import { loadMasterDataTab, loadPipelineYear, loadViewMode, saveMasterDataTab, s
 import { buildServiceOptions, defaultServiceYear, previousServiceYear, serviceLabel, servicesOfYear, suggestNewServiceYear, yearNumbers } from './serviceYears.js';
 import { ASSIGNED_TO_ME_FILTER, MISSING_OPPORTUNITY_TYPE_FILTER, MISSING_OPTION_FILTER, NOT_REUSABLE_FILTER, OPEN_OUTCOME_FILTER, REUSABLE_FILTER, UNASSIGNED_FILTER, createDefaultAdvancedFilters, filterPipelineCards, filterPipelineToolbar, matchesDeliveryType } from './pipelineFilters.js';
 import { formatNotificationTime, markNotificationsRead, notificationTargetPage, unreadBadgeLabel } from './notifications.js';
-import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listAllMilestones, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead, listResources, uploadResourceDocument, replaceResourceDocument, renameResourceDocument, createResourceLink, updateResourceLink, deleteResourceDocument, deleteResourceLink, updateMilestone } from './api.js';
+import { getVersion, getMe, recordSessionActivity, login, logout, listOpportunities, listArchivedOpportunities, createOpportunity, updateOpportunity, archiveOpportunity, deleteOpportunity, restoreOpportunity, listClients, createClient, updateClient, deactivateClient, deleteClient, listTowers, createTower, updateTower, deleteTower, listServices, createService, updateService, deactivateService, deleteService, listServiceYears, createServiceYear, deleteServiceYear, listLobs, createLob, updateLob, deactivateLob, deleteLob, listPeople, createPerson, updatePerson, deactivatePerson, deletePerson, listInitiatives, listArchivedInitiatives, createInitiative, updateInitiative, archiveInitiative, restoreInitiative, deleteInitiative, unlinkInitiativeOpportunity, convertInitiative, listAgreements, createAgreement, updateAgreement, deleteAgreement, listInitiativeEvents, listAgreementEvents, listOperationRecords, listScheduledActions, listAllMilestones, listUsers, listNotifications, markNotificationRead, markAllNotificationsRead, listResources, uploadResourceDocument, replaceResourceDocument, updateResourceDocumentTitle, createResourceLink, updateResourceLink, deleteResourceDocument, deleteResourceLink, updateBuiltinResource, replaceBuiltinResourceDocument, deleteBuiltinResource, updateMilestone } from './api.js';
 import AuthScreen from './AuthScreen.jsx';
 import { ForcedPasswordChange, PasswordChangeDialog } from './PasswordChange.jsx';
 import { ModuleScope, PermissionsProvider, useModuleAccess, usePermissions } from './PermissionsContext.jsx';
@@ -169,6 +169,7 @@ function App() {
   const [oppState, setOppState] = useState('loading');
   const [page, setPage] = useState(INITIAL_NAVIGATION.page);
   const [resourcePreview, setResourcePreview] = useState(null);
+  const [resourceCatalog, setResourceCatalog] = useState({ builtins: {} });
   const [usersAdminTab, setUsersAdminTab] = useState('users');
   // Entries pushed before this one; zero means Back would leave the app.
   const [navDepth, setNavDepth] = useState(INITIAL_NAVIGATION.depth);
@@ -227,6 +228,15 @@ function App() {
   const canViewModule = (moduleId) => !permissionsRef.current || hasPermission(permissionsRef.current, moduleId, 'view');
   // Collections of a module the profile cannot view resolve empty instead of failing with 403.
   const whenAllowed = (moduleId, load, empty) => (canViewModule(moduleId) ? load() : Promise.resolve(empty));
+
+  useEffect(() => {
+    if (!boardReady || !RESOURCE_PAGES[page]) return undefined;
+    let cancelled = false;
+    listResources().then((catalog) => {
+      if (!cancelled) setResourceCatalog({ builtins: catalog?.builtins || {} });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [boardReady, page]);
 
   // Single version source: package.json, served by GET /api/version.
   useEffect(() => {
@@ -1109,13 +1119,20 @@ function App() {
   const pageScope = pageModuleList && pageModuleList.length === 1 ? pageModuleList[0] : null;
   const activePage = page === 'home' ? 'home' : page;
   const [baseTitle, baseSubtitle] = pageTitles[activePage] || pageTitles.pipeline;
-  const title = page === 'users' ? (usersAdminTab === 'users' ? 'Usuarios' : 'Perfiles y permisos') : baseTitle;
+  const title = page === 'users' ? (usersAdminTab === 'users' ? 'Usuarios' : 'Perfiles y permisos') : (RESOURCE_PAGES[page] ? resourceCatalog.builtins?.[page]?.title || baseTitle : baseTitle);
   const subtitle = page === 'users'
     ? usersAdminTab === 'users' ? 'Cuentas de acceso, perfiles y asignaciones explícitas a personas y equipos.' : 'Matriz de permisos y alcances aplicados en el servidor.'
     : baseSubtitle;
   // The master data kind (former page id) whose "Nuevo …" button the heading shows.
   const masterKind = page === 'masterData' ? masterTab : null;
-  const resourcePage = RESOURCE_PAGES[page] || null;
+  const staticResource = RESOURCE_PAGES[page] || null;
+  const staticOverride = staticResource ? resourceCatalog.builtins?.[page] : null;
+  const resourcePage = staticResource && !staticOverride?.hidden ? {
+    ...staticResource,
+    label: staticOverride?.title || staticResource.label,
+    href: staticResource.href ? (staticOverride?.url || staticResource.href) : undefined,
+    previewSrc: staticOverride?.replaced ? `/api/resources/builtins/${encodeURIComponent(page)}/preview` : null,
+  } : null;
   // The Delivery-type selector feeds every KPI collection, not just the cards: records
   // without a delivery type follow the same rule as the advanced card filter.
   const kpiDeliveryType = advancedFilters.deliveryType;
@@ -1192,7 +1209,7 @@ function App() {
         <div className="content-wrap">
            {!['pipeline', 'initiatives', 'crossSelling', 'agreements', 'projects'].includes(page) && <div className="page-heading">
              <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPAÑA <span className="eyebrow-divider">/</span> QUALITY ENGINEERING</div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
-             <div className="heading-actions">{pageAllowed && masterKind && can('masterData', 'edit') && <button className="button button-primary" onClick={() => setMasterEditing(masterKind === 'services' ? { kind: masterKind, year: activeServiceYear } : { kind: masterKind })} disabled={masterKind === 'services' && activeServiceYear === null}><Icon name="plus" size={17} /> {{ clients: 'Nuevo cliente', towers: 'Nueva tower', services: 'Nuevo servicio', lobs: 'Nueva LoB', people: 'Nuevo responsable' }[masterKind]}</button>}{resourcePage && <a className="button button-secondary" href={resourcePage.resource} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /> Abrir en pestaña nueva</a>}</div>
+              <div className="heading-actions">{pageAllowed && masterKind && can('masterData', 'edit') && <button className="button button-primary" onClick={() => setMasterEditing(masterKind === 'services' ? { kind: masterKind, year: activeServiceYear } : { kind: masterKind })} disabled={masterKind === 'services' && activeServiceYear === null}><Icon name="plus" size={17} /> {{ clients: 'Nuevo cliente', towers: 'Nueva tower', services: 'Nuevo servicio', lobs: 'Nueva LoB', people: 'Nuevo responsable' }[masterKind]}</button>}{resourcePage && <a className="button button-secondary" href={resourcePage.previewSrc || resourcePage.href || resourcePage.resource} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /> Abrir en una pestaña nueva</a>}{page === 'resources' && resourcePreview && <a className="button button-secondary" href={`/api/resources/previews/${encodeURIComponent(resourcePreview.id)}`} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} /> Abrir en una pestaña nueva</a>}</div>
            </div>}
 
           <ModuleScope module={pageScope}>
@@ -1236,9 +1253,9 @@ function App() {
              : page === 'resources'
                 ? resourcePreview
                   ? <UploadedHtmlPreviewPage document={resourcePreview} onBack={() => setResourcePreview(null)} />
-                  : <ResourcesPage onNavigate={navigate} onPreview={setResourcePreview} user={user} />
+                   : <ResourcesPage onNavigate={navigate} onPreview={setResourcePreview} user={user} onCatalogChange={setResourceCatalog} />
             : resourcePage
-              ? <ResourcePage key={resourcePage.id} title={resourcePage.label} src={resourcePage.resource} onBack={backToResources} />
+              ? <ResourcePage key={resourcePage.id} title={resourcePage.label} src={resourcePage.previewSrc || resourcePage.resource} sandbox={Boolean(resourcePage.previewSrc)} onBack={backToResources} />
             : page === 'users'
               ? <UsersAdminPage currentUser={user} onActiveTabChange={setUsersAdminTab} onNavigateToTalent={(talentId) => navigate('talents', { tab: 'talentList', peopleFilter: { tab: 'talentList', filter: { talentId } } })} />
             : renderSecondaryPage(page)}
@@ -1680,102 +1697,132 @@ function MasterDataPage({ tab, onSelectTab, children }) {
 }
 
 /** "Recursos": static references plus the durable documents and links managed by Administrators. */
-function ResourcesPage({ onNavigate, onPreview, user }) {
+function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
   const isAdministrator = user?.profile?.id === ADMIN_PROFILE_ID;
   const showNotice = useNotice();
-  const [resources, setResources] = useState({ documents: [], links: [] });
-  const [file, setFile] = useState(null);
-  const [linkTitle, setLinkTitle] = useState('');
-  const [linkUrl, setLinkUrl] = useState('');
-  const [editingResource, setEditingResource] = useState(null);
+  const dialogRef = useRef(null);
+  const [resources, setResources] = useState({ documents: [], links: [], builtins: {} });
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({ title: '', url: '', file: null });
   const [replacementFile, setReplacementFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const loadResources = () => listResources().then((result) => {
-    setResources({ documents: result?.documents || [], links: result?.links || [] });
+    const catalog = { documents: result?.documents || [], links: result?.links || [], builtins: result?.builtins || {} };
+    setResources(catalog);
+    onCatalogChange?.({ builtins: catalog.builtins });
     setLoadError('');
   }).catch((error) => setLoadError(error?.message || 'No se pudieron cargar los recursos.'));
   useEffect(() => { void loadResources(); }, []);
-  const addDocument = async (event) => {
-    event.preventDefault();
-    if (!file || busy) return;
-    const form = event.currentTarget;
-    setBusy(true);
-    try { await uploadResourceDocument(file); setFile(null); form.reset(); await loadResources(); showNotice('Documento interno añadido.'); }
-    catch (error) { showNotice(error?.message || 'No se pudo subir el documento.', 'error'); }
-    finally { setBusy(false); }
-  };
-  const addLink = async (event) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try { await createResourceLink({ title: linkTitle, url: linkUrl }); setLinkTitle(''); setLinkUrl(''); await loadResources(); showNotice('Enlace externo añadido.'); }
-    catch (error) { showNotice(error?.message || 'No se pudo añadir el enlace.', 'error'); }
-    finally { setBusy(false); }
-  };
-  const beginResourceEdit = (kind, item) => {
+  useEffect(() => {
+    if (modal && !dialogRef.current?.open) dialogRef.current?.showModal();
+    else if (!modal && dialogRef.current?.open) dialogRef.current.close();
+  }, [modal]);
+
+  const openAddDocument = () => { setForm({ title: '', url: '', file: null }); setModal({ mode: 'add-document' }); };
+  const openAddLink = () => { setForm({ title: '', url: '', file: null }); setModal({ mode: 'add-link' }); };
+  const beginResourceEdit = (item) => {
+    const title = item.displayTitle || item.title || item.label || item.fileName;
+    setForm({ title, url: item.url || item.href || '', file: null });
     setReplacementFile(null);
-    setEditingResource(kind === 'documents'
-      ? { kind, id: item.id, fileName: item.fileName }
-      : { kind, id: item.id, title: item.title, url: item.url });
+    setModal({ mode: 'edit', item });
   };
-  const saveResourceEdit = async (event) => {
+  const requestDelete = (item) => setModal({ mode: 'delete', item });
+  const submitResourceForm = async (event) => {
     event.preventDefault();
-    if (!editingResource || busy) return;
+    if (!modal || busy) return;
+    const rawTitle = String(form.title ?? '');
+    const displayTitle = rawTitle.normalize('NFC').trim();
+    if (/[\u0000-\u001f\u007f]/.test(rawTitle) || !displayTitle || /^undefined$/i.test(displayTitle) || displayTitle.length > 200) {
+      showNotice('Introduce un título válido para mostrar.', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      if (editingResource.kind === 'links') {
-        await updateResourceLink(editingResource.id, { title: editingResource.title, url: editingResource.url });
-      } else if (replacementFile) {
-        await replaceResourceDocument(editingResource.id, replacementFile, editingResource.fileName);
+      if (modal.mode === 'add-document') {
+        await uploadResourceDocument(form.file, displayTitle);
+        showNotice('Documento interno añadido.');
+      } else if (modal.mode === 'add-link') {
+        await createResourceLink({ title: displayTitle, url: form.url });
+        showNotice('Enlace externo añadido.');
       } else {
-        await renameResourceDocument(editingResource.id, editingResource.fileName);
+        const { item } = modal;
+        if (item.builtin) {
+          if (item.kind === 'document' && replacementFile) await replaceBuiltinResourceDocument(item.id, replacementFile, displayTitle);
+          else await updateBuiltinResource(item.id, item.kind === 'link' ? { title: displayTitle, url: form.url } : { title: displayTitle });
+        } else if (item.kind === 'link') {
+          await updateResourceLink(item.id, { title: displayTitle, url: form.url });
+        } else if (replacementFile) {
+          await replaceResourceDocument(item.id, replacementFile, displayTitle);
+        } else {
+          await updateResourceDocumentTitle(item.id, displayTitle);
+        }
+        showNotice(item.kind === 'link' ? 'Enlace externo actualizado.' : 'Documento interno actualizado.');
       }
-      setEditingResource(null);
+      setModal(null);
       setReplacementFile(null);
       await loadResources();
-      showNotice(editingResource.kind === 'links' ? 'Enlace externo actualizado.' : 'Documento interno actualizado.');
-    } catch (error) { showNotice(error?.message || 'No se pudo actualizar el recurso.', 'error'); }
+    } catch (error) { showNotice(error?.message || 'No se pudo guardar el recurso.', 'error'); }
     finally { setBusy(false); }
   };
-  const removeResource = async (kind, item) => {
-    if (!window.confirm(`¿Eliminar «${item.fileName || item.title}» de Recursos?`)) return;
+  const deleteResource = async () => {
+    if (!modal?.item || busy) return;
+    setBusy(true);
     try {
-      if (kind === 'documents') await deleteResourceDocument(item.id);
+      const { item } = modal;
+      if (item.builtin) await deleteBuiltinResource(item.id);
+      else if (item.kind === 'document') await deleteResourceDocument(item.id);
       else await deleteResourceLink(item.id);
+      setModal(null);
       await loadResources();
       showNotice('Recurso eliminado.');
     } catch (error) { showNotice(error?.message || 'No se pudo eliminar el recurso.', 'error'); }
+    finally { setBusy(false); }
   };
-  const documents = RESOURCE_SECTIONS.find((section) => section.id === 'documents')?.items || [];
-  const externalLinks = RESOURCE_SECTIONS.find((section) => section.id === 'external')?.items || [];
+
+  const builtins = RESOURCE_SECTIONS.flatMap((section) => section.items).filter((item) => !resources.builtins[item.id]?.hidden).map((item) => {
+    const override = resources.builtins[item.id] || {};
+    return { ...item, title: override.title || item.label, href: item.href ? (override.url || item.href) : item.href, replaced: Boolean(override.replaced), builtin: true, kind: item.resource ? 'document' : 'link' };
+  });
+  const documents = [...builtins.filter((item) => item.kind === 'document'), ...resources.documents.map((item) => ({ ...item, title: item.displayTitle || item.fileName, kind: 'document', builtin: false }))];
+  const externalLinks = [...builtins.filter((item) => item.kind === 'link'), ...resources.links.map((item) => ({ ...item, kind: 'link', builtin: false }))];
+  const resourceName = (item) => item.title || item.displayTitle || item.fileName || item.label || 'Recurso';
+  const adminActions = (item) => isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit(item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => requestDelete(item)}>Eliminar</button></div>;
+  const isHtml = (item) => item.builtin ? Boolean(item.resource) : /\.html?$/i.test(item.fileName);
   return <div className="resource-sections">
     <section className="resource-list-card" aria-labelledby="resource-section-documents">
-      <h2 className="resource-list-title" id="resource-section-documents">Documentos internos</h2>
-      <p className="resource-list-description">Documentación de referencia y archivos almacenados de forma privada.</p>
+      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-documents">Documentos internos</h2><p className="resource-list-description">Documentación de referencia y archivos almacenados de forma privada.</p></div>{isAdministrator && <button type="button" className="button button-primary" onClick={openAddDocument}>Añadir documento</button>}</div>
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
       <ul className="resource-list">
-        {documents.map((item) => <li key={item.id}><button type="button" className="resource-list-item" onClick={() => onNavigate(item.id)}><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><Icon name="chevron" size={15} /></button></li>)}
-          {resources.documents.map((item) => <li key={item.id} className="resource-managed-item">
-            <div className="resource-list-item"><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-label">{item.fileName}</span>
-              {/\.html?$/i.test(item.fileName) && <button type="button" className="inline-link" onClick={() => onPreview(item)}>Vista previa</button>}
-              <a className="resource-list-hint" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download>Descargar</a>
-            </div>
-            {isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit('documents', item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeResource('documents', item)}>Eliminar</button></div>}
-            {isAdministrator && editingResource?.kind === 'documents' && editingResource.id === item.id && <form className="resource-admin-form resource-edit-form" onSubmit={saveResourceEdit}><strong>Editar documento interno</strong><label className="form-field">Nombre del archivo<input type="text" value={editingResource.fileName} maxLength="180" onChange={(event) => setEditingResource((current) => ({ ...current, fileName: event.target.value }))} required /></label><label className="form-field">Reemplazar archivo (opcional)<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt,.html,.htm" onChange={(event) => { const selected = event.target.files?.[0] || null; setReplacementFile(selected); if (selected) setEditingResource((current) => ({ ...current, fileName: selected.name })); }} /></label><small>Sin seleccionar un archivo, solo se cambiará el nombre. Si lo reemplazas, se validará el tipo y el límite de 20 MB. Los HTML se pueden previsualizar de forma aislada y siguen disponibles como adjuntos.</small><div className="resource-edit-actions"><button className="button button-primary" type="submit" disabled={!editingResource.fileName.trim() || busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button><button className="button button-secondary" type="button" onClick={() => { setEditingResource(null); setReplacementFile(null); }}>Cancelar</button></div></form>}
-          </li>)}
+        {documents.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main">
+          {item.builtin || isHtml(item)
+            ? <button type="button" className="resource-list-item" onClick={() => item.builtin ? onNavigate(item.id) : onPreview(item)}><span className="resource-list-icon"><Icon name={item.builtin ? 'book' : 'file'} size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span>{!item.builtin && <small className="resource-list-filename">{item.fileName}</small>}</span><Icon name="chevron" size={15} /></button>
+            : <a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span><small className="resource-list-filename">{item.fileName}</small></span><span className="resource-list-hint">Descargar</span></a>}
+          {adminActions(item)}
+        </div></li>)}
       </ul>
-      {isAdministrator && <form className="resource-admin-form" onSubmit={addDocument}><label className="form-field">Subir documento<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt,.html,.htm" onChange={(event) => setFile(event.target.files?.[0] || null)} required /></label><small>PDF, Office, RTF, CSV, texto y HTML (.html/.htm) · máximo 20 MB. Los HTML tienen vista previa aislada y se pueden descargar.</small><button className="button button-primary" type="submit" disabled={!file || busy}>{busy ? 'Guardando…' : 'Añadir documento'}</button></form>}
+      <p className="resource-list-description resource-format-note">PDF, Office, RTF, CSV, texto y HTML (.html/.htm) · máximo 20 MB.</p>
     </section>
     <section className="resource-list-card" aria-labelledby="resource-section-external">
-      <h2 className="resource-list-title" id="resource-section-external">Enlaces externos</h2>
-      <p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p>
+      <div className="resource-section-heading"><div><h2 className="resource-list-title" id="resource-section-external">Enlaces externos</h2><p className="resource-list-description">Espacios corporativos. Se abren en una pestaña nueva.</p></div>{isAdministrator && <button type="button" className="button button-primary" onClick={openAddLink}>Añadir enlace</button>}</div>
       <ul className="resource-list">
-        {externalLinks.map((item) => <li key={item.id}><a className="resource-list-item" href={item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name={item.icon} size={17} /></span><span className="resource-list-label">{item.label}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a></li>)}
-         {resources.links.map((item) => <li key={item.id} className="resource-managed-item"><a className="resource-list-item" href={item.url} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{item.title}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{isAdministrator && <div className="resource-admin-actions"><button type="button" className="inline-link" onClick={() => beginResourceEdit('links', item)}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeResource('links', item)}>Eliminar</button></div>}{isAdministrator && editingResource?.kind === 'links' && editingResource.id === item.id && <form className="resource-admin-form resource-edit-form" onSubmit={saveResourceEdit}><strong>Editar enlace externo</strong><label className="form-field">Nombre del enlace<input type="text" value={editingResource.title} maxLength="200" onChange={(event) => setEditingResource((current) => ({ ...current, title: event.target.value }))} required /></label><label className="form-field">URL<input type="url" value={editingResource.url} maxLength="2048" onChange={(event) => setEditingResource((current) => ({ ...current, url: event.target.value }))} required /></label><div className="resource-edit-actions"><button className="button button-primary" type="submit" disabled={!editingResource.title.trim() || !editingResource.url.trim() || busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button><button className="button button-secondary" type="button" onClick={() => setEditingResource(null)}>Cancelar</button></div></form>}</li>)}
+        {externalLinks.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main"><a className="resource-list-item" href={item.url || item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{resourceName(item)}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{adminActions(item)}</div></li>)}
       </ul>
-      {isAdministrator && <form className="resource-admin-form" onSubmit={addLink}><label className="form-field">Nombre del enlace<input type="text" value={linkTitle} onChange={(event) => setLinkTitle(event.target.value)} maxLength="200" required /></label><label className="form-field">URL<input type="url" value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} placeholder="https://…" maxLength="2048" required /></label><button className="button button-primary" type="submit" disabled={!linkTitle.trim() || !linkUrl.trim() || busy}>{busy ? 'Guardando…' : 'Añadir enlace'}</button></form>}
     </section>
+    <ResizableDialog kind="resource-management" ref={dialogRef} className="opportunity-dialog compact-dialog resource-dialog" aria-labelledby="resource-dialog-title" onCancel={(event) => { event.preventDefault(); if (!busy) setModal(null); }}>
+      {modal?.mode === 'delete' ? <div className="dialog-body"><div className="dialog-heading"><div><span className="eyebrow">RECURSOS</span><h2 id="resource-dialog-title">Eliminar recurso</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setModal(null)} disabled={busy}><Icon name="close" /></button></div><p>¿Quieres eliminar «{resourceName(modal.item)}»? Esta acción no se puede deshacer.</p><div className="dialog-actions resource-modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal(null)} disabled={busy}>Cancelar</button><button type="button" className="button button-primary resource-delete-button" onClick={() => void deleteResource()} disabled={busy}>{busy ? 'Eliminando…' : 'Eliminar recurso'}</button></div></div>
+        : modal && <form onSubmit={submitResourceForm} noValidate>
+          <div className="dialog-heading"><div><span className="eyebrow">RECURSOS</span><h2 id="resource-dialog-title">{modal.mode === 'add-document' ? 'Añadir documento interno' : modal.mode === 'add-link' ? 'Añadir enlace externo' : modal.item.kind === 'link' ? 'Editar enlace externo' : 'Editar documento interno'}</h2><p>{modal.mode === 'edit' ? 'Actualiza los datos visibles sin cambiar la identidad del recurso.' : 'Los campos marcados como obligatorios deben completarse.'}</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setModal(null)} disabled={busy}><Icon name="close" /></button></div>
+          <div className="resource-modal-fields">
+            <label className="form-field">{modal.mode === 'add-link' || (modal.mode === 'edit' && modal.item.kind === 'link') ? 'Título del enlace' : 'Título para mostrar'}<input autoFocus type="text" value={form.title} maxLength="200" onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} required /></label>
+            {(modal.mode === 'add-link' || (modal.mode === 'edit' && modal.item.kind === 'link')) && <label className="form-field">URL<input type="url" value={form.url} onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))} placeholder="https://…" maxLength="2048" required /></label>}
+            {(modal.mode === 'add-document' || (modal.mode === 'edit' && modal.item.kind === 'document')) && <label className="form-field">{modal.mode === 'edit' ? 'Reemplazar archivo (opcional)' : 'Archivo'}<input type="file" accept={modal.mode === 'edit' && modal.item.builtin ? '.html,.htm' : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.rtf,.csv,.txt,.html,.htm'} onChange={(event) => modal.mode === 'edit' ? setReplacementFile(event.target.files?.[0] || null) : setForm((current) => ({ ...current, file: event.target.files?.[0] || null }))} required={modal.mode === 'add-document'} /></label>}
+            {modal.mode === 'add-document' && <small className="resource-modal-hint">PDF, Office, RTF, CSV, texto y HTML · máximo 20 MB.</small>}
+            {modal.mode === 'edit' && modal.item.kind === 'document' && <small className="resource-modal-hint">El título es independiente del nombre del archivo. Al reemplazarlo se conserva el identificador del recurso.</small>}
+          </div>
+          <div className="dialog-actions resource-modal-actions">{modal.mode === 'edit' && <button type="button" className="button button-secondary resource-delete-button" onClick={() => requestDelete(modal.item)} disabled={busy}>Eliminar</button>}<button type="button" className="button button-secondary" onClick={() => setModal(null)} disabled={busy}>Cancelar</button><button className="button button-primary" type="submit" disabled={busy || ((modal.mode === 'add-document') && !form.file) || ((modal.mode === 'add-link' || (modal.mode === 'edit' && modal.item.kind === 'link')) && !form.url.trim())}>{busy ? 'Guardando…' : modal.mode === 'edit' ? 'Guardar cambios' : 'Añadir recurso'}</button></div>
+        </form>}
+    </ResizableDialog>
   </div>;
 }
 
@@ -1785,18 +1832,17 @@ function UploadedHtmlPreviewPage({ document, onBack }) {
   return <>
     <div className="resource-page-bar">
       <button type="button" className="button button-secondary back-button" onClick={onBack} aria-label="Volver al listado de Recursos"><Icon name="back" size={16} /> <span>Volver</span></button>
-      <span className="resource-page-title">Vista previa: {document.fileName}</span>
-      <a className="button button-secondary" href={`/api/resources/files/${encodeURIComponent(document.id)}`} download>Descargar original</a>
+      <span className="resource-page-title">{document.displayTitle || document.fileName}</span>
     </div>
     <section className="resource-page" aria-busy={!loaded}>
       {!loaded && <div className="resource-loading" role="status"><span className="resource-spinner" aria-hidden="true" />Cargando vista previa…</div>}
-      <iframe className={`resource-frame${loaded ? ' loaded' : ''}`} src={`/api/resources/previews/${encodeURIComponent(document.id)}`} title={`Vista previa de ${document.fileName}`} sandbox="" onLoad={() => setLoaded(true)} />
+      <iframe className={`resource-frame${loaded ? ' loaded' : ''}`} src={`/api/resources/previews/${encodeURIComponent(document.id)}`} title={document.displayTitle || document.fileName} sandbox="" onLoad={() => setLoaded(true)} />
     </section>
   </>;
 }
 
 /** An internal document from /resources/, embedded full size with a loading state. */
-function ResourcePage({ title, src, onBack }) {
+function ResourcePage({ title, src, sandbox = false, onBack }) {
   const [loaded, setLoaded] = useState(false);
   return <>
     <div className="resource-page-bar">
@@ -1805,7 +1851,7 @@ function ResourcePage({ title, src, onBack }) {
     </div>
     <section className="resource-page" aria-busy={!loaded}>
       {!loaded && <div className="resource-loading" role="status"><span className="resource-spinner" aria-hidden="true" />Cargando documento…</div>}
-      <iframe className={`resource-frame${loaded ? ' loaded' : ''}`} src={src} title={title} onLoad={() => setLoaded(true)} />
+      <iframe className={`resource-frame${loaded ? ' loaded' : ''}`} src={src} title={title} sandbox={sandbox ? '' : undefined} onLoad={() => setLoaded(true)} />
     </section>
   </>;
 }

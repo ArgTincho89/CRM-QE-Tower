@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { ApiError, deleteServiceYear, unlinkInitiativeOpportunity } from './api.js';
+import { ApiError, deleteServiceYear, replaceBuiltinResourceDocument, unlinkInitiativeOpportunity, updateBuiltinResource } from './api.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -41,4 +41,30 @@ test('unlinkInitiativeOpportunity sends DELETE to the encoded relationship URL',
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], '/api/initiatives/IN%2F1/opportunities/OP%201');
   assert.deepEqual(calls[0][1], { method: 'DELETE', credentials: 'same-origin', headers: {} });
+});
+
+test('built-in title edits normalize valid titles and reject invalid titles before sending a request', async () => {
+  const calls = respond(200, { resource: { id: 'resource-quality-gates', title: 'Café guide' } });
+  await updateBuiltinResource('resource-quality-gates', { title: '  Cafe\u0301 guide  ' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/api/resources/builtins/resource-quality-gates');
+  assert.equal(calls[0][1].body, JSON.stringify({ title: 'Café guide' }));
+
+  const invalidCalls = respond(200, { ok: true });
+  for (const title of [undefined, '   ', 'undefined', '\tInvalid', 'x'.repeat(201)]) {
+    assert.throws(() => updateBuiltinResource('resource-quality-gates', { title }), (error) =>
+      error instanceof ApiError && error.status === 400 && error.field === 'displayTitle');
+  }
+  assert.equal(invalidCalls.length, 0);
+});
+
+test('built-in document replacement sends the normalized title with the content in one request', async () => {
+  const calls = respond(200, { resource: { id: 'resource-normativa-calidad' } });
+  const file = { name: 'replacement.html' };
+  await replaceBuiltinResourceDocument('resource-normativa-calidad', file, '  Cafe\u0301 guide  ');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/api/resources/builtins/resource-normativa-calidad/content');
+  assert.equal(calls[0][1].method, 'PUT');
+  assert.equal(calls[0][1].body, file);
+  assert.equal(calls[0][1].headers['x-resource-title'], encodeURIComponent('Café guide'));
 });
