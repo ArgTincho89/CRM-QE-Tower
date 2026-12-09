@@ -15,6 +15,7 @@ export const RESOURCE_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
 export const RESOURCE_UPLOAD_TYPES = Object.freeze({
   '.csv': 'text/csv; charset=utf-8', '.doc': 'application/msword',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.htm': 'text/html; charset=utf-8', '.html': 'text/html; charset=utf-8',
   '.pdf': 'application/pdf', '.ppt': 'application/vnd.ms-powerpoint',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   '.rtf': 'application/rtf', '.txt': 'text/plain; charset=utf-8',
@@ -107,7 +108,7 @@ function matchesUploadType(extension, data) {
   if (['.docx', '.xlsx', '.pptx'].includes(extension)) return data.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   if (['.doc', '.xls', '.ppt'].includes(extension)) return data.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
   if (extension === '.rtf') return /^\s*\{\\rtf/i.test(data.subarray(0, 32).toString('ascii'));
-  if (extension === '.txt' || extension === '.csv') {
+  if (['.txt', '.csv', '.html', '.htm'].includes(extension)) {
     if (data.includes(0)) return false;
     try { new TextDecoder('utf-8', { fatal: true }).decode(data); return true; } catch { return false; }
   }
@@ -138,7 +139,7 @@ async function uploadDocument(resourcesDir, req) {
   if (!fileName) throw badResource('Usa un nombre de archivo sin rutas ni caracteres de control.', 'fileName');
   const extension = path.extname(fileName).toLowerCase();
   const contentType = RESOURCE_UPLOAD_TYPES[extension];
-  if (!contentType) throw badResource('Tipo de archivo no permitido. Usa PDF, Office, RTF, CSV o texto.', 'file');
+  if (!contentType) throw badResource('Tipo de archivo no permitido. Usa PDF, Office, RTF, CSV, texto o HTML.', 'file');
   const data = await readUpload(req, RESOURCE_UPLOAD_MAX_BYTES);
   if (!matchesUploadType(extension, data)) throw badResource('El contenido no coincide con el tipo de archivo.', 'file');
   const id = randomUUID();
@@ -157,7 +158,7 @@ async function replaceDocument(resourcesDir, req, existing) {
   if (!fileName) throw badResource('Usa un nombre de archivo sin rutas ni caracteres de control.', 'fileName');
   const extension = path.extname(fileName).toLowerCase();
   const contentType = RESOURCE_UPLOAD_TYPES[extension];
-  if (!contentType) throw badResource('Tipo de archivo no permitido. Usa PDF, Office, RTF, CSV o texto.', 'file');
+  if (!contentType) throw badResource('Tipo de archivo no permitido. Usa PDF, Office, RTF, CSV, texto o HTML.', 'file');
   const data = await readUpload(req, RESOURCE_UPLOAD_MAX_BYTES);
   if (!matchesUploadType(extension, data)) throw badResource('El contenido no coincide con el tipo de archivo.', 'file');
   const directory = await ensureUploadDirectory(resourcesDir);

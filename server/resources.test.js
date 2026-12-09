@@ -179,9 +179,78 @@ describe('GET /resources/*', () => {
     assert.equal((await fetch(`${app.baseUrl}/api/resources/files/${document.id}`)).status, 401);
   });
 
+  test('HTML and HTM documents upload, download only as attachments, and replace successfully', async () => {
+    for (const extension of ['.html', '.htm']) {
+      const originalBytes = Buffer.from(`<!doctype html><title>Original ${extension}</title>`);
+      const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Guide${extension}`) }, body: originalBytes,
+      });
+      assert.equal(created.status, 201);
+      const { document } = await created.json();
+      assert.equal(document.contentType, 'text/html; charset=utf-8');
+      assert.deepEqual(await readFile(path.join(app.config.resourcesDir, 'uploads', `${document.id}${extension}`)), originalBytes);
+
+      const initialDownload = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
+      assert.equal(initialDownload.status, 200);
+      assert.equal(initialDownload.headers.get('content-type'), 'text/html; charset=utf-8');
+      assert.match(initialDownload.headers.get('content-disposition'), /^attachment;/);
+      assert.ok(initialDownload.headers.get('content-disposition').includes(`filename*=UTF-8''Guide${extension}`));
+      assert.equal(initialDownload.headers.get('x-content-type-options'), 'nosniff');
+      assert.deepEqual(Buffer.from(await initialDownload.arrayBuffer()), originalBytes);
+
+      const replacementBytes = Buffer.from(`<!doctype html><title>Replacement ${extension}</title>`);
+      const replacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
+        method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Updated${extension}`) }, body: replacementBytes,
+      });
+      assert.equal(replacement.status, 200);
+      const { document: updated } = await replacement.json();
+      assert.equal(updated.id, document.id);
+      assert.equal(updated.fileName, `Updated${extension}`);
+      assert.equal(updated.contentType, 'text/html; charset=utf-8');
+
+      const replacementDownload = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
+      assert.equal(replacementDownload.status, 200);
+      assert.equal(replacementDownload.headers.get('content-type'), 'text/html; charset=utf-8');
+      assert.match(replacementDownload.headers.get('content-disposition'), /^attachment;/);
+      assert.equal(replacementDownload.headers.get('x-content-type-options'), 'nosniff');
+      assert.deepEqual(Buffer.from(await replacementDownload.arrayBuffer()), replacementBytes);
+    }
+  });
+
+  test('HTML and HTM uploads and replacements reject invalid UTF-8 and NUL bytes', async () => {
+    const invalidContents = [
+      ['invalid UTF-8', Buffer.from([0xc3, 0x28])],
+      ['NUL-containing', Buffer.from('<p>unsafe\0content</p>')],
+    ];
+    for (const extension of ['.html', '.htm']) {
+      const originalBytes = Buffer.from('<p>Valid document</p>');
+      const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
+        method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Valid${extension}`) }, body: originalBytes,
+      });
+      assert.equal(created.status, 201);
+      const { document } = await created.json();
+
+      for (const [label, invalidBytes] of invalidContents) {
+        const upload = await fetch(`${app.baseUrl}/api/resources/documents`, {
+          method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Invalid${extension}`) }, body: invalidBytes,
+        });
+        assert.equal(upload.status, 400, `${extension} upload should reject ${label}`);
+
+        const replacement = await fetch(`${app.baseUrl}/api/resources/documents/${document.id}`, {
+          method: 'PUT', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(`Invalid${extension}`) }, body: invalidBytes,
+        });
+        assert.equal(replacement.status, 400, `${extension} replacement should reject ${label}`);
+      }
+
+      const unchanged = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: session } });
+      assert.equal(unchanged.status, 200);
+      assert.deepEqual(Buffer.from(await unchanged.arrayBuffer()), originalBytes);
+    }
+  });
+
   test('resource writes reject non-Administrators and unsafe external URLs', async () => {
     const memberWrite = await fetch(`${app.baseUrl}/api/resources/documents`, {
-      method: 'POST', headers: { cookie: memberSession, 'content-type': 'application/octet-stream', 'x-resource-name': 'member.pdf' }, body: Buffer.from('not stored'),
+      method: 'POST', headers: { cookie: memberSession, 'content-type': 'application/octet-stream', 'x-resource-name': 'member.html' }, body: Buffer.from('<p>not stored</p>'),
     });
     assert.equal(memberWrite.status, 403);
     const unsafeLink = await app.json('POST', '/api/resources/links', { cookie: session, body: { title: 'Unsafe', url: 'javascript:alert(1)' } });
@@ -257,7 +326,7 @@ describe('GET /resources/*', () => {
   });
 
   test('resource uploads reject path-like names, unsupported types and files above the size limit', async () => {
-    for (const [name, expectedStatus] of [['../escape.pdf', 400], ['active.html', 400], ['mismatched.pdf', 400]]) {
+    for (const [name, expectedStatus] of [['../escape.pdf', 400], ['active.exe', 400], ['mismatched.pdf', 400]]) {
       const response = await fetch(`${app.baseUrl}/api/resources/documents`, {
         method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent(name) }, body: Buffer.from('payload'),
       });
