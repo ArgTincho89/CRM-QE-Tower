@@ -209,6 +209,36 @@ async function serveUploadedDocument(req, res, resourcesDir, id) {
   res.end(req.method === 'HEAD' ? undefined : data);
 }
 
+/** Serves uploaded HTML only to the isolated, sandboxed preview iframe; never used for downloads. */
+async function serveUploadedHtmlPreview(req, res, resourcesDir, id) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('allow', 'GET, HEAD'); throw new HttpError(405, 'method_not_allowed', 'Método no permitido.'); }
+  if (!resourceIdIsValid(id)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  const index = await loadResourceIndex(resourcesDir);
+  const item = index.documents.find((document) => document.id === id);
+  if (!item || safeOriginalFileName(item.fileName) !== item.fileName) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  const extension = path.extname(item.fileName).toLowerCase();
+  if (!['.html', '.htm'].includes(extension) || !validStoragePath(item, id, extension)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  const realUploads = await ensureUploadDirectory(resourcesDir);
+  const target = path.resolve(resourcesDir, item.storagePath);
+  const expectedDirectory = path.resolve(resourcesDir, RESOURCE_UPLOAD_DIR) + path.sep;
+  if (!target.startsWith(expectedDirectory)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  let realTarget;
+  try { realTarget = await realpath(target); }
+  catch { throw new HttpError(404, 'not_found', 'Documento no encontrado.'); }
+  if (!realTarget.startsWith(realUploads + path.sep)) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  const stats = await stat(realTarget).catch(() => null);
+  if (!stats?.isFile()) throw new HttpError(404, 'not_found', 'Documento no encontrado.');
+  const data = await readFile(realTarget);
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-length': data.length,
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; script-src 'none'; connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox",
+  });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
 /** Handles the authenticated resource catalogue and admin mutations. */
 export async function routeResourceApi(req, res, pathname, { resourcesDir, user }) {
   if (pathname === '/api/resources' && req.method === 'GET') {
@@ -216,6 +246,8 @@ export async function routeResourceApi(req, res, pathname, { resourcesDir, user 
     return sendJson(res, 200, { documents: documents.map(({ storagePath, ...document }) => document), links });
   }
   if (pathname === '/api/resources/files/') return false;
+  const previewMatch = /^\/api\/resources\/previews\/([^/]+)$/.exec(pathname);
+  if (previewMatch && (req.method === 'GET' || req.method === 'HEAD')) return serveUploadedHtmlPreview(req, res, resourcesDir, previewMatch[1]);
   const fileMatch = /^\/api\/resources\/files\/([^/]+)$/.exec(pathname);
   if (fileMatch && (req.method === 'GET' || req.method === 'HEAD')) return serveUploadedDocument(req, res, resourcesDir, fileMatch[1]);
 

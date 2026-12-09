@@ -22,7 +22,7 @@ function initialView() {
 
 const TYPE_LABELS = Object.fromEntries(CALENDAR_EVENT_TYPES.map((type) => [type.id, type.label]));
 
-function CalendarEvent({ event, onOpen, onToggleCertification }) {
+function CalendarEvent({ event, onOpen, onToggleCertification, onToggleMilestone }) {
   const overdue = event.overdue;
   const description = event.description || `${TYPE_LABELS[event.type]}: ${event.label}${overdue ? '. Evento vencido' : ''}`;
   const inheritedType = event.type === 'action' && event.entityType ? ` calendar-event-action-${event.entityType}` : '';
@@ -30,6 +30,13 @@ function CalendarEvent({ event, onOpen, onToggleCertification }) {
     <span className="calendar-event-dot" aria-hidden="true" />
     <span className="calendar-event-label">{event.label}</span>
   </button>;
+  if (event.isMilestone && event.milestoneId && onToggleMilestone) {
+    const action = event.completed ? 'Reabrir' : 'Completar';
+    return <div className="calendar-event-with-action">
+      {openButton}
+      <button type="button" className="calendar-event-toggle" onClick={() => onToggleMilestone(event)} aria-label={`${action} hito ${event.label}`} title={`${action} hito`}>{action}</button>
+    </div>;
+  }
   if (event.type !== 'certification' || !onToggleCertification) return openButton;
   const action = event.completed ? 'Reabrir' : 'Finalizar';
   return <div className="calendar-event-with-action">
@@ -47,7 +54,7 @@ function CalendarEvent({ event, onOpen, onToggleCertification }) {
  * reversible completion control. `actionsVersion` changes whenever an action is edited elsewhere, so
  * the scheduled actions are reloaded.
  */
-export default function CalendarPage({ initiatives, opportunities, agreements, onOpenEvent, onNotice, actionsVersion = 0 }) {
+export default function CalendarPage({ initiatives, opportunities, agreements, onOpenEvent, onNotice, onMilestoneChange, actionsVersion = 0 }) {
   const today = toLocalIsoDate(new Date());
   const [view, setView] = useState(initialView);
   const [anchor, setAnchor] = useState(today);
@@ -59,6 +66,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
   const [scrollRequest, setScrollRequest] = useState(0);
   // The calendar only gathers events of the modules the profile can view.
   const { can } = usePermissions();
+  const canEditMilestone = (event) => can(event.entityType === 'delivery_project' ? 'projects' : 'opportunities', 'edit');
 
   // Assignments live in People; the calendar loads them itself and simply omits them on failure.
   const [assignments, setAssignments] = useState([]);
@@ -161,6 +169,19 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     }
   };
 
+  const toggleMilestone = async (event) => {
+    if (!canEditMilestone(event)) return;
+    const completed = !event.completed;
+    try {
+      await updateMilestone(event.milestoneId, { completed });
+      setMilestones((current) => current.map((milestone) => milestone.id === event.milestoneId ? { ...milestone, completed } : milestone));
+      onMilestoneChange?.();
+      onNotice?.(completed ? 'Hito completado.' : 'Hito reabierto.');
+    } catch (err) {
+      onNotice?.(err?.message || 'No se pudo actualizar el hito.', 'error');
+    }
+  };
+
   const { month } = parseIsoDate(anchor);
   const dayNumber = (date) => parseIsoDate(date).day;
 
@@ -195,7 +216,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
           const { visible, hidden } = splitCellEvents(eventsByDay.get(cell.date));
           return <div role="gridcell" key={cell.date} className={`calendar-cell${cell.inMonth ? '' : ' calendar-cell-outside'}${cell.date === today ? ' calendar-cell-today' : ''}`} aria-label={dayHeading(cell.date)}>
             <span className="calendar-day-number" aria-current={cell.date === today ? 'date' : undefined}>{dayNumber(cell.date)}</span>
-            {visible.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}
+            {visible.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} onToggleMilestone={canEditMilestone(event) ? toggleMilestone : null} />)}
             {hidden > 0 && <button type="button" className="calendar-more" onClick={() => openDay(cell.date)} aria-label={`Ver ${hidden} eventos más del ${dayHeading(cell.date)} en la agenda`}>+{hidden} más</button>}
           </div>;
         })}
@@ -205,7 +226,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
     {view === 'week' && <div className="calendar-week-view">
       {weekDates(anchor).map((date, index) => <section key={date} className={`calendar-week-day${date === today ? ' calendar-cell-today' : ''}`} aria-label={dayHeading(date)}>
         <header><span>{SPANISH_WEEKDAYS[index]}</span><strong aria-current={date === today ? 'date' : undefined}>{dayNumber(date)}</strong></header>
-        {(eventsByDay.get(date) || []).map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}
+        {(eventsByDay.get(date) || []).map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} onToggleMilestone={canEditMilestone(event) ? toggleMilestone : null} />)}
       </section>)}
     </div>}
 
@@ -214,7 +235,7 @@ export default function CalendarPage({ initiatives, opportunities, agreements, o
         <h3 className="calendar-agenda-month-title">{group.title}</h3>
         {group.days.map((day) => <section key={day.date} id={`calendar-agenda-${day.date}`} className={`calendar-agenda-day${day.date === focusDay ? ' calendar-agenda-focus' : ''}${day.date === today ? ' calendar-cell-today' : ''}`}>
           <h4>{dayHeading(day.date)}{day.date === today && <span className="calendar-today-pill">Hoy</span>}</h4>
-          <div className="calendar-agenda-events">{day.events.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} />)}</div>
+          <div className="calendar-agenda-events">{day.events.map((event) => <CalendarEvent key={event.key} event={event} onOpen={onOpenEvent} onToggleCertification={toggleCertification} onToggleMilestone={canEditMilestone(event) ? toggleMilestone : null} />)}</div>
         </section>)}
       </section>)}
       {agenda.length === 0 && <p className="empty-state">No hay eventos.</p>}

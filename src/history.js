@@ -92,7 +92,7 @@ export function describeEvent(event) {
         action_created: 'Añadió una acción', action_updated: 'Editó una acción', action_completed: 'Completó una acción',
         action_reopened: 'Reabrió una acción', action_deleted: 'Eliminó una acción', note_created: 'Añadió una nota',
         note_updated: 'Editó una nota', note_deleted: 'Eliminó una nota', milestone_created: 'Añadió un hito',
-        milestone_updated: 'Editó un hito', milestone_deleted: 'Eliminó un hito', comment_created: 'Añadió un comentario',
+        milestone_updated: 'Editó un hito', milestone_completed: 'Completó un hito', milestone_reopened: 'Reabrió un hito', milestone_deleted: 'Eliminó un hito', comment_created: 'Añadió un comentario',
         comment_updated: 'Editó un comentario', comment_deleted: 'Eliminó un comentario', action_comment_added: 'Comentó una acción',
         action_milestone_linked: 'Vinculó una acción a un hito', action_milestone_unlinked: 'Desvinculó una acción de un hito',
         next_action_date_changed: 'Cambió la fecha de próxima acción',

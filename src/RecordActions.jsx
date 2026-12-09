@@ -11,7 +11,7 @@ import { useModuleAccess } from './PermissionsContext.jsx';
 import { moduleForRecordType } from './permissions.js';
 
 /** Notes, actions, and milestones (opportunities and delivery projects) for one persisted CRM record. */
-export default function RecordActions({ type, id, onNextActionDateChange, onScheduledChange, onMilestonesChange, onMutation, onNotice }) {
+export default function RecordActions({ type, id, onNextActionDateChange, onScheduledChange, onMilestonesChange, onMutation, onMilestoneMutation, onNotice }) {
   const globalNotice = useNotice();
   const notice = onNotice || globalNotice;
   const [items, setItems] = useState([]);
@@ -134,6 +134,7 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setNewMilestone({ title: '', dueDate: '' });
       setMilestoneTitleError('');
       finishMutation();
+      onMilestoneMutation?.();
       notice('Hito creado.');
     } catch (err) { setError(err?.message || 'No se pudo crear el hito.'); notice(err?.message || 'No se pudo crear el hito.', 'error'); }
   };
@@ -157,6 +158,7 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setEditingMilestone(null);
       setEditMilestoneTitleError('');
       finishMutation();
+      onMilestoneMutation?.();
       notice('Hito actualizado.');
     } catch (err) { setError(err?.message || 'No se pudo actualizar el hito.'); notice(err?.message || 'No se pudo actualizar el hito.', 'error'); }
   };
@@ -171,8 +173,22 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
       setItems((current) => current.map((item) => item.milestoneId === milestone.id ? { ...item, milestoneId: '', milestoneTitle: '' } : item));
       setEditing((current) => current?.milestoneId === milestone.id ? { ...current, milestoneId: '' } : current);
       finishMutation();
+      onMilestoneMutation?.();
       notice('Hito eliminado.', 'destructive-success');
     } catch (err) { setError(err?.message || 'No se pudo eliminar el hito.'); notice(err?.message || 'No se pudo eliminar el hito.', 'error'); }
+  };
+
+  const toggleMilestone = async (milestone) => {
+    const completed = !milestone.completed;
+    try {
+      const { milestone: updated } = await updateMilestone(milestone.id, { completed });
+      const next = milestones.map((item) => item.id === updated.id ? updated : item);
+      setMilestones(next);
+      publishMilestones(next);
+      finishMutation();
+      onMilestoneMutation?.();
+      notice(completed ? 'Hito completado.' : 'Hito reabierto.');
+    } catch (err) { setError(err?.message || 'No se pudo actualizar el hito.'); notice(err?.message || 'No se pudo actualizar el hito.', 'error'); }
   };
 
   const addComment = async (item) => {
@@ -228,7 +244,7 @@ export default function RecordActions({ type, id, onNextActionDateChange, onSche
     {supportsMilestones && <section className="action-group opportunity-milestones"><h4>Hitos</h4>
       {canEdit && <div className="action-entry action-entry-dated"><input value={newMilestone.title} aria-invalid={milestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setMilestoneTitleError(''); setNewMilestone((current) => ({ ...current, title: event.target.value })); }} placeholder="Nombre del hito" maxLength="200" /><label className="action-entry-date">Fecha<input type="date" value={newMilestone.dueDate} onChange={(event) => setNewMilestone((current) => ({ ...current, dueDate: event.target.value }))} /></label><button type="button" className="button button-secondary" onClick={() => void addMilestone()}>Agregar hito</button></div>}
       {milestoneTitleError && <span className="field-error">{milestoneTitleError}</span>}
-      {milestones.length > 0 && <ul className="action-list">{milestones.map((milestone) => <li key={milestone.id}><div className="action-content">{editingMilestone?.id === milestone.id ? <div className="action-edit-form"><input value={editingMilestone.title} aria-invalid={editMilestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setEditMilestoneTitleError(''); setEditingMilestone((current) => ({ ...current, title: event.target.value })); }} /><input type="date" value={editingMilestone.dueDate} onChange={(event) => setEditingMilestone((current) => ({ ...current, dueDate: event.target.value }))} />{editMilestoneTitleError && <span className="field-error">{editMilestoneTitleError}</span>}<button type="button" className="button button-primary" onClick={() => void saveMilestone()}>Guardar</button><button type="button" className="button button-secondary" onClick={() => setEditingMilestone(null)}>Cancelar</button></div> : <><strong>{milestone.title}</strong><small>{milestone.dueDate || 'Sin fecha'}</small>{canEdit && <div className="action-item-controls"><button type="button" className="inline-link" onClick={() => { setEditMilestoneTitleError(''); setEditingMilestone({ ...milestone }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeMilestone(milestone)}>Eliminar</button></div>}</>}</div></li>)}</ul>}
+       {milestones.length > 0 && <ul className="action-list">{milestones.map((milestone) => <li key={milestone.id}><div className="action-content">{editingMilestone?.id === milestone.id ? <div className="action-edit-form"><input value={editingMilestone.title} aria-invalid={editMilestoneTitleError ? 'true' : undefined} onChange={(event) => { if (event.target.value.trim()) setEditMilestoneTitleError(''); setEditingMilestone((current) => ({ ...current, title: event.target.value })); }} /><input type="date" value={editingMilestone.dueDate} onChange={(event) => setEditingMilestone((current) => ({ ...current, dueDate: event.target.value }))} />{editMilestoneTitleError && <span className="field-error">{editMilestoneTitleError}</span>}<button type="button" className="button button-primary" onClick={() => void saveMilestone()}>Guardar</button><button type="button" className="button button-secondary" onClick={() => setEditingMilestone(null)}>Cancelar</button></div> : <><strong className={milestone.completed ? 'completed-action' : ''}>{milestone.title}</strong><small>{milestone.dueDate || 'Sin fecha'}{milestone.completed ? ' · Completado' : ''}</small>{canEdit && <div className="action-item-controls"><button type="button" className="button button-secondary" onClick={() => void toggleMilestone(milestone)}>{milestone.completed ? 'Reabrir' : 'Completar'}</button><button type="button" className="inline-link" onClick={() => { setEditMilestoneTitleError(''); setEditingMilestone({ ...milestone }); }}>Editar</button><button type="button" className="inline-link comment-delete" onClick={() => void removeMilestone(milestone)}>Eliminar</button></div>}</>}</div></li>)}</ul>}
       {milestones.length === 0 && <p className="empty-actions">Todavía no hay hitos.</p>}
     </section>}
     {canEdit && <div className={`action-entry${kind === 'action' ? ' action-entry-dated' : ''}`}>

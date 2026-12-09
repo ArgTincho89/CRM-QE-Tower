@@ -38,6 +38,23 @@ test('every Acciones cell stays a content-sized table cell with its buttons inli
   assert.match(read('./PeoplePage.jsx'), /<td className="master-actions">/);
 });
 
+test('uploaded HTML previews use a sandboxed isolated route and completed milestones keep calendar styling', () => {
+  const app = read('./App.jsx');
+  const preview = app.slice(app.indexOf('function UploadedHtmlPreviewPage('), app.indexOf('function ResourcePage('));
+  assert.match(preview, /src=\{`\/api\/resources\/previews\/\$\{encodeURIComponent\(document\.id\)\}`\}/);
+  assert.match(preview, /sandbox=""/);
+  assert.doesNotMatch(preview, /srcDoc/);
+  const calendar = read('./Calendar.jsx');
+  assert.match(calendar, /event\.completed \? ' calendar-event-completed'/);
+  assert.match(calendar, /event\.isMilestone && event\.milestoneId && onToggleMilestone/);
+  assert.match(calendar, /\{action\}<\/button>/);
+  const recordActions = read('./RecordActions.jsx');
+  assert.match(recordActions, /milestone\.completed \? 'Reabrir' : 'Completar'/);
+  const css = read('./styles.css');
+  assert.match(css, /\.calendar-event-completed[^}]*--cal-dot:\s*#98a2b3/);
+  assert.match(css, /\.calendar-event-completed \.calendar-event-label[^}]*text-decoration:\s*line-through/);
+});
+
 test('record dialog multi-select normalizes both field-option shapes', () => {
   const ui = read('./OperationsUi.jsx');
   assert.match(ui, /options=\{normalizeMultiSelectOptions\(optionsOf\(field\)\)\}/);
@@ -90,8 +107,11 @@ test('initiative, opportunity and Cross-selling table/list rows show compact sta
 
 test('Resources exposes separate admin-only upload and external URL management controls', () => {
   const app = read('./App.jsx');
-  assert.match(app, /function ResourcesPage\(\{ onNavigate, user \}\)/);
+  assert.match(app, /function ResourcesPage\(\{ onNavigate, onPreview, user \}\)/);
+  assert.match(app, /ResourcesPage onNavigate=\{navigate\} onPreview=\{setResourcePreview\} user=\{user\}/);
   assert.match(app, /user\?\.profile\?\.id === ADMIN_PROFILE_ID/);
+  assert.match(app, /onClick=\{\(\) => onPreview\(item\)\}>Vista previa<\/button>/);
+  assert.match(app, /href=\{`\/api\/resources\/files\/\$\{encodeURIComponent\(item\.id\)\}`\} download>Descargar<\/a>/);
   assert.match(app, /uploadResourceDocument\(file\)/);
   assert.match(app, /createResourceLink\(\{ title: linkTitle, url: linkUrl \}\)/);
   assert.match(app, /updateResourceLink\(editingResource\.id, \{ title: editingResource\.title, url: editingResource\.url \}\)/);

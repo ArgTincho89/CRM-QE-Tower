@@ -85,6 +85,7 @@ describe('route access table', () => {
       assert.deepEqual(modules('GET', '/api/clients'), []);
       assert.deepEqual(modules('DELETE', '/api/clients/C-1'), ['masterData:delete']);
       assert.deepEqual(modules('GET', '/api/reports/monthly'), ['reports:view']);
+      assert.deepEqual(modules('GET', '/api/resources/previews/00000000-0000-4000-8000-000000000000'), ['resources:view']);
       assert.deepEqual(modules('POST', '/api/opportunities/OP-1/comments'), ['opportunities:view']);
       assert.deepEqual(modules('POST', '/api/delivery-projects/P-1/actions'), ['projects:edit']);
       assert.deepEqual(modules('GET', '/api/admin/users'), ['users:view']);
@@ -162,6 +163,42 @@ describe('users and profiles API', () => {
     assert.equal((await app.json('GET', '/api/opportunities')).status, 401);
     assert.equal((await app.json('GET', '/api/admin/users')).status, 401);
     assert.equal((await app.json('GET', '/api/talents/T-PRIVATE')).status, 401);
+  });
+
+  test('milestone completion enforces the owning record scope on direct item PATCH requests', async () => {
+    try {
+      const now = new Date().toISOString();
+      for (const [id, name] of [['TOWER-IN-SCOPE', 'In scope'], ['TOWER-OUT-OF-SCOPE', 'Out of scope']]) {
+        app.db.prepare('INSERT INTO towers (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name, now, now);
+      }
+      const createOpportunity = async (id, towerId, tower) => {
+        const created = await app.json('POST', '/api/opportunities', {
+          cookie: admin,
+          body: { title: id, account: 'Scope test', amount: '0', stage: 'prospecting', tower, towerId, owner: 'Scope owner', due: '', opportunityType: 'staffing' },
+        });
+        assert.equal(created.status, 201, JSON.stringify(created.body));
+        return created.body.opportunity;
+      };
+      const inScope = await createOpportunity('In scope opportunity', 'TOWER-IN-SCOPE', 'In scope');
+      const outOfScope = await createOpportunity('Out of scope opportunity', 'TOWER-OUT-OF-SCOPE', 'Out of scope');
+      const inScopeMilestone = await app.json('POST', `/api/opportunities/${inScope.id}/milestones`, { cookie: admin, body: { title: 'Scoped milestone', dueDate: '2026-12-10' } });
+      const outOfScopeMilestone = await app.json('POST', `/api/opportunities/${outOfScope.id}/milestones`, { cookie: admin, body: { title: 'Hidden milestone', dueDate: '2026-12-10' } });
+      const profile = await createProfile('Opportunity milestone scope', { opportunities: { view: true, edit: true } }, { opportunities: 'towers' });
+      const scoped = await activeSession('milestone-scope@example.com', profile.id);
+      app.db.prepare('INSERT INTO user_scope_towers (user_id, tower_id) VALUES (?, ?)').run(scoped.user.id, 'TOWER-IN-SCOPE');
+
+      assert.equal((await app.json('GET', '/api/resources/previews/00000000-0000-4000-8000-000000000000', { cookie: scoped.cookie })).status, 403);
+
+      const allowed = await app.json('PATCH', `/api/milestones/${inScopeMilestone.body.milestone.id}`, { cookie: scoped.cookie, body: { completed: true } });
+      assert.equal(allowed.status, 200);
+      assert.equal(allowed.body.milestone.completed, true);
+      const denied = await app.json('PATCH', `/api/milestones/${outOfScopeMilestone.body.milestone.id}`, { cookie: scoped.cookie, body: { completed: true } });
+      assert.equal(denied.status, 404);
+    } finally {
+      app.db.prepare('DELETE FROM user_scope_towers WHERE tower_id IN (?, ?)').run('TOWER-IN-SCOPE', 'TOWER-OUT-OF-SCOPE');
+      app.db.prepare('DELETE FROM opportunities WHERE title IN (?, ?)').run('In scope opportunity', 'Out of scope opportunity');
+      app.db.prepare('DELETE FROM towers WHERE id IN (?, ?)').run('TOWER-IN-SCOPE', 'TOWER-OUT-OF-SCOPE');
+    }
   });
 
   test('own and team people scopes filter lists and direct IDs without inferring identity', async () => {

@@ -1474,6 +1474,19 @@ describe('CRM API', () => {
     assert.equal(updated.body.nextActionDate, '2026-12-02');
     const changedMilestone = await app.json('PATCH', `/api/milestones/${milestone.body.milestone.id}`, { body: { dueDate: '2026-12-03' }, cookie: session });
     assert.equal(changedMilestone.body.milestone.dueDate, '2026-12-03');
+    assert.equal(changedMilestone.body.milestone.completed, false);
+    assert.equal(changedMilestone.body.milestone.completedAt, '');
+    const completedMilestone = await app.json('PATCH', `/api/milestones/${milestone.body.milestone.id}`, { body: { completed: true }, cookie: session });
+    assert.equal(completedMilestone.status, 200);
+    assert.equal(completedMilestone.body.milestone.completed, true);
+    assert.ok(completedMilestone.body.milestone.completedAt);
+    const invalidCompletion = await app.json('PATCH', `/api/milestones/${milestone.body.milestone.id}`, { body: { completed: 'true' }, cookie: session });
+    assert.equal(invalidCompletion.status, 400);
+    const listedMilestone = await app.json('GET', `/api/opportunities/${first.id}/milestones`, { cookie: session });
+    assert.equal(listedMilestone.body.milestones[0].completed, true);
+    const reopenedMilestone = await app.json('PATCH', `/api/milestones/${milestone.body.milestone.id}`, { body: { completed: false }, cookie: session });
+    assert.equal(reopenedMilestone.body.milestone.completed, false);
+    assert.equal(reopenedMilestone.body.milestone.completedAt, '');
 
     await app.json('PATCH', `/api/actions/${action.body.action.id}`, { body: { milestoneId: milestone.body.milestone.id }, cookie: session });
     const removed = await app.json('DELETE', `/api/milestones/${milestone.body.milestone.id}`, { cookie: session });
@@ -1484,6 +1497,8 @@ describe('CRM API', () => {
     const history = await app.json('GET', `/api/opportunities/${first.id}/events`, { cookie: session });
     assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_created'));
     assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_updated'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_completed'));
+    assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_reopened'));
     assert.ok(history.body.events.some((event) => event.detail.action === 'milestone_deleted'));
     assert.ok(history.body.events.some((event) => event.detail.action === 'action_milestone_linked'));
     assert.ok(history.body.events.some((event) => event.detail.action === 'action_milestone_unlinked'));

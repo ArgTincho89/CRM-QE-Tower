@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { applySchema, closeDatabase, INITIAL_SERVICE_YEAR, migrateResolutionDate, migrateTalentProfiles, migrateTalentRelations, migrateTalentSortOrder, openDatabase, seedDatabase, SERVICE_CATALOG } from './db.js';
+import { applySchema, closeDatabase, INITIAL_SERVICE_YEAR, migrateMilestoneCompletion, migrateOpportunityMilestones, migrateResolutionDate, migrateTalentProfiles, migrateTalentRelations, migrateTalentSortOrder, openDatabase, seedDatabase, SERVICE_CATALOG } from './db.js';
 import { createTempDatabase } from './testing.js';
 
 function count(db, table) {
@@ -21,6 +21,40 @@ test('a fresh database contains no demo or business records', () => {
     assert.equal(count(temp.db, 'opportunities'), 0);
     applySchema(temp.db);
     assert.equal(count(temp.db, 'initiatives'), 0);
+  } finally {
+    temp.cleanup();
+  }
+});
+
+test('milestone completion columns migrate idempotently and legacy opportunity milestones backfill without duplicates', () => {
+  const temp = createTempDatabase();
+  try {
+    const { db } = temp;
+    const now = '2026-12-01T00:00:00.000Z';
+    for (const table of ['opportunity_milestones', 'project_milestones']) {
+      assert.ok(db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === 'completed_at'));
+    }
+    db.exec('ALTER TABLE opportunity_milestones DROP COLUMN completed_at');
+    db.exec('ALTER TABLE project_milestones DROP COLUMN completed_at');
+    migrateMilestoneCompletion(db);
+    migrateMilestoneCompletion(db);
+    assert.ok(db.prepare('PRAGMA table_info(opportunity_milestones)').all().some((column) => column.name === 'completed_at'));
+    assert.ok(db.prepare('PRAGMA table_info(project_milestones)').all().some((column) => column.name === 'completed_at'));
+
+    db.prepare(`INSERT INTO opportunities (id, title, account, amount, stage, tower, owner, due, tags, created_at, updated_at, next_milestone, next_milestone_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run('OP-LEGACY-1', 'Legacy one', 'Acme', '0', 'proposal', 'Data', 'Ada', '', '[]', now, now, 'Proposal', '2026-12-10');
+    db.prepare(`INSERT INTO opportunities (id, title, account, amount, stage, tower, owner, due, tags, created_at, updated_at, next_milestone, next_milestone_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run('OP-LEGACY-2', 'Legacy two', 'Acme', '0', 'proposal', 'Data', 'Ada', '', '[]', now, now, '', '2026-12-11');
+    db.prepare(`INSERT INTO opportunity_milestones (id, opportunity_id, title, due_date, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run('existing-milestone', 'OP-LEGACY-1', 'Proposal', '2026-12-10', now, now);
+    db.prepare("DELETE FROM schema_meta WHERE key = 'opportunity_milestones_backfill_v1'").run();
+    migrateOpportunityMilestones(db);
+    migrateOpportunityMilestones(db);
+    const milestones = db.prepare('SELECT opportunity_id, title, due_date FROM opportunity_milestones ORDER BY opportunity_id').all();
+    assert.deepEqual(milestones.map((row) => [row.opportunity_id, row.title, row.due_date]), [
+      ['OP-LEGACY-1', 'Proposal', '2026-12-10'], ['OP-LEGACY-2', '', '2026-12-11'],
+    ]);
+    assert.equal(db.prepare('SELECT next_milestone, next_milestone_date FROM opportunities WHERE id = ?').get('OP-LEGACY-1').next_milestone, 'Proposal');
   } finally {
     temp.cleanup();
   }
@@ -535,7 +569,7 @@ test('registry_id is added idempotently to agreements and opportunities with an 
 
 const SIX_DIGIT_REFERENCE_TABLES = [
   'opportunities', 'initiatives', 'framework_agreements', 'card_events', 'opportunity_towers', 'opportunity_lobs',
-  'opportunity_services', 'initiative_services', 'initiative_lobs', 'initiative_towers', 'record_actions', 'record_action_comments', 'workspace_links', 'entity_events',
+  'opportunity_services', 'opportunity_milestones', 'initiative_services', 'initiative_lobs', 'initiative_towers', 'record_actions', 'record_action_comments', 'workspace_links', 'entity_events',
   'notifications', 'entity_comments',
 ];
 
@@ -552,6 +586,8 @@ function createLegacyIdDatabase(dbPath, extraSql = '') {
       VALUES ('O-0001','Legacy O','','0','prospecting','','','','[]','2025-01-01','2025-01-01','IN-0001','c-1');
     INSERT INTO opportunities (id,title,account,amount,stage,tower,owner,due,tags,created_at,updated_at)
       VALUES ('OP-0001','Legacy OP','','0','prospecting','','','','[]','2026-02-01','2026-02-01');
+    INSERT INTO opportunity_milestones (id,opportunity_id,title,due_date,created_at,updated_at)
+      VALUES ('legacy-milestone','OP-0001','Existing milestone','2026-02-10','2026-02-01','2026-02-01');
     INSERT INTO framework_agreements (id, title, client_id, created_at, updated_at) VALUES ('3f2b8c1e-0000-4000-8000-000000000001','Acuerdo','c-1','2026-01-01','2026-01-01');
     INSERT INTO opportunity_towers VALUES ('O-0001','t-1'), ('OP-0001','t-1');
     INSERT INTO opportunity_lobs VALUES ('O-0001','l-1'), ('OP-0001','l-1');
@@ -621,6 +657,7 @@ test('commercial ids migrate to six-digit prefixes with every reference rewritte
     assert.deepEqual(pairs('opportunity_towers', 'opportunity_id', 'tower_id'), [['OP-000001', 't-1'], ['OP-000002', 't-1']]);
     assert.deepEqual(pairs('opportunity_lobs', 'opportunity_id', 'lob_id'), [['OP-000001', 'l-1'], ['OP-000002', 'l-1']]);
     assert.deepEqual(pairs('opportunity_services', 'opportunity_id', 'service_id'), [['OP-000001', 'SVC-0002'], ['OP-000002', 'SVC-0001']]);
+    assert.deepEqual(pairs('opportunity_milestones', 'opportunity_id', 'title'), [['OP-000001', 'Existing milestone']]);
     assert.deepEqual(pairs('initiative_services', 'initiative_id', 'service_id'), [['IN-000001', 'SVC-0001']]);
     assert.deepEqual(pairs('initiative_lobs', 'initiative_id', 'lob_id'), [['IN-000001', 'l-1']]);
     assert.deepEqual(pairs('initiative_towers', 'initiative_id', 'tower_id'), [['IN-000001', 't-1']]);

@@ -60,4 +60,17 @@ describe('Home alerts', () => {
     }, TODAY);
     assert.deepEqual(alerts, []);
   });
+
+  test('alerts only for overdue pending milestones, not completed milestones', () => {
+    const alerts = deriveHomeAlerts({
+      allowedModules: ['opportunities'],
+      opportunities: [{ id: 'o1', title: 'Abierta', stage: 'proposal' }],
+      milestones: [
+        { id: 'm1', opportunityId: 'o1', title: 'Pendiente', dueDate: '2026-12-01', completed: false },
+        { id: 'm2', opportunityId: 'o1', title: 'Completado', dueDate: '2026-12-02', completed: true },
+      ],
+    }, TODAY);
+    assert.deepEqual(alerts.map((alert) => alert.id), ['overdue-milestone:m1']);
+    assert.equal(alerts[0].event.milestoneId, 'm1');
+  });
 });

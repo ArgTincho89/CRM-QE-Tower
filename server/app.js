@@ -2296,7 +2296,7 @@ function milestoneConfig(type) {
 
 function mapMilestone(row, type) {
   const config = milestoneConfig(type);
-  const mapped = { id: row.id, title: row.title || '', dueDate: row.due_date || '', createdAt: row.created_at, updatedAt: row.updated_at };
+  const mapped = { id: row.id, title: row.title || '', dueDate: row.due_date || '', completed: Boolean(row.completed_at), completedAt: row.completed_at || '', createdAt: row.created_at, updatedAt: row.updated_at };
   mapped[config.ownerIdKey] = row[config.ownerColumn];
   mapped[config.ownerTitleKey] = row.owner_title || '';
   return mapped;
@@ -2425,10 +2425,10 @@ async function createMilestone(ctx, req, res, type, rawId) {
     if (!ctx.db.prepare(`SELECT id FROM ${config.ownerTable} WHERE id = ?`).get(ownerId)) {
       throw new HttpError(404, 'not_found', config.missing);
     }
-    ctx.db.prepare(`INSERT INTO ${config.table} (id, ${config.ownerColumn}, title, due_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+    ctx.db.prepare(`INSERT INTO ${config.table} (id, ${config.ownerColumn}, title, due_date, completed_at, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)`)
       .run(id, ownerId, title, dueDate, now, now);
     appendRecordHistory(ctx.db, { type, id: ownerId, user, action: 'milestone_created', detail: { milestoneId: id, title, dueDate }, now });
-    return { id, dueDate, title, createdAt: now, updatedAt: now, [config.ownerIdKey]: ownerId };
+    return { id, dueDate, title, completed: false, completedAt: '', createdAt: now, updatedAt: now, [config.ownerIdKey]: ownerId };
   });
   sendJson(res, 201, { milestone });
 }
@@ -2444,9 +2444,17 @@ async function updateMilestone(ctx, req, res, rawId) {
     const { type, config, row: existing } = found;
     const title = Object.hasOwn(body, 'title') ? parseTextField(body.title, 'title', 200) : existing.title;
     const dueDate = Object.hasOwn(body, 'dueDate') ? parseOptionalDate(body.dueDate, 'dueDate') : existing.due_date;
-    if (title !== existing.title || dueDate !== existing.due_date) {
-      ctx.db.prepare(`UPDATE ${config.table} SET title = ?, due_date = ?, updated_at = ? WHERE id = ?`).run(title, dueDate, now, id);
-      appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: 'milestone_updated', detail: { milestoneId: id, from: { title: existing.title, dueDate: existing.due_date }, to: { title, dueDate } }, now });
+    if (Object.hasOwn(body, 'completed') && typeof body.completed !== 'boolean') throw validationError('El estado de finalización debe ser verdadero o falso.', 'completed');
+    const completed = Object.hasOwn(body, 'completed') ? body.completed : Boolean(existing.completed_at);
+    const completedAt = completed ? (existing.completed_at || now) : null;
+    if (title !== existing.title || dueDate !== existing.due_date || completedAt !== (existing.completed_at || null)) {
+      ctx.db.prepare(`UPDATE ${config.table} SET title = ?, due_date = ?, completed_at = ?, updated_at = ? WHERE id = ?`).run(title, dueDate, completedAt, now, id);
+      if (completed !== Boolean(existing.completed_at)) {
+        appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: completed ? 'milestone_completed' : 'milestone_reopened', detail: { milestoneId: id, title, dueDate, completedAt: completedAt || '' }, now });
+      }
+      if (title !== existing.title || dueDate !== existing.due_date) {
+        appendRecordHistory(ctx.db, { type, id: existing[config.ownerColumn], user, action: 'milestone_updated', detail: { milestoneId: id, from: { title: existing.title, dueDate: existing.due_date }, to: { title, dueDate } }, now });
+      }
     }
     return mapMilestone(ctx.db.prepare(`SELECT * FROM ${config.table} WHERE id = ?`).get(id), type);
   });

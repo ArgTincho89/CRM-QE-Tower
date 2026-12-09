@@ -137,11 +137,13 @@ const SCHEMA_STATEMENTS = [
      )`,
   `CREATE TABLE IF NOT EXISTS opportunity_milestones (
        id TEXT PRIMARY KEY, opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
-       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', completed_at TEXT,
+       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
      )`,
   `CREATE TABLE IF NOT EXISTS project_milestones (
        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES delivery_projects(id) ON DELETE CASCADE,
-       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+       title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', completed_at TEXT,
+       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
      )`,
   `CREATE TABLE IF NOT EXISTS record_actions (${RECORD_ACTION_COLUMNS})`,
   `CREATE TABLE IF NOT EXISTS record_action_comments (
@@ -412,6 +414,8 @@ const RECORD_ACTION_ENTITIES_MARKER = 'record_actions_projects_reviews_v1';
 const ENTITY_COMMENTS_PROJECTS_MARKER = 'entity_comments_projects_v1';
 const NOTIFICATION_PROJECTS_MARKER = 'notifications_projects_v1';
 const DELIVERY_PROJECT_MILESTONES_MARKER = 'delivery_project_milestones_v1';
+const MILESTONE_COMPLETION_MARKER = 'milestone_completion_v1';
+const OPPORTUNITY_MILESTONES_BACKFILL_MARKER = 'opportunity_milestones_backfill_v1';
 
 /** Fiscal year that receives the seeded catalog and every service created before years existed. */
 export const INITIAL_SERVICE_YEAR = 2026;
@@ -646,11 +650,14 @@ export function runMigrations(db) {
   migrateNotificationProjects(db);
   migrateNotificationMentionKind(db);
   migrateDeliveryProjectMilestones(db);
+  migrateMilestoneCompletion(db);
   migrateResolutionDate(db);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_services_year_name ON services(year, name COLLATE NOCASE)');
   migrateLegacyEvolution(db);
   // Last: it renames ids that the migrations above may have copied into join tables.
   migrateSixDigitIds(db);
+  // Backfill only after opportunity IDs settle; the legacy columns stay available for compatibility.
+  migrateOpportunityMilestones(db);
   // After the id renames, so the derived relations reference the final master ids.
   migrateTalentRelations(db);
   migrateTalentProfiles(db);
@@ -685,6 +692,43 @@ function profilePermissions(grants = {}) {
     for (const action of actions) if (permissions[moduleId] && Object.hasOwn(permissions[moduleId], action)) permissions[moduleId][action] = true;
   }
   return normalizePermissions(permissions);
+}
+
+/** Adds completion timestamps and idempotently copies legacy opportunity milestone fields. */
+export function migrateMilestoneCompletion(db) {
+  const opportunityColumns = db.prepare('PRAGMA table_info(opportunity_milestones)').all().map((row) => row.name);
+  if (!opportunityColumns.includes('completed_at')) db.exec('ALTER TABLE opportunity_milestones ADD COLUMN completed_at TEXT');
+  const projectColumns = db.prepare('PRAGMA table_info(project_milestones)').all().map((row) => row.name);
+  if (!projectColumns.includes('completed_at')) db.exec('ALTER TABLE project_milestones ADD COLUMN completed_at TEXT');
+  if (!db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(MILESTONE_COMPLETION_MARKER)) {
+    db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(MILESTONE_COMPLETION_MARKER, new Date().toISOString());
+  }
+}
+
+/**
+ * Copies legacy opportunity milestone fields into the canonical milestone table without deleting
+ * the source fields. Exact title/date matches are reused so existing persisted milestones do not
+ * become duplicate calendar events.
+ */
+export function migrateOpportunityMilestones(db) {
+  if (db.prepare('SELECT value FROM schema_meta WHERE key = ?').get(OPPORTUNITY_MILESTONES_BACKFILL_MARKER)) return;
+  withTransaction(db, () => {
+    const columns = db.prepare('PRAGMA table_info(opportunities)').all().map((row) => row.name);
+    if (columns.includes('next_milestone') && columns.includes('next_milestone_date')) {
+      const insert = db.prepare(`INSERT INTO opportunity_milestones
+        (id, opportunity_id, title, due_date, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM opportunity_milestones WHERE opportunity_id = ? AND title = ? AND due_date = ?)`);
+      const now = new Date().toISOString();
+      for (const row of db.prepare('SELECT id, next_milestone, next_milestone_date, created_at, updated_at FROM opportunities').all()) {
+        const title = row.next_milestone || '';
+        const dueDate = row.next_milestone_date || '';
+        if (!title && !dueDate) continue;
+        insert.run(randomUUID(), row.id, title, dueDate, row.created_at || now, row.updated_at || now, row.id, title, dueDate);
+      }
+    }
+    db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)').run(OPPORTUNITY_MILESTONES_BACKFILL_MARKER, new Date().toISOString());
+  });
 }
 
 function parsePermissionsJson(raw) {
@@ -1164,7 +1208,7 @@ const COMMERCIAL_ID_RENAMES = [
     table: 'opportunities',
     prefix: OPPORTUNITY_ID_PREFIX,
     entityTypes: ['opportunity', 'opportunities'],
-    references: [['card_events', 'card_id'], ['opportunity_towers', 'opportunity_id'], ['opportunity_lobs', 'opportunity_id'], ['opportunity_services', 'opportunity_id']],
+     references: [['card_events', 'card_id'], ['opportunity_towers', 'opportunity_id'], ['opportunity_lobs', 'opportunity_id'], ['opportunity_services', 'opportunity_id'], ['opportunity_milestones', 'opportunity_id']],
     detailKeys: ['opportunityId', 'cardId'],
   },
   {

@@ -166,6 +166,17 @@ describe('buildUpcomingActions', () => {
     ]);
   });
 
+  test('completed milestones never appear as pending due items', () => {
+    const { items } = buildUpcomingActions({
+      opportunities: [{ id: 'O1', title: 'Oportunidad', stage: 'proposal' }],
+      milestones: [
+        { id: 'M1', opportunityId: 'O1', title: 'Pendiente', dueDate: '2026-12-05', completed: false },
+        { id: 'M2', opportunityId: 'O1', title: 'Completado', dueDate: '2026-12-06', completed: true },
+      ],
+    }, TODAY);
+    assert.deepEqual(items.map((item) => item.key), ['milestone:M1']);
+  });
+
   test('excludes archived, completed, closed and inactive records', () => {
     const { items, total } = buildUpcomingActions({
       initiatives: [

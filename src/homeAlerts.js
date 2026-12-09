@@ -18,7 +18,7 @@ function currentAndFutureAssignments(assignments, today) {
 /** Derives only actionable anomalies from collections the caller is authorized to load. */
 export function deriveHomeAlerts({
   allowedModules = [], initiatives = [], opportunities = [], agreements = [], deliveryProjects = [],
-  assignments = [], actions = [],
+  assignments = [], actions = [], milestones = [],
 } = {}, today = new Date()) {
   const allowed = new Set(allowedModules);
   const todayIso = toLocalIsoDate(today);
@@ -68,6 +68,23 @@ export function deriveHomeAlerts({
       title: `Acción vencida · ${record.title || record.name || record.id}`,
       description: `${String(action.text ?? '').trim() || 'Acción pendiente'} · vencía el ${due}.`,
       event: { type: 'action', entityType: action.entityType, recordId: action.entityId },
+    });
+  }
+
+  for (const milestone of milestones || []) {
+    if (!milestone || milestone.completed) continue;
+    const recordType = milestone.projectId ? 'delivery_project' : 'opportunity';
+    const module = ACTION_MODULES[recordType];
+    if (!module || !allowed.has(module)) continue;
+    const recordId = milestone.projectId || milestone.opportunityId;
+    const record = records.get(`${recordType}:${recordId}`);
+    const due = String(milestone.dueDate ?? '').trim();
+    if (!record || !isOpenActionRecord(recordType, record) || !parseIsoDate(due) || due >= todayIso) continue;
+    alerts.push({
+      id: `overdue-milestone:${milestone.id}`, kind: 'overdue-milestone',
+      title: `Hito vencido · ${record.title || record.name || record.id}`,
+      description: `${String(milestone.title ?? '').trim() || 'Hito sin descripción'} · vencía el ${due}.`,
+      event: { type: recordType === 'delivery_project' ? 'project' : 'opportunity', entityType: recordType, recordId, isMilestone: true, milestoneId: milestone.id },
     });
   }
 

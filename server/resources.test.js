@@ -217,6 +217,45 @@ describe('GET /resources/*', () => {
     }
   });
 
+  test('HTML preview is a separate authorized sandbox-target response and never changes attachment downloads', async () => {
+    const bytes = Buffer.from('<!doctype html><script>window.previewExecuted = true</script><img src="https://example.test/remote.png"><style>body{color:navy}</style>');
+    const created = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('Preview.html') }, body: bytes,
+    });
+    assert.equal(created.status, 201);
+    const { document } = await created.json();
+
+    const preview = await fetch(`${app.baseUrl}/api/resources/previews/${document.id}`, { headers: { cookie: memberSession } });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(preview.headers.get('cache-control'), 'private, no-store');
+    assert.equal(preview.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(preview.headers.get('content-disposition'), null);
+    assert.match(preview.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /script-src 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /connect-src 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /form-action 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /object-src 'none'/);
+    assert.match(preview.headers.get('content-security-policy'), /style-src 'unsafe-inline'/);
+    assert.match(preview.headers.get('content-security-policy'), /img-src data:/);
+    assert.match(preview.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+    assert.match(preview.headers.get('content-security-policy'), /; sandbox$/);
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), bytes);
+
+    const download = await fetch(`${app.baseUrl}/api/resources/files/${document.id}`, { headers: { cookie: memberSession } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('content-disposition'), /^attachment;/);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/previews/${document.id}`)).status, 401);
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/previews/not-an-id`, { headers: { cookie: memberSession } })).status, 404);
+
+    const pdf = await fetch(`${app.baseUrl}/api/resources/documents`, {
+      method: 'POST', headers: { cookie: session, 'content-type': 'application/octet-stream', 'x-resource-name': encodeURIComponent('NoPreview.pdf') }, body: Buffer.from('%PDF-1.7 data'),
+    });
+    const { document: pdfDocument } = await pdf.json();
+    assert.equal((await fetch(`${app.baseUrl}/api/resources/previews/${pdfDocument.id}`, { headers: { cookie: memberSession } })).status, 404);
+  });
+
   test('HTML and HTM uploads and replacements reject invalid UTF-8 and NUL bytes', async () => {
     const invalidContents = [
       ['invalid UTF-8', Buffer.from([0xc3, 0x28])],

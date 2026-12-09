@@ -538,8 +538,16 @@ describe('People and Proyectos API', () => {
     const milestone = (await call('POST', `/api/delivery-projects/${record.id}/milestones`, { title: 'Go live', dueDate: '2026-09-01' })).body.milestone;
     assert.equal(milestone.projectId, record.id);
     assert.equal(milestone.dueDate, '2026-09-01');
+    assert.equal(milestone.completed, false);
     assert.equal((await call('GET', `/api/delivery-projects/${record.id}/milestones`)).body.milestones.length, 1);
     assert.equal((await call('GET', '/api/project-milestones')).body.milestones[0].title, 'Go live');
+    const completedMilestone = await call('PATCH', `/api/milestones/${milestone.id}`, { completed: true });
+    assert.equal(completedMilestone.body.milestone.completed, true);
+    assert.ok(completedMilestone.body.milestone.completedAt);
+    assert.equal((await call('GET', '/api/project-milestones')).body.milestones[0].completed, true);
+    const reopenedMilestone = await call('PATCH', `/api/milestones/${milestone.id}`, { completed: false });
+    assert.equal(reopenedMilestone.body.milestone.completed, false);
+    assert.equal(reopenedMilestone.body.milestone.completedAt, '');
     const note = await call('POST', `/api/delivery-projects/${record.id}/actions`, { text: 'Reunión de kick-off', kind: 'note' });
     assert.equal(note.status, 201);
     const action = await call('POST', `/api/delivery-projects/${record.id}/actions`, { text: 'Preparar despliegue', dueDate: '2026-08-20', milestoneId: milestone.id });

@@ -36,7 +36,7 @@ function ProjectLink({ url, text }) {
 const scopeText = (row) => (row.testingScope || []).map(projectOptionLabel).join(', ');
 
 /** "Proyectos": the NAQ application portfolio and the delivery projects, in two tabs. */
-export default function ProjectsPage({ title, subtitle, clients = [], towers = [], services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized }) {
+export default function ProjectsPage({ title, subtitle, clients = [], towers = [], services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', projectNavigation = null, onTabChange, onNotice, onUnauthorized, onMilestoneMutation }) {
   const [tab, setTab] = useState(() => loadProjectTab());
   const [panelMeta, setPanelMeta] = useState({ countLabel: '0 aplicaciones', createLabel: 'Nueva aplicación', onCreate: null });
   const onPanelMeta = useCallback((meta) => setPanelMeta(meta), []);
@@ -50,7 +50,7 @@ export default function ProjectsPage({ title, subtitle, clients = [], towers = [
     <PageHeader title={title} subtitle={subtitle} countLabel={panelMeta.countLabel} actions={panelMeta.onCreate && <button type="button" className="button button-primary" onClick={panelMeta.onCreate}>+ {panelMeta.createLabel}</button>} />
     <TabStrip tabs={PROJECT_TABS} active={tab} onSelect={selectTab} label="Proyectos">
       {tab === 'naqPortfolio' && <NaqPortfolioPanel onHeaderMeta={onPanelMeta} clients={clients} services={services} currentServiceYear={currentServiceYear} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
-      {tab === 'deliveryProjects' && <DeliveryProjectsPanel onHeaderMeta={onPanelMeta} clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={currentServiceYear} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} />}
+      {tab === 'deliveryProjects' && <DeliveryProjectsPanel onHeaderMeta={onPanelMeta} clients={clients} towers={towers} services={services} opportunities={opportunities} currentServiceYear={currentServiceYear} users={users} currentUserId={currentUserId} reportFilter={projectNavigation?.filter} onNotice={onNotice} onUnauthorized={onUnauthorized} onMilestoneMutation={onMilestoneMutation} />}
     </TabStrip>
   </>;
 }
@@ -152,7 +152,7 @@ const masterOptions = (records, selected) => records
   .filter((item) => item.active !== false || item.id === selected)
   .map((item) => ({ value: item.id, label: item.name }));
 
-function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized }) {
+function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], opportunities = [], currentServiceYear, users = [], currentUserId = '', reportFilter = null, onNotice, onUnauthorized, onMilestoneMutation }) {
   const access = useModuleAccess();
   const collection = useCollection(() => listOperationRecords('delivery-projects'), { onUnauthorized });
   const talents = useCollection(() => listOperationRecords('talents'), { onUnauthorized });
@@ -239,7 +239,7 @@ function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], o
       toPayload={(values) => ({ ...values, links: normalizeWorkspaceLinks(values.links) })}
       validate={validateDeliveryProjectForm} formFields={DELIVERY_PROJECT_FORM_FIELDS} onSave={actions.save} onClose={() => actions.setEditing(null)}>
         {editing.id && <>
-          <RecordActions type="delivery-projects" id={editing.id} onMutation={collection.reload} />
+          <RecordActions type="delivery-projects" id={editing.id} onMutation={collection.reload} onMilestoneMutation={onMilestoneMutation} />
           <RecordComments kind="delivery-projects" id={editing.id} users={users} currentUserId={currentUserId} onMutation={collection.reload} />
         </>}
       </RecordDialog>}
@@ -263,7 +263,7 @@ function DeliveryProjectsPanel({ onHeaderMeta, clients, towers, services = [], o
       { label: 'Creado', value: formatDateTime(detail.createdAt) },
       { label: 'Actualizado', value: formatDateTime(detail.updatedAt) },
     ]}>
-      <RecordActions type="delivery-projects" id={detail.id} onMutation={collection.reload} />
+      <RecordActions type="delivery-projects" id={detail.id} onMutation={collection.reload} onMilestoneMutation={onMilestoneMutation} />
       <RecordComments kind="delivery-projects" id={detail.id} users={users} currentUserId={currentUserId} onMutation={collection.reload} />
     </DetailsDialog>}
     {actions.deleteDialog}

@@ -291,6 +291,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
     if (!action.status || action.status === 'pending') actionDays.add(`${action.entityType}:${record.id}:${date}`);
   }
   for (const milestone of milestones || []) {
+    if (!showCompleted && milestone.completed) continue;
     const isProject = Boolean(milestone.projectId);
     const record = visibleRecords.get(`${isProject ? 'delivery_project' : 'opportunity'}:${isProject ? milestone.projectId : milestone.opportunityId}`);
     if (!record || !parseIsoDate(milestone.dueDate)) continue;
@@ -302,6 +303,7 @@ export function buildCalendarEvents({ initiatives = [], opportunities = [], agre
       recordId: record.id, title, label,
       description: `${isProject ? 'Proyecto' : 'Oportunidad'} ${record.id} · ${recordTitle(record)}: hito ${title || 'sin descripción'}`,
       date: String(milestone.dueDate ?? '').trim(), urgency: 'none', isMilestone: true,
+      milestoneId: milestone.id, completed: Boolean(milestone.completed),
     });
   }
   for (const item of certifications || []) {

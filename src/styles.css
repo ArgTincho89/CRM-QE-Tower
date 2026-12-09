@@ -919,6 +919,7 @@ a.nav-item { text-decoration: none; }
 .resource-list-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 1px solid #e4e9f1; border-radius: 7px; background: #fff; color: #234a79; font: inherit; font-size: 14px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
 .resource-list-item:hover { border-color: #b9cde8; background: #f5f8fc; }
 .resource-list-item:focus-visible { outline: 2px solid #1268d5; outline-offset: 2px; }
+.resource-managed-item .resource-list-item { cursor: default; }
 .resource-list-icon { display: inline-flex; color: #1268d5; }
 .resource-list-label { flex: 1; }
 .resource-list-hint { display: inline-flex; align-items: center; gap: 4px; color: #69768b; font-size: 12px; font-weight: 500; }

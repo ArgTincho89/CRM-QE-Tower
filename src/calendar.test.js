@@ -227,6 +227,25 @@ describe('calendar events', () => {
     assert.equal(completed.date, '2026-11-22');
   });
 
+  test('completed milestones remain visible only in Mostrar completadas and are never overdue', () => {
+    const input = {
+      opportunities: [{ id: 'OP-1', title: 'Renovación', stage: 'proposal', nextMilestone: 'Propuesta', nextMilestoneDate: '2026-11-20' }],
+      deliveryProjects: [{ id: 'P-1', name: 'Entrega', status: 'En curso' }],
+      milestones: [
+        { id: 'm-complete', opportunityId: 'OP-1', title: 'Propuesta', dueDate: '2026-11-20', completed: true },
+        { id: 'm-pending', projectId: 'P-1', title: 'Entrega final', dueDate: '2026-11-21', completed: false },
+      ],
+    };
+    const allEvents = buildCalendarEvents(input, today, true);
+    const completed = allEvents.find((event) => event.milestoneId === 'm-complete');
+    assert.equal(completed.completed, true);
+    assert.equal(completed.overdue, false);
+    assert.equal(completed.isMilestone, true);
+    assert.equal(allEvents.some((event) => event.key === 'opportunity:milestone:OP-1'), false);
+    assert.equal(buildCalendarEvents(input, today, false).some((event) => event.milestoneId === 'm-complete'), false);
+    assert.equal(buildCalendarEvents(input, today, false).some((event) => event.milestoneId === 'm-pending'), true);
+  });
+
   test('assignments with an end date show as "Fin de asignación" on that day', () => {
     const events = buildCalendarEvents({ assignments: [
       { id: 'AS-1', talentName: 'Pérez, Ana', clientName: 'Cliente Uno', towerName: 'Tower X', endDate: '2026-03-10' },
