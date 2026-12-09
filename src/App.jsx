@@ -1806,8 +1806,8 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
       <ul className="resource-list" id="resource-documents-list">
         {documents.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main">
           {item.builtin || isHtml(item)
-            ? <button type="button" className="resource-list-item" onClick={() => item.builtin ? onNavigate(item.id) : onPreview(item)}><span className="resource-list-icon"><Icon name={item.builtin ? 'book' : 'file'} size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span>{!item.builtin && <small className="resource-list-filename">{item.fileName}</small>}</span><Icon name="chevron" size={15} /></button>
-            : <a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span><small className="resource-list-filename">{item.fileName}</small></span><span className="resource-list-hint">Descargar</span></a>}
+            ? <button type="button" className="resource-list-item" onClick={() => item.builtin ? onNavigate(item.id) : onPreview(item)}><span className="resource-list-icon"><Icon name={item.builtin ? 'book' : 'file'} size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span></span><Icon name="chevron" size={15} /></button>
+            : <a className="resource-list-item" href={`/api/resources/files/${encodeURIComponent(item.id)}`} download><span className="resource-list-icon"><Icon name="file" size={17} /></span><span className="resource-list-copy"><span className="resource-list-label">{resourceName(item)}</span></span><span className="resource-list-hint">Descargar</span></a>}
           {adminActions(item)}
         </div></li>)}
       </ul>

@@ -135,6 +135,17 @@ test('Resources uses accessible modals and routes HTML rows to isolated previews
   assert.match(app, /Enlaces externos/);
 });
 
+test('managed document rows show the display title without a filename subtitle', () => {
+  const app = read('./App.jsx');
+  const resources = app.slice(app.indexOf('function ResourcesPage('), app.indexOf('function UploadedHtmlPreviewPage('));
+  const listStart = resources.indexOf('<ul className="resource-list" id="resource-documents-list">');
+  const documentRows = resources.slice(listStart, resources.indexOf('</ul>', listStart));
+
+  assert.match(resources, /resources\.documents\.map\(\(item\) => \(\{ \.\.\.item, title: item\.displayTitle \|\| item\.fileName, kind: 'document'/);
+  assert.match(documentRows, /className="resource-list-label">\{resourceName\(item\)\}/);
+  assert.doesNotMatch(documentRows, /resource-list-filename|item\.fileName/);
+});
+
 test('resource edit controls are opt-in per section and deletion only runs from confirmation', () => {
   const app = read('./App.jsx');
   const resources = app.slice(app.indexOf('function ResourcesPage('), app.indexOf('function UploadedHtmlPreviewPage('));
