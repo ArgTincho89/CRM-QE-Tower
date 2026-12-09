@@ -1819,8 +1819,23 @@ function ResourcesPage({ onNavigate, onPreview, user, onCatalogChange }) {
         {externalLinks.map((item) => <li key={item.id} className="resource-managed-item"><div className="resource-row-main"><a className="resource-list-item" href={item.url || item.href} target="_blank" rel="noopener noreferrer"><span className="resource-list-icon"><Icon name="external" size={17} /></span><span className="resource-list-label">{resourceName(item)}</span><span className="resource-list-hint">Pestaña nueva <Icon name="external" size={14} /></span></a>{adminActions(item)}</div></li>)}
       </ul>
     </section>
-    <ResizableDialog kind="resource-management" ref={dialogRef} className="opportunity-dialog compact-dialog resource-dialog" aria-labelledby="resource-dialog-title" onCancel={(event) => { event.preventDefault(); if (!busy) setModal(null); }}>
-      {modal?.mode === 'delete' ? <div className="dialog-body"><div className="dialog-heading"><div><span className="eyebrow">RECURSOS</span><h2 id="resource-dialog-title">Eliminar recurso</h2></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setModal(null)} disabled={busy}><Icon name="close" /></button></div><p>¿Quieres eliminar «{resourceName(modal.item)}»? Esta acción no se puede deshacer.</p><div className="dialog-actions resource-modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal(null)} disabled={busy}>Cancelar</button><button type="button" className="button button-primary resource-delete-button" onClick={() => void deleteResource()} disabled={busy}>{busy ? 'Eliminando…' : 'Eliminar recurso'}</button></div></div>
+    <ResizableDialog kind="resource-management" ref={dialogRef} className="opportunity-dialog compact-dialog resource-dialog" aria-labelledby="resource-dialog-title" aria-describedby={modal?.mode === 'delete' ? 'resource-delete-description resource-delete-identity resource-delete-warning' : undefined} onCancel={(event) => { event.preventDefault(); if (!busy) setModal(null); }}>
+      {modal?.mode === 'delete' ? <div className="dialog-body resource-delete-confirmation">
+        <div className="dialog-heading resource-delete-heading">
+          <div className="resource-delete-heading-main">
+            <span className="resource-delete-mark" aria-hidden="true">!</span>
+            <div className="resource-delete-heading-copy"><span className="eyebrow resource-delete-eyebrow">CONFIRMACIÓN DE ELIMINACIÓN</span><h2 id="resource-dialog-title">Eliminar recurso</h2></div>
+          </div>
+          <button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setModal(null)} disabled={busy}><Icon name="close" /></button>
+        </div>
+        <p className="resource-delete-intro" id="resource-delete-description">Vas a eliminar este recurso de la biblioteca:</p>
+        <div className="resource-delete-identity" id="resource-delete-identity"><span>{modal.item.kind === 'document' ? 'Documento interno' : 'Enlace externo'}</span><strong>{resourceName(modal.item)}</strong></div>
+        <p className="resource-delete-warning" id="resource-delete-warning">Esta acción no se puede deshacer.</p>
+        <div className="dialog-actions resource-delete-actions">
+          <button type="button" className="button button-secondary" onClick={() => setModal(null)} disabled={busy}>Cancelar</button>
+          <button type="button" className="button button-danger-solid resource-delete-confirm-button" onClick={() => void deleteResource()} disabled={busy}>{busy ? 'Eliminando…' : 'Eliminar recurso'}</button>
+        </div>
+      </div>
         : modal && <form onSubmit={submitResourceForm} noValidate>
           <div className="dialog-heading"><div><span className="eyebrow">RECURSOS</span><h2 id="resource-dialog-title">{modal.mode === 'add-document' ? 'Añadir documento interno' : modal.mode === 'add-link' ? 'Añadir enlace externo' : modal.item.kind === 'link' ? 'Editar enlace externo' : 'Editar documento interno'}</h2><p>{modal.mode === 'edit' ? 'Actualiza los datos visibles sin cambiar la identidad del recurso.' : 'Los campos marcados como obligatorios deben completarse.'}</p></div><button type="button" className="icon-button" aria-label="Cerrar" onClick={() => setModal(null)} disabled={busy}><Icon name="close" /></button></div>
           <div className="resource-modal-fields">

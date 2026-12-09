@@ -150,8 +150,12 @@ test('resource edit controls are opt-in per section and deletion only runs from 
   assert.match(cancelButton, /onClick=\{\(\) => setModal\(null\)\}/);
   assert.doesNotMatch(cancelButton, /deleteResource|deleteBuiltinResource|deleteResourceDocument|deleteResourceLink/);
   assert.match(confirmation, /onClick=\{\(\) => void deleteResource\(\)\}/);
+  assert.match(confirmation, /className="resource-delete-identity" id="resource-delete-identity"/);
+  assert.match(confirmation, /modal\.item\.kind === 'document' \? 'Documento interno' : 'Enlace externo'/);
+  assert.match(confirmation, /className="button button-danger-solid resource-delete-confirm-button"[\s\S]*?disabled=\{busy\}/);
   assert.equal((resources.match(/deleteResource\(\)/g) || []).length, 1, 'only the confirmation action invokes the guarded deletion handler');
   assert.doesNotMatch(confirmation, /deleteBuiltinResource\(|deleteResourceDocument\(|deleteResourceLink\(/);
+  assert.match(resources, /aria-describedby=\{modal\?\.mode === 'delete' \? 'resource-delete-description resource-delete-identity resource-delete-warning' : undefined\}/);
 });
 
 test('all requested table listings render bold object titles without changing their sortable values', () => {
@@ -176,6 +180,11 @@ test('shared layout and resource controls stay bounded at zoomed widths without 
   assert.match(css, /\.resource-row-main \{ min-width: 0; display: grid/);
   assert.match(css, /\.resource-modal-actions \{ flex-wrap: wrap; \}/);
   assert.match(css, /\.resource-dialog \{ min-width: min\(280px, calc\(100vw - 24px\)\); \}/);
+  assert.match(css, /\.resource-section-actions \{ display: flex; flex-wrap: nowrap/);
+  assert.match(css, /\.resource-section-actions > \.button \{ flex: 0 0 auto; white-space: nowrap; \}/);
+  assert.match(css, /\.resource-sections \{[^}]*max-width: 1280px/);
+  assert.match(css, /\.resource-delete-actions \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.resource-delete-actions \{ grid-template-columns: 1fr; \}/);
   assert.match(sizes, /export const MIN_DIALOG_WIDTH = 280/);
   assert.match(sizes, /const upper = Math\.max\(1, Math\.min\(max, viewportWidth - 24\)\)/);
   assert.match(css, /td\.master-actions\s*\{[^}]*white-space:\s*nowrap/);
